@@ -4,22 +4,25 @@
 // feature asks for one module.
 //
 // Under the street there's no daylight (space.js): what lights it is its
-// own. A station's vault is lit by the lamps in the coves along its foot,
-// washing light up it, and nothing else; so its materials take none of the
-// scene's light, and the light the coves put on each face is worked out as
-// it's built and carried in its colour (stations.js), the material giving
-// that off as `own` says. A train's inside is lit by its own lamps the same
-// way. A tunnel gives off a little of its own and takes the scene's too,
+// own. A station is lit by its rows of hidden lamps and by what its vault
+// gives back of their light (light.js), and everything in it is drawn by
+// that with a material of its own, each room's its own (under.js: `room`).
+// A train's inside is lit by its own lamps, and nothing else: the light
+// they put on each corner of each face is worked out as it's built and
+// carried in its colour (trains.js), the material giving that off as `own`
+// says. A tunnel gives off a little of its own and takes the scene's too,
 // for the light that spills from a train's windows onto its walls
-// (index.ts: the light sources). Faces look one way (inwards), where
-// they're made to; what's built of boxes (platforms, escalators) looks both.
+// (index.ts: the light sources).
 //
-// A platform's floor is the Metro's red-brown hexagonal tile, and its edge
-// pale granite: patterns drawn on the building material (build/surfaces.js)
-// from where each pixel is on its face.
+// Over the street a platform is in the daylight like anything else: its
+// floor the Metro's red-brown hexagonal tile, its edge pale granite, as
+// patterns drawn on the building material (build/surfaces.js) from where
+// each pixel is on its face.
 
 import * as THREE from 'three';
 import { createBuildingMaterial } from '../build/surfaces.js';
+import { roomMaterials, tunnelCar } from './under.js';
+import { systemMap } from './signs.js';
 
 export { buildPiece, piecesOf, PIECE } from './track.js';
 export { buildLevel, buildVault, buildEntrance } from './stations.js';
@@ -28,8 +31,6 @@ export { MetroTrain, TrainKit, SEATS, CAR, walkable, insideFrame } from './train
 // how much of its colour each gives off as light of its own, and how much
 // of the scene's light it takes as well (1: all of it, as anything does)
 const LIT = {
-  vault: { own: 1.1, take: 0 }, // (its colour carries the coves' light)
-  solid: { own: 1.0, take: 0 }, // what stands under the vault (likewise)
   tube: { own: 0.07, take: 1 },
   car: { own: 0.3, take: 0 }, // (its colour carries the light its strips put on each face: trains.js)
 };
@@ -113,23 +114,41 @@ const GRANITE_GLSL = /* glsl */ `
   diffuseColor.rgb = col;
 }`;
 
-export function makeMaterials(lines) {
-  const colours = new Map(lines.map((l) => [l.id, l.colour]));
+// How bright a case lit from behind is, by what's painted in it.
+const BACKLIT = 1.45;
+
+// The materials, for a network (network.js: its lines' colours, and its
+// track, for the system's map).
+export function makeMaterials(net) {
+  const colours = new Map(net.lines.map((l) => [l.id, l.colour]));
   const signs = new Map();
+  let map = null;
   return {
     solid: createBuildingMaterial(),
-    vault: litMaterial(LIT.vault, THREE.FrontSide, '', '-vault'),
-    vaultSolid: litMaterial(LIT.solid, THREE.DoubleSide, '', '-solid'),
+    // what's under a station's vault: (room) -> { shell, solid } (under.js)
+    room: roomMaterials,
+    // a car's outside in a tunnel
+    tunnelCar: tunnelCar(),
     tube: litMaterial(LIT.tube, THREE.FrontSide, '', '-tube'),
     carInside: litMaterial(LIT.car, THREE.DoubleSide, '', '-car'),
-    // a platform's floor and its edge, under the street and over it
-    tile: hexMaterial(LIT.solid, '-tile'),
+    // a platform's floor and its edge, over the street
     tileOpen: hexMaterial({ own: 0, take: 1 }, '-tile-open'),
-    granite: litMaterial(LIT.solid, THREE.DoubleSide, GRANITE_GLSL, '-granite'),
     graniteOpen: litMaterial({ own: 0, take: 1 }, THREE.DoubleSide, GRANITE_GLSL, '-granite-open'),
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide }),
     signPlane: new THREE.PlaneGeometry(1, 1),
     colour: (id) => colours.get(id) || '#888888',
+    // the system's map, lit from behind: for the cases on a platform (null
+    // where there's nothing to paint on)
+    systemMap() {
+      if (map === null) {
+        const tex = systemMap(
+          net.patterns.map((p) => ({ colour: p.line.colour, x: p.ways[0].x, z: p.ways[0].z })),
+          net.levels.map((L) => [L.x, L.z]),
+        );
+        map = tex ? new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color().setRGB(BACKLIT, BACKLIT, BACKLIT * 0.97), toneMapped: false }) : false;
+      }
+      return map || null;
+    },
     // a sign's material, one for each texture (under the street, where the
     // eye is used to the dark, a little dimmer, as it would be lit there)
     sign(tex, under = false) {

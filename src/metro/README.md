@@ -20,30 +20,49 @@ on the platform. (Or **F** at the top.) At one over the street, on a viaduct
 or the ground, **F** takes you up to its platform.
 
 **The stations.** Under the street they're the vaults everyone knows: a
-barrel of coffered concrete over the tracks and the platforms. No daylight
-gets down there, and your eyes get used to the dark; what lights it is the
-row of lamps hidden in a trough along the vault's foot, washing light up
-the coffers, so the vault glows warm low down and darkens towards its crown,
-the sides of each coffer that look down catching the light. The platforms
-are red-brown hexagonal tile edged with pale granite, the edge overhanging
-the trackbed, with a row of round lights set in the granite that flash as a
-train comes in. Slim brown pylons stand along them with the station's name
-facing the tracks, benches between; and on posts over the platform, the
-boards that say when the next trains come, as Metro's do (LN, CAR, DEST,
-MIN: `ARR` as one draws in, `BRD` while it stands). At one end a mezzanine
-spans the vault, its fare gates across it, its escalators (yellow-edged
-steps, black handrails) coming down to each platform. Where lines cross,
-at Metro Center, Gallery Place, L'Enfant Plaza and Fort Totten, the station
-has a level for each, one under the other. Over the street, a platform is
-under the canopy Metro's open-air stations have, a concrete roof that rises
-to either side like a pair of wings. Each platform is where the map has it,
-an island between its tracks or one beside each.
+barrel of coffered concrete over the tracks and the platforms, twenty-two
+coffers round its arch, each a wide shallow box with splayed sides between
+flat ribs, the lower ones with the dark slot of a sound-deadening panel in
+their backs. No daylight gets down there, and your eyes get used to the dark.
+Nothing shines down on a platform either: the lamps are in rows along the
+station, hidden, and throw their light up the vault. There's a row along
+each wall's foot, in the gap behind a parapet, where the vault comes down
+past the platform; where two tracks run side by side, a row between them on a
+low wall, its top a band of light; and where the platform is between the
+tracks instead, its pylons shine upward. The vault is pale, and what you see
+by is the light it gives back, onto the platforms, the trains and itself: so
+it's brightest in a band over the lamps, lit all the way over its crown, and
+each coffer's back is in the shade of its own lip. It is poured concrete,
+photographed, and here and there water has come through a joint and run down
+it. A long station's far end is a little paler than its near one, for the
+air between.
+
+The platforms are red-brown hexagonal tile, worn smooth: looked along, they
+mirror the vault, and whatever stands on them or beside them, a pylon, a
+bench, a train with its windows lit. Their edge is pale granite overhanging
+the trackbed, with a row of round lights set in it that flash as a train
+comes in, and inside that a strip of bumps for feet and canes. Slim brown
+pylons stand along them with the station's name facing the tracks, benches
+between; and on posts over the platform, the boards that say when the next
+trains come, as Metro's do (LN, CAR, DEST, MIN: `ARR` as one draws in, `BRD`
+while it stands). Where a platform has the wall behind it, the station's
+name is along the wall, over the parapet, and against the parapet stand lit
+cases with the system's map in them, drawn from the track itself. At one end
+a mezzanine spans the vault, its fare gates across it, its escalators
+(yellow-edged steps, black handrails) coming down to each platform. Where
+lines cross, at Metro Center, Gallery Place, L'Enfant Plaza and Fort Totten,
+the station has a level for each, one under the other. Over the street, a
+platform is under the canopy Metro's open-air stations have, a concrete roof
+that rises to either side like a pair of wings. Each platform is where the
+map has it, an island between its tracks or one beside each.
 
 **Riding.** A train comes in (six stainless-steel cars of the 7000 series,
 the black mask of its front round the windscreen with its line's colour and
 where it's going lit behind the glass, and again along each car's side;
 barriers across the gaps between the cars), its brakes squealing as it
-draws up, and stands half a minute. **F** beside one of its cars gets you on, into a seat by the window;
+draws up, and stands half a minute. Its brushed steel has the station in
+it, smeared up and down the sheet (over the street, the sky), and the light
+of its windows falls on the platform beside it. **F** beside one of its cars gets you on, into a seat by the window;
 the HUD says where it stops next and when. Inside, it's as tall as a real
 car, 2.1 m from the floor to the ceiling, lit a cool white by the two strips
 of lamps along its ceiling: brightest on the floor of the aisle and the walls
@@ -156,6 +175,19 @@ world.metro.board()                  // what the boards say on the platform you'
 world.metro.stats()                  // what's stood up, and what's waiting to be
 ```
 
+## The look, against photographs
+
+A station's look was set against photographs of the real ones (Dupont
+Circle from its mezzanine and from its platform, on Wikimedia Commons:
+*Dupont Circle Station.jpg*, and *Dupont Circle (WMATA station) inside
+01.jpg*), which is where the coffers' shape, the lamps' places and the
+vault's evenness come from. A station is lit by nothing but itself, so its
+light is all in `light.js`: how much each row of lamps gives (`POWER`),
+what colour, and how much of the light that falls on the concrete, the tile
+and the trackbed each gives back (`ALBEDO`). Change the look there; the
+vault's evenness, the floor's brightness and the colour of it all follow.
+`?mirror=0` leaves the floors mirroring only the vault.
+
 ## Bringing it in
 
 ```bash
@@ -185,11 +217,13 @@ system.js       (written by tools/metro.mjs; fetched) the tracks and their heigh
 network.js      that, read into the world: routes, where along them, a level's own frame
 timetable.js    where every train is, by the clock on the wall
 space.js        the platforms, the tunnels, the entrances' wells and the cars, as a space you can be in (world/spaces.js)
-look.js         (fetched) the materials (lit by their own lamps under the street; the platforms' tile), and what builds it all:
+look.js         (fetched) the materials, and what builds it all:
+light.js        how a station under the street is lit: its rows of lamps, and what the vault gives back, worked out across it
+under.js        what everything under a vault is drawn with, by that light: concrete, tile, granite, steel; floors that mirror
 track.js        tunnels, viaducts and their piers, ballast and ties, rails
 stations.js     the vaults, platforms, mezzanines and escalators, canopies; the entrances
 trains.js       the cars, inside and out
-signs.js        the pylons', the platforms' and the trains' signs, and the arrival boards, painted on a canvas
+signs.js        the pylons', the platforms' and the trains' signs, the system's map, and the arrival boards, painted on a canvas
 sound.js        the trains' rumble, whine and brakes, the door chime, the fans' hum; a platform underfoot
 onMap.js        the lines and the trains on the map
 pictures.js     the Metro in your pack

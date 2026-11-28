@@ -27,15 +27,17 @@
 //   ground(x, z)       the height of the ground
 //   outside(x, z, dx, dz) -> -1 | 1 | 0: which side of a track (x, z) going
 //                      (dx, dz) has no other track beside it (for parapets)
-//   station(x, z, y)   whether (x, z) is in a station's vault, for a rail at
-//                      y (where the track has no tube of its own: the vault's
-//                      round it)
+//   station(x, z, y)   the room of the station (x, z) is in the vault of, for
+//                      a rail at y, or null: there the track has no tube of
+//                      its own (the vault's round it), and its rails, on
+//                      their plinths, are lit as the station is (mats.room)
 
 import * as THREE from 'three';
 import { Mesher } from '../build/geometry.js';
 import { SURF } from '../build/surfaces.js';
 import { quad, box } from '../build/faces.js';
 import { TUNNEL, BRIDGE, TUBE } from './network.js';
+import { MADE } from './under.js';
 
 export const PIECE = 120; // m of a track built and shown together
 export const GAUGE = 1.435; // m between the rails
@@ -44,6 +46,7 @@ const THIRD = { c: 1.32, w: 0.09, h: 0.12, cover: 0.32 }; // m across from the m
 const TIE = { half: 1.3, h: 0.17, w: 0.26, every: 0.76 };
 const BALLAST = { top: 1.65, slope: 1.6, under: 0.32 }; // half its top, m out per m down, rail over it
 const PLINTH = { half: 1.0, h: 0.28 }; // the rails' bed in a tunnel
+const PAD = { half: 0.24 }; // in a station, a strip of concrete under each rail: half its width
 const DECK = { half: 2.25, depth: 1.7, under: 0.34 }; // a viaduct's girder; its top under the rail
 const PARAPET = { h: 1.05, w: 0.22 };
 const SPAN = 32; // m between piers
@@ -167,7 +170,8 @@ function rod(m, f0, f1, c, y, r, color) {
 }
 const _p = [0, 0, 0];
 
-function rails(m, f0, f1, y0) {
+function rails(m, f0, f1, y0, made = null) {
+  if (made) m.surf = made.rail;
   for (const side of [-1, 1]) {
     const c = (side * GAUGE) / 2;
     const prof = [[c - RAIL.w / 2, y0 - RAIL.h], [c - RAIL.w / 2, y0], [c + RAIL.w / 2, y0], [c + RAIL.w / 2, y0 - RAIL.h]];
@@ -177,8 +181,11 @@ function rails(m, f0, f1, y0) {
   const c = THIRD.c;
   const yt = y0 + 0.04;
   strip(m, f0, f1, [[c - THIRD.w / 2, yt - THIRD.h], [c - THIRD.w / 2, yt], [c + THIRD.w / 2, yt], [c + THIRD.w / 2, yt - THIRD.h]], PAL.rail, [c, yt - THIRD.h / 2], true);
+  if (made) m.surf = made.cover;
   strip(m, f0, f1, [[c - THIRD.cover / 2, yt + 0.06], [c + THIRD.cover / 2, yt + 0.09]], PAL.cover, [c, yt + 5]);
 }
+// What a station's rails are made of, as its own light finds them (under.js).
+const IN_STATION = { rail: MADE.steel, cover: MADE.matte };
 
 // One piece of a track: s0..s1 m along it.
 /**
@@ -188,11 +195,12 @@ function rails(m, f0, f1, y0) {
  * @param {{ ground: (x: number, z: number) => number, outside: (x: number, z: number, dx: number, dz: number) => number,
  *   station?: (x: number, z: number, y: number) => boolean, mats: any }} kit
  */
-export function buildPiece(t, s0, s1, { ground, outside, station = () => false, mats }) {
+export function buildPiece(t, s0, s1, { ground, outside, station = () => null, mats }) {
   const frames = framesOf(t, s0, s1);
   const over = new Mesher();
   const under = new Mesher();
   const glow = new Mesher();
+  const rooms = new Map(); // what's in a station's vault, by its room
   over.surf = SURF.concrete;
   under.surf = SURF.concrete;
   for (let k = 0; k + 1 < frames.length; k++) {
@@ -200,9 +208,17 @@ export function buildPiece(t, s0, s1, { ground, outside, station = () => false, 
     const f1 = frames[k + 1];
     const kind = f0.kind;
     if (kind === TUNNEL) {
-      const inVault = station((f0.x + f1.x) / 2, (f0.z + f1.z) / 2, (f0.y + f1.y) / 2);
-      if (inVault) {
-        rails(under, f0, f1, 0);
+      const room = station((f0.x + f1.x) / 2, (f0.z + f1.z) / 2, (f0.y + f1.y) / 2);
+      if (room) {
+        let m = rooms.get(room);
+        if (!m) rooms.set(room, (m = new Mesher()));
+        // a strip of concrete under each rail, on the trackbed, and the rails on them
+        m.surf = MADE.bed;
+        for (const side of [-1, 1]) {
+          const c = (side * GAUGE) / 2;
+          strip(m, f0, f1, [[c - PAD.half, -0.35], [c - PAD.half, -RAIL.h], [c + PAD.half, -RAIL.h], [c + PAD.half, -0.35]], PAL.concreteDark, [c, -0.3], true);
+        }
+        rails(m, f0, f1, 0, IN_STATION);
         continue;
       }
       // the tube, looking in
@@ -290,10 +306,11 @@ export function buildPiece(t, s0, s1, { ground, outside, station = () => false, 
   }
   const out = { over: null, under: null };
   if (!over.empty) out.over = meshOf(over, mats.solid);
-  if (!under.empty || !glow.empty) {
+  if (!under.empty || !glow.empty || rooms.size) {
     const g = new THREE.Group();
     if (!under.empty) g.add(meshOf(under, mats.tube));
     if (!glow.empty) g.add(meshOf(glow, mats.glow));
+    for (const [room, m] of rooms) g.add(meshOf(m, mats.room(room).solid));
     out.under = g;
   }
   return out;

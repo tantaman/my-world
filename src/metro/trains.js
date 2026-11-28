@@ -1,5 +1,7 @@
 // The Metro's trains: six cars of the newest kind (the 7000 series),
-// brushed stainless steel with a band of dark glass along them, three pairs
+// brushed stainless steel with a band of dark glass along them (said as
+// what they're made of, SURF.steel and SURF.glass, so that the day's sky is
+// in them over the street and a station's vault under it: `outside`), three pairs
 // of doors a side, each car's line and destination lit on its sides; a cab
 // at each end of the train, its front a black mask round the windscreen with
 // the sign behind the glass that says what line it is and where it's going,
@@ -23,6 +25,8 @@
 //   scene.add(train.object);
 //   train.show(route, colour, line, to)   what it is now
 //   train.place(route, sFront)            its front at sFront m along a route
+//   train.outside(car, material)          what a car's outside is drawn with, where it is now
+//                                         (null: as anything out in the day is)
 //   train.seat(car, k, out)               where someone sits in seat k of a car:
 //                                         out.x, y (the hips), z, yaw
 //   train.doors(car, out)                 the doors of a car, each side: [{ x, z, side }]
@@ -161,12 +165,18 @@ function cutsOf(cab) {
   return cuts;
 }
 
+// What a part of a car's outside is made of, by its colour: the steel, the
+// dark glass (the band along it, the mask round the windscreen), or
+// anything else.
+const madeOf = (col) => (col === COL.band || col === COL.nose ? SURF.glass : col === COL.steel || col === COL.steelDark || col === COL.door || col === COL.roof ? SURF.steel : SURF.plain);
+
 // One side's wall of a car, outside, x = ±half: panels round its windows
 // and doors.
 function sideWall(m, x, cab) {
   const facing = Math.sign(x); // which way across this face looks
   const panel = (za, zb, ya, yb, col) => {
     if (zb - za < 0.01 || yb - ya < 0.01) return;
+    m.surf = madeOf(col);
     const a = [x, ya, za];
     const b = [x, ya, zb];
     const c = [x, yb, zb];
@@ -387,6 +397,7 @@ function carGeometry(cab) {
   const zf = z1 - (cab ? CAB : 0);
   for (const x of [-H, H]) sideWall(outer, x, cab);
   // the roof: rounded at its edges, flat on top
+  outer.surf = SURF.steel;
   const roofProf = [[-H, CAR.eaves], [-H * 0.82, CAR.roof - 0.12], [-H * 0.55, CAR.roof], [H * 0.55, CAR.roof], [H * 0.82, CAR.roof - 0.12], [H, CAR.eaves]];
   for (let k = 0; k + 1 < roofProf.length; k++) {
     const [xa, ya] = roofProf[k];
@@ -395,6 +406,7 @@ function carGeometry(cab) {
   }
   // under the floor: the frame's skirt, the boxes of its equipment between
   // the trucks, and the trucks on their wheels
+  outer.surf = SURF.plain;
   box(outer, 0, 0.78, 0, H - 0.08, 0.1, CAR.len / 2 - 0.4, 0, COL.under);
   for (const [z, len, w] of [[-3.6, 2.4, 1.15], [-0.4, 1.6, 1.25], [2.9, 2.8, 1.1], [5.6, 1.2, 0.9]]) box(outer, 0, 0.5, z, w, 0.22, len / 2, 0, COL.kit);
   for (const zt of [-TRUCK, TRUCK]) {
@@ -411,6 +423,7 @@ function carGeometry(cab) {
   const end = (z, facing) => {
     const pts = [[-H, 0.85], [H, 0.85], [H, CAR.eaves], [H * 0.82, CAR.roof - 0.12], [H * 0.55, CAR.roof], [-H * 0.55, CAR.roof], [-H * 0.82, CAR.roof - 0.12], [-H, CAR.eaves]];
     // a fan of triangles from the middle of the end
+    outer.surf = SURF.steel;
     const mid = [0, (0.85 + CAR.roof) / 2, z];
     for (let k = 0; k < pts.length; k++) {
       const [xa, ya] = pts[k];
@@ -425,7 +438,9 @@ function carGeometry(cab) {
   // window, at each end that meets another car
   const [gy0, gy1, gw] = END_DOOR.glass;
   for (const [z, s] of cab ? [[z0, -1]] : [[z0, -1], [z1, 1]]) {
+    outer.surf = SURF.plain;
     for (const x of [-H + 0.1, H - 0.1]) box(outer, x, 1.65, z + s * 0.16, 0.06, 0.72, 0.15, 0, COL.barrier);
+    outer.surf = SURF.glass;
     quad(outer, [-gw, gy0, z + s * 0.01], [gw, gy0, z + s * 0.01], [gw, gy1, z + s * 0.01], [-gw, gy1, z + s * 0.01], COL.band);
     quad(outer, [gw, gy0, z + s * 0.01], [-gw, gy0, z + s * 0.01], [-gw, gy1, z + s * 0.01], [gw, gy1, z + s * 0.01], COL.band);
   }
@@ -437,6 +452,7 @@ function carGeometry(cab) {
     const n1 = z1;
     const ring = [[-H, 0.85], [H, 0.85], [H, CAR.eaves], [H * 0.55, CAR.roof], [-H * 0.55, CAR.roof], [-H, CAR.eaves]];
     const inset = ring.map(([x, y]) => [x * 0.9, 0.85 + (y - 0.85) * 0.96]);
+    outer.surf = SURF.steel;
     for (let k = 0; k < ring.length; k++) {
       const [xa, ya] = ring[k];
       const [xb, yb] = ring[(k + 1) % ring.length];
@@ -446,7 +462,10 @@ function carGeometry(cab) {
     }
     // its face: stainless low down, where the lights are; over that the
     // black mask round the windscreen, the sign behind its glass at the top
-    const face = (ya, yb, col) => quad(outer, [-H * 0.9, ya, n1], [H * 0.9, ya, n1], [H * 0.9, yb, n1], [-H * 0.9, yb, n1], col);
+    const face = (ya, yb, col) => {
+      outer.surf = madeOf(col);
+      quad(outer, [-H * 0.9, ya, n1], [H * 0.9, ya, n1], [H * 0.9, yb, n1], [-H * 0.9, yb, n1], col);
+    };
     face(0.85, 1.05, COL.under);
     face(1.05, 1.5, COL.steel);
     face(1.5, 3.12, COL.nose);
@@ -555,8 +574,9 @@ export class MetroTrain {
       const g = cab ? kit.cab : kit.mid;
       const group = new THREE.Group();
       group.rotation.order = 'YXZ';
-      group.add(new THREE.Mesh(g.outer, mats.solid), new THREE.Mesh(g.inner, mats.carInside), new THREE.Mesh(g.glow, mats.glow));
-      const car = { group, cab, sign: null, head: null, tail: null, sides: [] };
+      const outer = new THREE.Mesh(g.outer, mats.solid);
+      group.add(outer, new THREE.Mesh(g.inner, mats.carInside), new THREE.Mesh(g.glow, mats.glow));
+      const car = { group, cab, outer, sign: null, head: null, tail: null, sides: [] };
       // its line and where it's going, lit along each side
       for (const s of [-1, 1]) {
         const side = new THREE.Mesh(kit.signPlane, kit.sideSign);
@@ -599,6 +619,14 @@ export class MetroTrain {
       car.sign.material.color.set(tex ? 0xffffff : colour);
       car.sign.material.needsUpdate = true;
     }
+  }
+
+  // What a car's outside is drawn with, where it is now: a station's own
+  // (look.js: the room's `car`), a tunnel's, or (null) the day's.
+  outside(car, material) {
+    const mesh = this.cars[car].outer;
+    const want = material || this.kit.mats.solid;
+    if (mesh.material !== want) mesh.material = want;
   }
 
   // Its front at sFront m along the route: each car on its trucks. Cars off

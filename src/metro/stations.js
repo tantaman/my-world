@@ -1,23 +1,30 @@
 // What the Metro's stations look like, made in code.
 //
 // Under the street, a level is the station everyone knows: a barrel vault
-// of coffered concrete over the tracks and the platforms, lit only from
-// below: along the vault's foot runs a trough with the lamps in it, hidden
-// behind its lip, washing light up the coffers. So the vault glows warm
-// near its foot and darkens towards its crown, each coffer's sides that
-// look down catching the light and those that look up in their own shadow.
-// That light is worked out here as each face is built (coveLight) and
-// carried in its colour: nothing else lights it (look.js).
+// of coffered concrete over the tracks and the platforms, twenty-two coffers
+// round its arch, each a wide shallow box with splayed sides between flat
+// ribs. Nothing lights it from above. Its lamps are in rows along it,
+// hidden: behind a parapet along each wall's foot, where the vault comes
+// down past the platform; on a low wall between the tracks, where two run
+// side by side; on the pylons, where the platform is between them. They
+// throw their light up the vault, and the vault lights everything else
+// (light.js works that out, and under.js draws by it, pixel by pixel). What
+// is built here is what each thing is and what colour; and, corner by
+// corner, how much of that light it's out of: the back of a coffer in the
+// shade of its own lip, the floor under the mezzanine.
 //
 // Its platforms are paved in red-brown hexagonal tile, edged in pale
 // granite with a row of round lights set in the granite (which flash as a
-// train comes in: `edges`); the edge overhangs the trackbed, with a dark
-// slot under it. Brown pylons stand along each platform with the station's
-// name on them, facing the tracks; benches between; and over the platform,
-// on posts, the boards that say when the next trains come (`board`: painted
-// by the feature from the clock). At one end a mezzanine spans the vault,
-// with escalators down to each platform; at both ends the tracks run on
-// into their tunnels.
+// train comes in: `edges`) and a strip of bumps inside that; the edge
+// overhangs the trackbed, with a dark slot under it. Brown pylons stand
+// along each platform with the station's name on them, facing the tracks;
+// benches between; and over the platform, on posts, the boards that say
+// when the next trains come (`board`: painted by the feature from the
+// clock). Where a platform has the vault's wall behind it, the station's
+// name is along the wall, over the parapet, and against the parapet stand
+// lit cases with the system's map in them. At one end a mezzanine spans the
+// vault, with escalators down to each platform; at both ends the tracks run
+// on into their tunnels.
 //
 // Over the street, a level is its platforms, on the viaduct or on the
 // ground, under the canopies Metro's open-air stations have: a concrete roof
@@ -48,12 +55,26 @@ import { quad, box } from '../build/faces.js';
 import { fromLevel, TUBE, ENTRANCE } from './network.js';
 import { meshOf } from './track.js';
 import { pylonTop, nameBoard, arrivalBoard } from './signs.js';
+import { MADE, onFloorLayer } from './under.js';
+import { roomLight, lit, vaultPoint, ALBEDO, BETWEEN } from './light.js';
 
-const COFFER = { size: 1.7, inset: 0.16, depth: 0.34 }; // m: a coffer's width; how far its sides come in; how deep
+// A coffer: m along the station (as near as fits a whole number); how many
+// round the arch; the flat rib between two; how deep it's set, and how far
+// its sides splay in on the way; and the dark slot low in the back of the
+// lower ones (the sound-deadening panel's): which rows up from each foot
+// have one, m wide and high, m up from the back's lower edge.
+const COFFER = { along: 2.25, round: 22, rib: 0.24, depth: 0.2, splay: 0.11, slot: { rows: [1, 3], wide: 0.75, high: 0.09, up: 0.1 } };
+// How much of the light round it a coffer's inside is open to: its sides at
+// the lip, and at the back; the back along its edges, and across its middle.
+const NOOK = { lip: 0.95, deep: 0.72, edge: 0.74, middle: 0.86 };
+const PENUMBRA = 0.1; // m: how soft the edge of a lip's shadow is on a coffer's back
 const MEZZ = { from: 6, deep: 12, up: 5.4, slab: 0.7 }; // m in from the vault's end; how far it spans; its floor over the platform's
+// The platform under the mezzanine is in its shade: this much of the light, coming on over this many m
+const MEZZ_SHADE = { light: 0.45, over: 5 };
 const ESCALATOR = { run: 9.4, half: 0.62, every: 1.5 }; // m it takes to climb to the mezzanine; half its width; between them
-const EDGE_GRANITE = 0.6; // m of granite along a platform's edge
-const EDGE_LIGHTS = { every: 1.22, in: 0.3, r: 0.065 }; // m between the lights in it; in from the edge; their radius
+const EDGE_GRANITE = 0.45; // m of granite along a platform's edge
+const EDGE_DOMES = 0.6; // m of bumps inside that, under the street
+const EDGE_LIGHTS = { every: 1.22, in: 0.24, r: 0.065 }; // m between the lights in it; in from the edge; their radius
 const LIP = { under: 0.5, thick: 0.25 }; // m the platform's edge overhangs the trackbed; how thick it is there
 // m along a platform: from its end to the first pylon, and between them
 // (a bench half way between each two)
@@ -62,24 +83,27 @@ const PYLON_EVERY = 46;
 const PLAT_PYLON = { half: 0.5, thick: 0.12, h: 2.75, sign: 0.42 }; // half its width, half its thickness, height; its name's height
 const BENCH = { half: 1.1, depth: 0.44, seat: 0.46 };
 const BOARD = { w: 1.9, h: 0.48, low: 2.55, at: [0.32, 0.68] }; // an arrival board: m wide, high, its bottom over the floor; where along
-const TROUGH = { wide: 0.9, high: 0.85, lip: 0.12 }; // the lamps' trough along the vault's foot
+// The parapet along each wall's foot, with the lamps in the gap behind it:
+// m thick, its top over the platforms' floor, its granite cap; and the
+// floor of the gap, under the platforms' floor.
+const PARAPET = { thick: 0.3, h: 1.05, cap: 0.06, gap: 0.25 };
+// The low wall between two tracks with its lamps on top: half its width at
+// the most, and the room it leaves each side between it and a car (m).
+const BETWEEN_WALL = { half: 0.45, clear: 0.3, car: 1.55 };
+// Against a parapet, on a platform that has one behind it: the lit cases
+// with the system's map in them (m wide, its bottom and top over the floor,
+// how thick; from the platform's end to the first, and between them). And
+// on the wall behind, over the parapet, the station's name (m wide and
+// high, its middle over the floor; from the end to the first, and between).
+const CASE = { w: 1.15, low: 0.32, high: 2.12, thick: 0.16, first: 26, every: 42 };
+const WALL_NAME = { w: 2.0, h: 0.75, up: 1.95, first: 12, every: 28 };
 const CANOPY = { up: 3.7, wing: 0.85, thick: 0.32, every: 14 };
 const WELL = ENTRANCE.well; // an entrance's escalator well (network.js)
 const ENTRY_ROOF = { run: 7.5, up: 3.4, rib: 1.5 }; // the glass canopy over a well's top: how far down it, how high, m between ribs
 const PYLON = ENTRANCE.pylon; // the brown pylon at an entrance
 
-// How the coves light the vault: m it reaches before it's fallen to half,
-// and how steeply it falls past that; how much a face turned a little away
-// still catches; how far the lamps lean their light in towards the room
-// (over up); what comes back off everything, everywhere; and the most.
-// (Under the street the eye has got used to the dark, and the picture is
-// made about three and a half times as bright as by day: world/sky.js,
-// render/pipeline.js. These are for that.)
-const LIGHT = { reach: 3.4, fall: 2.8, wrap: 0.45, aim: 0.45, bounce: 0.018, most: 1.2 };
-// what lights what stands on the platform, and the floor: the vault's light, come back down
-const UNDER_LIT = { solid: 0.2, floor: 0.3, trackbed: 0.06 };
-
 const lin = (hex) => new THREE.Color(hex);
+const rgb = ([r, g, b]) => new THREE.Color().setRGB(r, g, b);
 export const PAL = {
   vault: lin(0xb6a68e),
   tile: lin(0x9c5844),
@@ -103,13 +127,33 @@ export const PAL = {
   glass: lin(0x6f8590),
   rib: lin(0xb7bbbf),
 };
-// the coves' lamps, warm; what comes back off the concrete, less so
-const WARM = new THREE.Color(1.0, 0.8, 0.55);
-const BOUNCE = new THREE.Color(0.9, 0.84, 0.76);
+// Under a vault, a thing's colour is how much of the light on it it gives
+// back (light.js works a station's light out from the same three).
+const DEEP = {
+  vault: rgb(ALBEDO.vault),
+  wall: rgb(ALBEDO.vault.map((v) => v * 0.9)),
+  tile: rgb(ALBEDO.tile),
+  bed: rgb(ALBEDO.bed),
+  granite: rgb([0.6, 0.585, 0.55]),
+  domes: rgb([0.5, 0.45, 0.34]),
+  slot: rgb([0.035, 0.034, 0.032]),
+  gap: rgb([0.2, 0.195, 0.185]), // the floor of the lamps' gap, dusty
+  bench: rgb([0.4, 0.39, 0.37]),
+};
+// What a row of lamps looks like, seen: far brighter than anything it
+// lights. The tubes behind a parapet; the lit top of the wall between the
+// tracks; the top of a pylon that shines upward.
+const GLOW = { tube: rgb([5.2, 4.8, 4.0]), between: rgb([3.4, 3.15, 2.7]), pylon: rgb([2.6, 2.4, 2.05]) };
+
+// What each thing is made of. Under the street the station's own
+// (under.js); over it, as a building's, all concrete.
+const OPEN = Object.fromEntries(Object.keys(MADE).map((k) => [k, SURF.concrete]));
 
 const _c = new THREE.Color();
-const _l = new THREE.Color();
 const _w = { x: 0, z: 0 };
+const _four = [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
+const _e = [0, 0, 0];
+const _f = [0, 0, 0];
 
 // A point a along, c across and y up a level, in the world.
 function W(L, a, c, y) {
@@ -126,39 +170,9 @@ function face(m, a, b, c, d, color, toward) {
   else quad(m, a, d, c, b, color);
 }
 
-// The lamps along a room's foot, one each side: where across, how high,
-// and which way across they lean their light (into the room).
-function covesOf(room) {
-  const L = room.L;
-  return [
-    { c: room.c0 + TROUGH.wide * 0.6, y: L.floor + TROUGH.high, s: 1 },
-    { c: room.c1 - TROUGH.wide * 0.6, y: L.floor + TROUGH.high, s: -1 },
-  ];
-}
-
-// The light the coves put on a face at c across and y up, looking n (a
-// unit [along, across, up]), as a colour to take its own by.
-function coveLight(room, c, y, n, out) {
-  const aim = Math.hypot(LIGHT.aim, 1);
-  let direct = 0;
-  for (const cv of room.coves || (room.coves = covesOf(room))) {
-    const vc = cv.c - c;
-    const vy = cv.y - y;
-    const d = Math.hypot(vc, vy) || 1;
-    // how square on it is to the lamps (wrapped: a face turned a little
-    // away still catches some, off the coffers round it)
-    const facing = Math.max(0, (n[1] * vc + n[2] * vy) / d + LIGHT.wrap) / (1 + LIGHT.wrap);
-    // the lamps throw their light up and in, little of it along the floor
-    const thrown = Math.max(0, (-vc * cv.s * LIGHT.aim - vy) / (d * aim));
-    direct += (facing * (0.15 + 0.85 * thrown)) / (1 + (d / LIGHT.reach) ** LIGHT.fall);
-  }
-  return out.copy(WARM).multiplyScalar(Math.min(LIGHT.most, direct)).add(_l.copy(BOUNCE).multiplyScalar(LIGHT.bounce));
-}
-
-// A face given by its corners in a level's frame ([a, c, y]), turned to
-// look `into` (likewise), coloured `col` as the coves light it there.
-const _n3 = [0, 0, 0];
-function litFace(m, L, room, P, col, into, k = 1) {
+// The way a face with corners P (in a level's frame: [a, c, y] each) looks,
+// of its two, that is nearer `into` (likewise): a unit [a, c, y].
+function facing(P, into, out = [0, 0, 0]) {
   const [p0, p1, , p3] = P;
   const e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
   const e2 = [p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]];
@@ -167,50 +181,50 @@ function litFace(m, L, room, P, col, into, k = 1) {
   let ny = e1[0] * e2[1] - e1[1] * e2[0];
   const l = Math.hypot(na, nc, ny) || 1;
   const s = na * into[0] + nc * into[1] + ny * into[2] < 0 ? -1 / l : 1 / l;
-  [na, nc, ny] = [na * s, nc * s, ny * s];
-  _n3[0] = na;
-  _n3[1] = nc;
-  _n3[2] = ny;
-  const cm = (P[0][1] + P[1][1] + P[2][1] + P[3][1]) / 4;
-  const ym = (P[0][2] + P[1][2] + P[2][2] + P[3][2]) / 4;
-  coveLight(room, cm, ym, _n3, _c).multiply(col).multiplyScalar(k);
-  const toward = [L.dx * na - L.dz * nc, ny, L.dz * na + L.dx * nc];
-  const w = P.map(([a, c, y]) => W(L, a, c, y));
-  face(m, w[0], w[1], w[2], w[3], _c, toward);
+  out[0] = na * s;
+  out[1] = nc * s;
+  out[2] = ny * s;
+  return out;
 }
 
-// The vault's surface: where it is θ round from one side (0) to the other
-// (π), and the way into the room there, in the level's (c, y).
-function vaultAt(room, th) {
-  const k = room.crown - room.spring;
-  const c = room.mid - room.half * Math.cos(th);
-  const y = room.spring + k * Math.sin(th);
-  // (the ellipse's inward normal)
-  let nc = Math.cos(th) / room.half;
-  let ny = -Math.sin(th) / k;
-  const l = Math.hypot(nc, ny);
-  nc /= l;
-  ny /= l;
-  return { c, y, nc, ny };
+// A face given by its corners in a level's frame ([a, c, y]), looking n
+// (likewise, a unit vector: facing()'s), coloured `col`: one colour, or one
+// for each corner.
+function levelFace(m, L, P, col, n) {
+  const toward = [L.dx * n[0] - L.dz * n[1], n[2], L.dz * n[0] + L.dx * n[1]];
+  const w = P.map(([a, c, y]) => W(L, a, c, y));
+  if (Array.isArray(col)) {
+    // (face() may go round it the other way: the colours go with their corners)
+    const e1 = [w[1][0] - w[0][0], w[1][1] - w[0][1], w[1][2] - w[0][2]];
+    const e2 = [w[3][0] - w[0][0], w[3][1] - w[0][1], w[3][2] - w[0][2]];
+    const nx = e1[1] * e2[2] - e1[2] * e2[1];
+    const ny = e1[2] * e2[0] - e1[0] * e2[2];
+    const nz = e1[0] * e2[1] - e1[1] * e2[0];
+    if (nx * toward[0] + ny * toward[1] + nz * toward[2] >= 0) quad(m, w[0], w[1], w[2], w[3], col);
+    else quad(m, w[0], w[3], w[2], w[1], [col[0], col[3], col[2], col[1]]);
+  } else face(m, w[0], w[1], w[2], w[3], col, toward);
 }
+
+const luma = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 export function buildLevel(L, room, { ground, mats, vault = true }) {
   const group = new THREE.Group();
+  const under = room.under;
   const m = new Mesher(); // what's built of boxes, seen from all round
-  const shell = new Mesher(); // the vault and its ends, seen from inside
+  const shell = new Mesher(); // the walls, the trackbed, the vault: seen from inside
   const tile = new Mesher(); // the platforms' tile
   const granite = new Mesher(); // and their granite edges
   const glow = new Mesher();
   const edgeMesh = new Mesher();
-  m.surf = SURF.concrete;
-  shell.surf = SURF.concrete;
-  tile.surf = SURF.plain;
-  granite.surf = SURF.plain;
-  const under = room.under;
-  // what lights what's built of boxes: under the street, the vault's light
-  // come back down (they take none of the scene's there: look.js); over it,
-  // the day
-  const solidLit = (col, k = UNDER_LIT.solid) => (under ? _l.copy(BOUNCE).multiplyScalar(k * 0.4).add(_c.copy(WARM).multiplyScalar(k * 0.6)).multiply(col) : col);
+  const K = under ? MADE : OPEN;
+  m.surf = K.concrete;
+  shell.surf = K.concrete;
+  tile.surf = under ? MADE.tile : SURF.plain;
+  granite.surf = under ? MADE.granite : SURF.plain;
   const up = [0, 1, 0];
   const yaw = Math.atan2(L.dx, L.dz);
   const spots = [];
@@ -222,11 +236,32 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
     posts.push({ ax: x0, az: z0, bx: x1, bz: z1, r, bottom: L.floor - 0.5, topA: L.floor + top, topB: L.floor + top });
   };
   const bed = L.rail - 0.35;
+  // a box of `made`, square to the level
+  const block = (made, a, c, y, hc, hy, ha, col, into = m) => {
+    into.surf = made;
+    box(into, ...W(L, a, c, y), hc, hy, ha, yaw, col);
+  };
+  // the outermost of the platforms and the tracks, each side: under the
+  // street, where the parapets stand
+  const cs = L.platforms.map((p) => [p.c0, p.c1]).flat();
+  const outer = { [-1]: Math.min(...cs, ...L.tracks.map((t) => t - TUBE.half)), 1: Math.max(...cs, ...L.tracks.map((t) => t + TUBE.half)) };
+  // the mezzanine: where along, how high, and across as far as the vault
+  // leaves headroom over it
+  const mezz = { front: room.a1 - MEZZ.from - MEZZ.deep, end: room.a1, deck: L.floor + MEZZ.up, c0: room.mid, c1: room.mid, is: false };
+  if (under) {
+    while (mezz.c0 > room.c0 && roofOf(room, mezz.c0 - 0.25) > mezz.deck + 2.4) mezz.c0 -= 0.25;
+    while (mezz.c1 < room.c1 && roofOf(room, mezz.c1 + 0.25) > mezz.deck + 2.4) mezz.c1 += 0.25;
+    mezz.is = mezz.c1 - mezz.c0 > 4;
+  }
 
   if (under) {
+    const light = roomLight(room);
+    const am = (room.a0 + room.a1) / 2;
+    const len = (room.a1 - room.a0) / 2;
     // ── the vault (or a part of it, on its own: buildVault) ──
     if (vault) vaultPart(shell, L, room, 0, 1);
     // ── its ends: a wall each, with the tunnels' mouths in it ──
+    shell.surf = MADE.concrete;
     for (const [a, sign] of [[room.a0, 1], [room.a1, -1]]) {
       const into = [sign, 0, 0];
       const n = Math.round((room.c1 - room.c0) / 0.5);
@@ -234,54 +269,52 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
         const c0 = room.c0 + ((room.c1 - room.c0) * i) / n;
         const c1 = room.c0 + ((room.c1 - room.c0) * (i + 1)) / n;
         const cm = (c0 + c1) / 2;
-        const top0 = roofOf(room, c0);
-        const top1 = roofOf(room, c1);
         const onTrack = L.tracks.some((t) => Math.abs(cm - t) < TUBE.half);
         const bottom = onTrack ? L.rail + TUBE.top - 0.4 : bed;
-        if (Math.min(top0, top1) <= bottom) continue;
-        // (in bands up it, for the light to fall off by)
-        const bands = 4;
-        for (let b = 0; b < bands; b++) {
-          const f0 = b / bands;
-          const f1 = (b + 1) / bands;
-          litFace(shell, L, room, [[a, c0, bottom + (top0 - bottom) * f0], [a, c1, bottom + (top1 - bottom) * f0], [a, c1, bottom + (top1 - bottom) * f1], [a, c0, bottom + (top0 - bottom) * f1]], PAL.wall, into, 0.8);
-        }
+        if (Math.min(roofOf(room, c0), roofOf(room, c1)) <= bottom) continue;
+        levelFace(shell, L, [[a, c0, bottom], [a, c1, bottom], [a, c1, roofOf(room, c1)], [a, c0, roofOf(room, c0)]], DEEP.wall, into);
       }
     }
-    // ── the floor: the trackbed, and the platforms on it ──
-    face(shell, W(L, room.a0, room.c0, bed), W(L, room.a1, room.c0, bed), W(L, room.a1, room.c1, bed), W(L, room.a0, room.c1, bed), _c.copy(PAL.trackbed).multiplyScalar(UNDER_LIT.trackbed), up);
-    // (and where the vault comes down to the floor, outside the outermost
-    // platforms: a strip of floor, and the trough of lamps along it that
-    // lights it all)
-    const cs = L.platforms.map((p) => [p.c0, p.c1]).flat();
-    const outerL = Math.min(...cs, ...L.tracks.map((t) => t - TUBE.half));
-    const outerR = Math.max(...cs, ...L.tracks.map((t) => t + TUBE.half));
-    for (const [c0, c1] of [[room.c0, outerL], [outerR, room.c1]]) {
-      if (c1 - c0 < 0.05) continue;
-      box(m, ...W(L, (room.a0 + room.a1) / 2, (c0 + c1) / 2, (L.floor + bed) / 2), (c1 - c0) / 2, (L.floor - bed) / 2, (room.a1 - room.a0) / 2, yaw, solidLit(PAL.wall, 0.18));
+    // ── the trackbed ──
+    shell.surf = MADE.bed;
+    face(shell, W(L, room.a0, room.c0, bed), W(L, room.a1, room.c0, bed), W(L, room.a1, room.c1, bed), W(L, room.a0, room.c1, bed), DEEP.bed, up);
+    shell.surf = MADE.concrete;
+    // ── along each wall's foot: a parapet, and behind it the gap the lamps
+    // are in, where the vault comes down past the platform ──
+    const gap = L.floor - PARAPET.gap;
+    for (const s of [-1, 1]) {
+      const wall = s < 0 ? room.c0 : room.c1;
+      const inner = outer[s];
+      if ((wall - inner) * s < PARAPET.thick + 0.2) continue;
+      // what the parapet stands on, up to the gap's floor
+      block(MADE.concrete, am, (inner + wall) / 2, (bed + gap) / 2, Math.abs(wall - inner) / 2, (gap - bed) / 2, len, DEEP.gap);
+      block(MADE.concrete, am, inner + (s * PARAPET.thick) / 2, (gap + L.floor + PARAPET.h) / 2, PARAPET.thick / 2, (L.floor + PARAPET.h - gap) / 2, len, DEEP.wall);
+      block(MADE.granite, am, inner + (s * PARAPET.thick) / 2, L.floor + PARAPET.h + PARAPET.cap / 2, PARAPET.thick / 2 + 0.03, PARAPET.cap / 2, len, DEEP.granite);
+      // the wall behind, up to where the vault springs
+      shell.surf = MADE.concrete;
+      levelFace(shell, L, [[room.a0, wall, gap], [room.a1, wall, gap], [room.a1, wall, room.spring + 0.02], [room.a0, wall, room.spring + 0.02]], DEEP.vault, [0, -s, 0]);
     }
-    // (and up from it to where the vault springs)
-    for (const [c, s] of [[room.c0, 1], [room.c1, -1]]) {
-      litFace(shell, L, room, [[room.a0, c, L.floor], [room.a1, c, L.floor], [room.a1, c, room.spring + 0.02], [room.a0, c, room.spring + 0.02]], PAL.wall, [0, s, 0]);
-    }
-    for (const cv of covesOf(room)) {
-      const back = cv.s > 0 ? room.c0 : room.c1;
-      const front = back + cv.s * TROUGH.wide;
-      const len = (room.a1 - room.a0) / 2 - 0.2;
-      const am = (room.a0 + room.a1) / 2;
-      // the trough: its body, its front lip, and the lamps in it
-      box(m, ...W(L, am, (back + front) / 2, L.floor + TROUGH.high / 2), TROUGH.wide / 2, TROUGH.high / 2, len, yaw, solidLit(PAL.wall, 0.2));
-      box(m, ...W(L, am, front - cv.s * 0.06, L.floor + TROUGH.high + TROUGH.lip / 2), 0.06, TROUGH.lip / 2, len, yaw, solidLit(PAL.granite, 0.3));
-      box(glow, ...W(L, am, back + cv.s * TROUGH.wide * 0.45, L.floor + TROUGH.high + 0.01), 0.1, 0.012, len - 0.3, yaw, PAL.cove);
+    // ── the rows of lamps ──
+    for (const l of light.lamps) {
+      if (l.kind === 'foot') block(MADE.matte, am, l.c, l.y - 0.03, 0.06, 0.025, len - 0.4, GLOW.tube, glow);
+      if (l.kind === 'between') {
+        // a low wall between the tracks, as wide as leaves room for the cars, its top lit
+        const near = Math.min(...L.tracks.map((t) => Math.abs(t - l.c)));
+        const half = Math.min(BETWEEN_WALL.half, near - BETWEEN_WALL.car - BETWEEN_WALL.clear);
+        if (half < 0.08) continue;
+        const top = L.rail + BETWEEN.up - 0.05;
+        block(MADE.concrete, am, l.c, (bed + top) / 2, half, (top - bed) / 2, len - 0.2, DEEP.wall);
+        block(MADE.matte, am, l.c, top + 0.012, half - 0.04, 0.012, len - 0.5, GLOW.between, glow);
+      }
     }
   }
 
   // ── the platforms ──
-  const ownTile = under ? UNDER_LIT.floor : 1;
   const signMat = (tex) => mats.sign(tex, under);
   const name = nameBoard(L.station.name, L.lines.map((id) => mats.colour(id)));
   const board = arrivalBoard();
   const boardMat = board ? new THREE.MeshBasicMaterial({ map: board.texture, toneMapped: false }) : null;
+  const island = (p) => L.tracks.filter((t) => Math.abs(t - p.c0) < 2.2 || Math.abs(t - p.c1) < 2.2).length >= 2;
   for (const p of L.platforms) {
     const bottom = under ? bed : L.what === 'bridge' ? L.rail - 2.05 : Math.min(L.rail - 0.4, ground(...W(L, (p.a0 + p.a1) / 2, (p.c0 + p.c1) / 2, 0).filter((_, i) => i !== 1)) - 0.3);
     const am = (p.a0 + p.a1) / 2;
@@ -296,20 +329,34 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
       if (inward > 0) s0 = c + LIP.under;
       else s1 = c - LIP.under;
     }
-    m.surf = SURF.concrete;
-    box(m, ...W(L, am, (s0 + s1) / 2, (L.floor - 0.06 + bottom) / 2), (s1 - s0) / 2, (L.floor - 0.06 - bottom) / 2, halfA, yaw, solidLit(PAL.wall, 0.12));
-    // the tile, and the granite along each edge beside a track
+    block(K.concrete, am, (s0 + s1) / 2, (L.floor - 0.06 + bottom) / 2, (s1 - s0) / 2, (L.floor - 0.06 - bottom) / 2, halfA, under ? DEEP.bed : PAL.wall);
+    // the granite along each edge beside a track, its lights set in it;
+    // under the street, the strip of bumps inside that; then the tile
     let t0 = p.c0;
     let t1 = p.c1;
     for (const [c, inward] of edges) {
-      const cb = c + inward * EDGE_GRANITE;
-      box(granite, ...W(L, am, (c + cb) / 2, L.floor - LIP.thick / 2), EDGE_GRANITE / 2, LIP.thick / 2, halfA, yaw, solidLit(PAL.granite, 0.24));
+      let cb = c + inward * EDGE_GRANITE;
+      box(granite, ...W(L, am, (c + cb) / 2, L.floor - LIP.thick / 2), EDGE_GRANITE / 2, LIP.thick / 2, halfA, yaw, under ? DEEP.granite : PAL.granite);
+      for (let a = p.a0 + 0.8; a < p.a1 - 0.5; a += EDGE_LIGHTS.every) disc(edgeMesh, L, a, c + inward * EDGE_LIGHTS.in, L.floor + 0.003, EDGE_LIGHTS.r, PAL.edgeLight);
+      if (under) {
+        const cd = cb + inward * EDGE_DOMES;
+        tile.surf = MADE.domes;
+        face(tile, W(L, p.a0, cb, L.floor), W(L, p.a1, cb, L.floor), W(L, p.a1, cd, L.floor), W(L, p.a0, cd, L.floor), DEEP.domes, up);
+        tile.surf = MADE.tile;
+        cb = cd;
+      }
       if (inward > 0) t0 = cb;
       else t1 = cb;
-      // its lights, round, set in the granite
-      for (let a = p.a0 + 0.8; a < p.a1 - 0.5; a += EDGE_LIGHTS.every) disc(edgeMesh, L, a, c + inward * EDGE_LIGHTS.in, L.floor + 0.003, EDGE_LIGHTS.r, PAL.edgeLight);
     }
-    face(tile, W(L, p.a0, t0, L.floor), W(L, p.a1, t0, L.floor), W(L, p.a1, t1, L.floor), W(L, p.a0, t1, L.floor), _c.copy(PAL.tile).multiplyScalar(ownTile), up);
+    if (under && mezz.is && mezz.front < p.a1) {
+      // (in the mezzanine's shade, at that end)
+      const dim = _c.copy(DEEP.tile).multiplyScalar(MEZZ_SHADE.light).clone();
+      const [e0, e1] = [Math.max(p.a0, mezz.front - MEZZ_SHADE.over), Math.min(p.a1, mezz.front + 1)];
+      const strip = (a0, a1, col) => a1 > a0 && quad(tile, W(L, a0, t0, L.floor), W(L, a0, t1, L.floor), W(L, a1, t1, L.floor), W(L, a1, t0, L.floor), col);
+      strip(p.a0, e0, DEEP.tile);
+      strip(e0, e1, [DEEP.tile, DEEP.tile, dim, dim]);
+      strip(e1, p.a1, dim);
+    } else face(tile, W(L, p.a0, t0, L.floor), W(L, p.a1, t0, L.floor), W(L, p.a1, t1, L.floor), W(L, p.a0, t1, L.floor), under ? DEEP.tile : PAL.tile, up);
     // pylons along it with the name on, benches between, and the boards
     // over it that say when the trains come
     const wide = p.c1 - p.c0;
@@ -318,41 +365,72 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
     if (wide > 2.6) {
       for (let a = p.a0 + PYLON_FIRST; a < p.a1 - 12; a += PYLON_EVERY) {
         if (clear(a)) {
-          pylonAt(L, a, cm, yaw, m, group, solidLit, name && signMat(name));
+          pylonAt(L, a, cm, yaw, m, K, group, name && signMat(name));
+          // (between the tracks, its top shines up the vault)
+          if (under && island(p)) block(MADE.matte, a, cm, L.floor + PLAT_PYLON.h + 0.006, PLAT_PYLON.thick * 0.7, 0.006, PLAT_PYLON.half * 0.85, GLOW.pylon, glow);
           post(a - PLAT_PYLON.half, a + PLAT_PYLON.half, cm, PLAT_PYLON.thick + 0.08, PLAT_PYLON.h);
         }
         const b = a + PYLON_EVERY / 2;
         if (b < p.a1 - 12 && clear(b)) {
-          benchAt(m, L, b, cm, yaw, solidLit);
+          benchAt(m, K, L, b, cm, yaw);
           post(b - BENCH.half, b + BENCH.half, cm, BENCH.depth / 2 + 0.05, BENCH.seat);
         }
       }
       for (const a of boards) {
-        boardAt(m, L, a, cm, yaw, solidLit, group, boardMat, mats.signPlane);
+        boardAt(m, K, L, a, cm, yaw, group, boardMat, mats.signPlane);
         post(a, a, cm, 0.12, BOARD.low + BOARD.h);
       }
     }
+    // with the vault's wall behind it: the station's name along the wall,
+    // and the lit cases against the parapet
+    for (const s of under ? [-1, 1] : []) {
+      const back = s < 0 ? p.c0 : p.c1;
+      const wall = s < 0 ? room.c0 : room.c1;
+      if (Math.abs(back - outer[s]) > 0.05 || (wall - back) * s < PARAPET.thick + 0.2) continue;
+      const turn = yaw + (s * Math.PI) / 2; // facing in, off the wall
+      const hang = (mat, a, c, y, w, h) => {
+        const sign = new THREE.Mesh(mats.signPlane, mat);
+        sign.position.set(...W(L, a, c, y));
+        sign.rotation.y = turn;
+        sign.scale.set(w, h, 1);
+        group.add(sign);
+      };
+      if (name) {
+        // (how far the vault has come in from its foot, that high)
+        const up = L.floor + WALL_NAME.up;
+        const c = wall - s * (room.half * (1 - Math.sqrt(1 - ((up - room.spring) / (room.crown - room.spring)) ** 2)) + 0.08);
+        for (let a = p.a0 + WALL_NAME.first; a < p.a1 - 6; a += WALL_NAME.every) {
+          block(MADE.satin, a, c + s * 0.025, up, 0.02, WALL_NAME.h / 2 + 0.04, WALL_NAME.w / 2 + 0.04, PAL.bronze);
+          hang(signMat(name), a, c - s * 0.002, up, WALL_NAME.w, WALL_NAME.h);
+        }
+      }
+      const map = mats.systemMap();
+      for (let a = p.a0 + CASE.first; map && a < p.a1 - 22; a += CASE.every) {
+        const c = back - (s * CASE.thick) / 2;
+        block(MADE.satin, a, c, L.floor + (CASE.low + CASE.high) / 2, CASE.thick / 2, (CASE.high - CASE.low) / 2, CASE.w / 2, PAL.bronze);
+        for (const e of [-1, 1]) block(MADE.satin, a + e * (CASE.w / 2 - 0.08), c, L.floor + CASE.low / 2, 0.03, CASE.low / 2, 0.03, PAL.bronze);
+        const w = CASE.w - 0.12;
+        hang(map, a, back - s * (CASE.thick + 0.004), L.floor + (CASE.low + CASE.high) / 2, w, Math.min(w * 1.5, CASE.high - CASE.low - 0.12));
+        post(a - CASE.w / 2, a + CASE.w / 2, c, CASE.thick / 2 + 0.04, CASE.high);
+      }
+    }
     // under the open sky, a canopy
-    if (!under) for (const a of canopy(L, p, m)) post(a, a, cm, 0.24, CANOPY.up);
+    if (!under) {
+      m.surf = SURF.concrete;
+      for (const a of canopy(L, p, m)) post(a, a, cm, 0.24, CANOPY.up);
+    }
   }
 
   // ── the mezzanine, and the escalators up to it ──
   if (under) {
-    const end = room.a1;
-    const front = end - MEZZ.from - MEZZ.deep;
-    const deck = L.floor + MEZZ.up;
-    // across as far as the vault leaves headroom over it
-    let c0 = room.mid;
-    let c1 = room.mid;
-    while (c0 > room.c0 && roofOf(room, c0 - 0.25) > deck + 2.4) c0 -= 0.25;
-    while (c1 < room.c1 && roofOf(room, c1 + 0.25) > deck + 2.4) c1 += 0.25;
-    if (c1 - c0 > 4) {
-      box(m, ...W(L, (front + end) / 2, (c0 + c1) / 2, deck - MEZZ.slab / 2), (c1 - c0) / 2, MEZZ.slab / 2, (end - front) / 2, yaw, solidLit(PAL.wall, 0.16));
+    const { front, end, deck, c0, c1 } = mezz;
+    if (mezz.is) {
+      block(MADE.concrete, (front + end) / 2, (c0 + c1) / 2, deck - MEZZ.slab / 2, (c1 - c0) / 2, MEZZ.slab / 2, (end - front) / 2, DEEP.wall);
       // its parapet along the front, in granite, and the bronze rail on it
-      box(m, ...W(L, front + 0.15, (c0 + c1) / 2, deck + 0.5), (c1 - c0) / 2, 0.5, 0.15, yaw, solidLit(PAL.granite, 0.26));
-      box(m, ...W(L, front + 0.15, (c0 + c1) / 2, deck + 1.06), (c1 - c0) / 2, 0.04, 0.09, yaw, solidLit(PAL.bronzeLight, 0.4));
+      block(MADE.granite, front + 0.15, (c0 + c1) / 2, deck + 0.5, (c1 - c0) / 2, 0.5, 0.15, DEEP.granite);
+      block(MADE.satin, front + 0.15, (c0 + c1) / 2, deck + 1.06, (c1 - c0) / 2, 0.04, 0.09, PAL.bronzeLight);
       // the fare gates across it
-      for (let c = c0 + 1.2; c < c1 - 1.2; c += 0.95) box(m, ...W(L, front + MEZZ.deep * 0.55, c, deck + 0.5), 0.12, 0.5, 0.7, yaw, solidLit(PAL.steel, 0.3));
+      for (let c = c0 + 1.2; c < c1 - 1.2; c += 0.95) block(MADE.steel, front + MEZZ.deep * 0.55, c, deck + 0.5, 0.12, 0.5, 0.7, PAL.steel);
       // escalators: from the foot, on each platform, up to the mezzanine's front
       for (const p of L.platforms) {
         const foot = front - ESCALATOR.run;
@@ -361,7 +439,7 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
         const n = Math.max(1, Math.min(3, Math.floor((p.c1 - p.c0 - 0.8) / ESCALATOR.every)));
         for (let k = 0; k < n; k++) {
           const c = cm + (k - (n - 1) / 2) * ESCALATOR.every;
-          escalator(m, L, foot, front, L.floor, deck, c, yaw, solidLit);
+          escalator(m, K, L, foot, front, L.floor, deck, c, yaw);
           post(foot + 0.4, front, c, ESCALATOR.half, MEZZ.up);
         }
         const at = W(L, foot - 1.6, cm, L.floor);
@@ -376,10 +454,18 @@ export function buildLevel(L, room, { ground, mats, vault = true }) {
     }
   }
 
-  if (!shell.empty) group.add(meshOf(shell, mats.vault));
-  if (!m.empty) group.add(meshOf(m, under ? mats.vaultSolid : mats.solid));
-  if (!tile.empty) group.add(meshOf(tile, under ? mats.tile : mats.tileOpen));
-  if (!granite.empty) group.add(meshOf(granite, under ? mats.granite : mats.graniteOpen));
+  if (under) {
+    // (lit by the room's own lamps: under.js)
+    const room_ = mats.room(room);
+    if (!shell.empty) group.add(meshOf(shell, room_.shell));
+    if (!m.empty) group.add(meshOf(m, room_.solid));
+    // (the platforms mirror what's round them)
+    for (const part of [tile, granite]) if (!part.empty) group.add(onFloorLayer(meshOf(part, room_.floor)));
+  } else {
+    if (!m.empty) group.add(meshOf(m, mats.solid));
+    if (!tile.empty) group.add(meshOf(tile, mats.tileOpen));
+    if (!granite.empty) group.add(meshOf(granite, mats.graniteOpen));
+  }
   if (!glow.empty) group.add(meshOf(glow, mats.glow));
   const edges = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
   if (!edgeMesh.empty) group.add(meshOf(edgeMesh, edges));
@@ -401,43 +487,92 @@ function disc(m, L, a, c, y, r, col) {
 // its length (so that building one is never one long step).
 export function buildVault(L, room, mats, part = 0, parts = 1) {
   const shell = new Mesher();
-  shell.surf = SURF.concrete;
   vaultPart(shell, L, room, part, parts);
-  return meshOf(shell, mats.vault);
+  return meshOf(shell, mats.room(room).shell);
 }
 
+// One ring of coffers is the same all the way along: so each ring's coffer
+// is worked out once (its faces, and how much of the light each corner is
+// out of), and set down along the station.
 function vaultPart(shell, L, room, part, parts) {
-  const k = room.crown - room.spring;
-  const arc = Math.PI * Math.sqrt((room.half * room.half + k * k) / 2);
-  const nTh = Math.max(6, Math.round(arc / COFFER.size));
-  const nA = Math.max(4, Math.round((room.a1 - room.a0) / COFFER.size));
-  const keep = 1 - COFFER.inset * 2;
+  const light = roomLight(room);
+  const nTh = COFFER.round;
+  const nA = Math.max(4, Math.round((room.a1 - room.a0) / COFFER.along));
+  const A = (room.a1 - room.a0) / nA;
+  const r = COFFER.rib / 2;
+  const [sp, D] = [COFFER.splay, COFFER.depth];
   for (let i = 0; i < nTh; i++) {
-    const t0 = (i / nTh) * Math.PI;
-    const t1 = ((i + 1) / nTh) * Math.PI;
-    const tm = (t0 + t1) / 2;
-    const p0 = vaultAt(room, t0);
-    const p1 = vaultAt(room, t1);
-    const pm = vaultAt(room, tm);
-    const into = [0, pm.nc, pm.ny];
+    const p0 = vaultPoint(room, (i / nTh) * Math.PI);
+    const p1 = vaultPoint(room, ((i + 1) / nTh) * Math.PI);
+    const S = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    // round the arch, and looking in from it
+    const [tc, ty] = [(p1[0] - p0[0]) / S, (p1[1] - p0[1]) / S];
+    const [nc, ny] = [ty, -tc];
+    const into = [0, nc, ny];
+    // a spot of this ring's coffer: a along from its start, s round from
+    // the ring's first edge, d back into the concrete
+    const at = ([a, s, d]) => [a, p0[0] + tc * s - nc * d, p0[1] + ty * s - ny * d];
+    // each row of lamps, as this ring sees it: how far round, and how far out in front
+    const lamps = light.lamps.map((l) => ({ s: (l.c - p0[0]) * tc + (l.y - p0[1]) * ty, d: -((l.c - p0[0]) * nc + (l.y - p0[1]) * ny) }));
+    // How much of the light that would fall on a spot of the coffer's
+    // inside does: less what its lips hide of each row of lamps.
+    const shade = ([, s, d], n, [, c, y]) => {
+      if (d < 1e-4) return 1;
+      const full = luma(lit(light, c, y, n, _e));
+      const seen = luma(
+        lit(light, c, y, n, _f, (k) => {
+          const l = lamps[k];
+          if (l.d >= 0) return 0;
+          // where the way to the row crosses the coffer's mouth
+          const x = s + ((l.s - s) * d) / (d - l.d);
+          return smooth(r - PENUMBRA, r + PENUMBRA, x) * (1 - smooth(S - r - PENUMBRA, S - r + PENUMBRA, x));
+        }),
+      );
+      return full > 1e-6 ? seen / full : 1;
+    };
+    // the coffer's faces: corners [a, s, d], and how open each corner is
+    const faces = [];
+    const add = (corners, open, made = MADE.concrete, col = DEEP.vault) => {
+      const P = corners.map(at);
+      const n = facing(P, into, [0, 0, 0]);
+      faces.push({ P, n, made, col, k: corners.map((q, j) => open[j] * shade(q, n, P[j])) });
+    };
+    const [a0, a1, s0, s1] = [r, A - r, r, S - r]; // its mouth
+    const [b0, b1, u0, u1] = [r + sp, A - r - sp, r + sp, S - r - sp]; // its back
+    const flat = [1, 1, 1, 1];
+    // the ribs round it
+    add([[0, 0, 0], [A, 0, 0], [a1, s0, 0], [a0, s0, 0]], flat);
+    add([[0, S, 0], [A, S, 0], [a1, s1, 0], [a0, s1, 0]], flat);
+    add([[0, 0, 0], [0, S, 0], [a0, s1, 0], [a0, s0, 0]], flat);
+    add([[A, 0, 0], [A, S, 0], [a1, s1, 0], [a1, s0, 0]], flat);
+    // its splayed sides
+    const side = [NOOK.lip, NOOK.lip, NOOK.deep, NOOK.deep];
+    add([[a0, s0, 0], [a1, s0, 0], [b1, u0, D], [b0, u0, D]], side);
+    add([[a0, s1, 0], [a1, s1, 0], [b1, u1, D], [b0, u1, D]], side);
+    add([[a0, s0, 0], [a0, s1, 0], [b0, u1, D], [b0, u0, D]], side);
+    add([[a1, s0, 0], [a1, s1, 0], [b1, u1, D], [b1, u0, D]], side);
+    // its back, in three bands round the arch (for the lips' shadows to fall across)
+    const bands = 3;
+    for (let k = 0; k < bands; k++) {
+      const [v0, v1] = [u0 + ((u1 - u0) * k) / bands, u0 + ((u1 - u0) * (k + 1)) / bands];
+      const [o0, o1] = [k === 0 ? NOOK.edge : NOOK.middle, k === bands - 1 ? NOOK.edge : NOOK.middle];
+      add([[b0, v0, D], [b1, v0, D], [b1, v1, D], [b0, v1, D]], [o0, o0, o1, o1]);
+    }
+    // the dark slot low in the back of the lower rows
+    const row = Math.min(i, nTh - 1 - i);
+    if (row >= COFFER.slot.rows[0] && row <= COFFER.slot.rows[1]) {
+      const { wide, high, up } = COFFER.slot;
+      const [v0, v1] = i < nTh / 2 ? [u0 + up, u0 + up + high] : [u1 - up - high, u1 - up];
+      add([[A / 2 - wide / 2, v0, D - 0.006], [A / 2 + wide / 2, v0, D - 0.006], [A / 2 + wide / 2, v1, D - 0.006], [A / 2 - wide / 2, v1, D - 0.006]], flat, MADE.matte, DEEP.slot);
+    }
     for (let j = Math.floor((nA * part) / parts); j < Math.floor((nA * (part + 1)) / parts); j++) {
-      const a0 = room.a0 + ((room.a1 - room.a0) * j) / nA;
-      const a1 = room.a0 + ((room.a1 - room.a0) * (j + 1)) / nA;
-      const am = (a0 + a1) / 2;
-      // the cell on the vault's surface, and the coffer's back, set into it
-      const outer = [
-        [a0, p0.c, p0.y],
-        [a1, p0.c, p0.y],
-        [a1, p1.c, p1.y],
-        [a0, p1.c, p1.y],
-      ];
-      const inner = outer.map(([a, c, y]) => [am + (a - am) * keep, pm.c + (c - pm.c) * keep - pm.nc * COFFER.depth, pm.y + (y - pm.y) * keep - pm.ny * COFFER.depth]);
+      const from = room.a0 + A * j;
       // (a little of each coffer's own: concrete poured in forms is never quite even)
       const one = 0.94 + 0.12 * hash(i, j);
-      litFace(shell, L, room, inner, PAL.vault, into, 0.86 * one);
-      for (let e = 0; e < 4; e++) {
-        const f = (e + 1) % 4;
-        litFace(shell, L, room, [outer[e], outer[f], inner[f], inner[e]], PAL.vault, into, one);
+      for (const f of faces) {
+        shell.surf = f.made;
+        for (let q = 0; q < 4; q++) _four[q].copy(f.col).multiplyScalar(f.k[q] * (f.made === MADE.concrete ? one : 1));
+        levelFace(shell, L, f.P.map(([a, c, y]) => [from + a, c, y]), _four, f.n);
       }
     }
   }
@@ -456,11 +591,13 @@ function roofOf(room, c) {
 // An escalator, from (foot, y0) to (top, y1) along the level, c across:
 // its steps, dark with a yellow nose; its balustrades of steel with the
 // black handrail along their tops; its landings; and its truss under it.
-function escalator(m, L, foot, top, y0, y1, c, yaw, lit) {
+// (K: what each is made of, as buildLevel has it.)
+function escalator(m, K, L, foot, top, y0, y1, c, yaw) {
   const n = Math.ceil(Math.hypot(top - foot, y1 - y0) / 0.4);
-  const steel = lit(PAL.steel, 0.3).clone();
-  const step = lit(PAL.step, 0.3).clone();
-  const nose = lit(PAL.stepEdge, 0.3).clone();
+  const steel = PAL.steel;
+  const step = PAL.step;
+  const nose = PAL.stepEdge;
+  m.surf = K.matte;
   for (let k = 0; k < n; k++) {
     const u = (k + 0.5) / n;
     const a = foot + (top - foot) * u;
@@ -469,6 +606,7 @@ function escalator(m, L, foot, top, y0, y1, c, yaw, lit) {
     box(m, ...W(L, a + 0.17, c, y + 0.012), ESCALATOR.half - 0.1, 0.006, 0.025, yaw, nose);
   }
   // the landings, a plate of steel at each end
+  m.surf = K.steel;
   box(m, ...W(L, foot - 0.6, c, y0 + 0.01), ESCALATOR.half, 0.01, 0.6, yaw, steel);
   box(m, ...W(L, top + 0.6, c, y1 + 0.01), ESCALATOR.half, 0.01, 0.6, yaw, steel);
   // balustrades either side: a sloping panel, and the handrail on it
@@ -478,6 +616,7 @@ function escalator(m, L, foot, top, y0, y1, c, yaw, lit) {
     const a1 = W(L, top, cc, y1);
     const b0 = W(L, foot, cc, y0 + 0.95);
     const b1 = W(L, top, cc, y1 + 0.95);
+    m.surf = K.steel;
     quad(m, a0, a1, b1, b0, steel);
     quad(m, a0, b0, b1, a1, steel);
     const r0 = W(L, foot - 0.4, cc, y0 + 1.0);
@@ -487,12 +626,15 @@ function escalator(m, L, foot, top, y0, y1, c, yaw, lit) {
     const dz = r1[2] - r0[2];
     const len = Math.hypot(dx, dy, dz);
     const mid = [(r0[0] + r1[0]) / 2, (r0[1] + r1[1]) / 2, (r0[2] + r1[2]) / 2];
-    handrail(m, mid, len, Math.atan2(dy, Math.hypot(dx, dz)), yaw, lit(PAL.handrail, 0.4));
+    m.surf = K.satin;
+    handrail(m, mid, len, Math.atan2(dy, Math.hypot(dx, dz)), yaw, PAL.handrail);
   }
   // its truss underneath, down to the floor, clad in steel
+  m.surf = K.steel;
   const under = [W(L, foot, c - ESCALATOR.half, y0), W(L, top, c - ESCALATOR.half, y1 - 0.4), W(L, top, c + ESCALATOR.half, y1 - 0.4), W(L, foot, c + ESCALATOR.half, y0)];
   quad(m, under[0], under[3], under[2], under[1], steel);
   quad(m, under[0], under[1], under[2], under[3], steel);
+  m.surf = K.concrete;
 }
 
 // A handrail: a flat black band, len long, climbing at `pitch`, along yaw.
@@ -513,8 +655,10 @@ function handrail(m, mid, len, pitch, yaw, col) {
 }
 
 // A pylon on a platform: brown, slim, and its name at the top on either face.
-function pylonAt(L, a, c, yaw, m, group, lit, mat) {
-  box(m, ...W(L, a, c, L.floor + PLAT_PYLON.h / 2), PLAT_PYLON.thick, PLAT_PYLON.h / 2, PLAT_PYLON.half, yaw, lit(PAL.bronze, 0.45));
+function pylonAt(L, a, c, yaw, m, K, group, mat) {
+  m.surf = K.satin;
+  box(m, ...W(L, a, c, L.floor + PLAT_PYLON.h / 2), PLAT_PYLON.thick, PLAT_PYLON.h / 2, PLAT_PYLON.half, yaw, PAL.bronze);
+  m.surf = K.concrete;
   if (!mat) return;
   for (const s of [-1, 1]) {
     const plane = new THREE.Mesh(planeGeo, mat);
@@ -528,18 +672,21 @@ function pylonAt(L, a, c, yaw, m, group, lit, mat) {
 const planeGeo = new THREE.PlaneGeometry(1, 1);
 
 // A bench: a slab of dark stone on two pedestals.
-function benchAt(m, L, a, c, yaw, lit) {
-  const col = lit(PAL.bench, 0.3).clone();
-  box(m, ...W(L, a, c, L.floor + BENCH.seat - 0.04), BENCH.depth / 2, 0.04, BENCH.half, yaw, col);
-  for (const s of [-1, 1]) box(m, ...W(L, a + s * (BENCH.half - 0.35), c, L.floor + (BENCH.seat - 0.08) / 2), BENCH.depth / 2 - 0.08, (BENCH.seat - 0.08) / 2, 0.12, yaw, lit(PAL.wall, 0.15));
+function benchAt(m, K, L, a, c, yaw) {
+  m.surf = K.granite;
+  box(m, ...W(L, a, c, L.floor + BENCH.seat - 0.04), BENCH.depth / 2, 0.04, BENCH.half, yaw, K === MADE ? DEEP.bench : PAL.bench);
+  m.surf = K.concrete;
+  for (const s of [-1, 1]) box(m, ...W(L, a + s * (BENCH.half - 0.35), c, L.floor + (BENCH.seat - 0.08) / 2), BENCH.depth / 2 - 0.08, (BENCH.seat - 0.08) / 2, 0.12, yaw, PAL.wall);
 }
 
 // An arrival board on its post: a black box, its lights on both faces,
 // read along the platform.
-function boardAt(m, L, a, c, yaw, lit, group, mat, plane) {
+function boardAt(m, K, L, a, c, yaw, group, mat, plane) {
   const y = L.floor + BOARD.low + BOARD.h / 2;
-  box(m, ...W(L, a, c, L.floor + BOARD.low / 2), 0.06, BOARD.low / 2, 0.06, yaw, lit(PAL.bronze, 0.45));
-  box(m, ...W(L, a, c, y), BOARD.w / 2 + 0.06, BOARD.h / 2 + 0.06, 0.09, yaw, lit(PAL.board, 0.4));
+  m.surf = K.satin;
+  box(m, ...W(L, a, c, L.floor + BOARD.low / 2), 0.06, BOARD.low / 2, 0.06, yaw, PAL.bronze);
+  box(m, ...W(L, a, c, y), BOARD.w / 2 + 0.06, BOARD.h / 2 + 0.06, 0.09, yaw, PAL.board);
+  m.surf = K.concrete;
   if (!mat) return;
   for (const s of [-1, 1]) {
     const face = new THREE.Mesh(plane, mat);
