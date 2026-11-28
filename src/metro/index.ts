@@ -32,7 +32,8 @@
 //   await world.metro.down(id)      onto its platform
 //   world.metro.soon()              (to try it out) the next train at the platform you're on, in 5 s
 //   world.metro.trains()            the trains drawn now: where, which way, and whether they're standing
-//   world.metro.aboard()            the train you're on: its line, where it's going, where it stands, its next stop
+//   world.metro.aboard()            the train you're on: its line, where it's going, where it stands, its next stop;
+//                                   on your feet in it, where (across, along) and its doors open onto a platform
 //   world.metro.toTrain()           (to try it out) to the nearest open door of a train standing at your platform
 //   world.metro.exits()             the feet of the escalators up, on the platforms stood up
 //   world.metro.board()             what the boards say on the platform you're on
@@ -79,7 +80,7 @@ interface MetroService {
   board(): Array<{ line: string; cars: number; to: string; min: string | number }> | null;
   toTrain(): boolean;
   stats(): { under: number; over: number; queued: number; waiting: string[]; below: boolean; loaded: boolean };
-  aboard(): { line: string; to: string; at: string | null; next: string | null } | null;
+  aboard(): { line: string; to: string; at: string | null; next: string | null; standing: boolean; across?: number; along?: number; doors?: Array<{ x: number; z: number; aisle: { x: number; z: number } }> } | null;
 }
 
 const NEAR = 1600; // m past the life-size land's edge that the Metro is sent for
@@ -92,6 +93,12 @@ const TRAIN_VIEW = 800; // m: trains this near are drawn
 const TRAINS_MOST = 10;
 const HEARD = 4; // trains given a voice at once
 const BOARD = 2.6; // m from a car's side that you can get on it
+const SIT = 0.95; // m from a seat that you can sit down in it, on your feet in a car
+const NEAR_CARS = 40; // m: the cars of trains standing at a platform this near are somewhere to walk into
+// On your feet, you're in a car once you're this far in past its wall (m),
+// and out of it once you're this far out past it, through an open door.
+const IN_CAR = 0.3;
+const OUT_CAR = 0.1;
 const AT_HAND = 3.2; // m from an entrance's pylon, or the foot of an escalator, that F takes you
 const CHANGE = 9; // m from a level's middle that F takes you to another level
 const ARRIVE = 7; // m along the platform from the foot of its escalators that you arrive
@@ -110,8 +117,8 @@ const ENCLOSED = 0.8; // how shut in the station sounds (audio/soundscape.js)
 // moves under the street: along a platform, every `every` m, `up` m over
 // it, those within `near` m of the eye; and in each car of a train, `up` m
 // over the rail (just under its ceiling). In the car you're riding in, its
-// strips of lamps light you from over the aisle ahead of your seat and
-// behind it (`seat`: m either way along, and how bright).
+// strips of lamps light you from over the aisle ahead of you and behind you
+// (`seat`: m either way along, and how bright).
 const LAMP = { every: 22, up: 4.2, power: 3.5, range: 22, near: 45, color: [1.0, 0.8, 0.56] };
 const CAR_LAMP = { up: 2.95, power: 8, range: 11, decay: 1.3, near: 70, color: [0.9, 0.95, 1.0], seat: { along: 1.3, power: 2.5, range: 7 } };
 const BOARDS_EVERY = 1; // s between paintings of the boards near you
@@ -466,7 +473,7 @@ export function installMetro(game: Game) {
   const _in = { floor: 0, roof: 0 };
   // The level whose platform (x, z) is on, at feet height y.
   function levelAt(x: number, z: number, y: number): Level | null {
-    if (!net || !space || !space.inside(x, z, y, _in)) return null;
+    if (!net || !space || !space.under(x, z, y, _in)) return null;
     for (const L of net.levels) {
       if (Math.abs(_in.floor - L.floor) > 0.05) continue;
       const o = onLevel(L, x, z, {});
@@ -597,8 +604,8 @@ export function installMetro(game: Game) {
         const p = car.group.position;
         if (!car.group.visible || Math.abs(p.x - eye.x) > CAR_LAMP.near || Math.abs(p.z - eye.z) > CAR_LAMP.near) continue;
         if (mine && mine.car === c) {
-          // over the aisle, ahead of your seat and behind it
-          const z = look.loaded!.SEATS[mine.seat % look.loaded!.SEATS.length].z;
+          // over the aisle, ahead of you and behind you (in your seat, or on your feet)
+          const z = standing ? inFrame(carDeck.at, player.pos.x, player.pos.z, _l).z : look.loaded!.SEATS[mine.seat % look.loaded!.SEATS.length].z;
           for (const s of [-1, 1]) {
             const l = seatLamps[n] || (seatLamps[n] = { x: 0, y: 0, z: 0, color: CAR_LAMP.color, power: CAR_LAMP.seat.power, range: CAR_LAMP.seat.range, decay: CAR_LAMP.decay, shadow: false });
             r.train.point(c, 0, CAR_LAMP.up, z + s * CAR_LAMP.seat.along, l);
@@ -644,22 +651,222 @@ export function installMetro(game: Game) {
     },
   };
   const runOf = () => (aboard ? trains.get(`${aboard.k}#${aboard.j}`) || null : null);
+  // On your feet in the car (aboard, but not in a seat), it carries you
+  // (player.deck): you walk about it where it was when you got up, or last
+  // stood at a platform (`still`: there it's somewhere to be, space.js), and
+  // are put where that is in it now (`at`). Its rail's height in each is
+  // taken where you are along it, so that up or down a grade you're on its
+  // floor wherever you stand.
+  let standing = false;
+  type Frame = { x: number; y: number; z: number; yaw: number };
+  const carDeck: { still: Frame; at: Frame } = { still: { x: 0, y: 0, z: 0, yaw: 0 }, at: { x: 0, y: 0, z: 0, yaw: 0 } };
+  const _l = { x: 0, z: 0 };
+  // Where (x, z) is in a car at `f`: out.x across, out.z along.
+  function inFrame(f: { x: number; z: number; yaw: number }, x: number, z: number, out: { x: number; z: number }) {
+    const c = Math.cos(f.yaw);
+    const s = Math.sin(f.yaw);
+    out.x = (x - f.x) * c - (z - f.z) * s;
+    out.z = (x - f.x) * s + (z - f.z) * c;
+    return out;
+  }
+  // Car c of run r, with its rail's height `along` m from its middle.
+  function frameOf(r: Run, c: number, along: number, out: Frame) {
+    r.train.frame(c, out);
+    out.y = r.train.point(c, 0, 0, along, _pt).y;
+    return out;
+  }
+  const _pt = { x: 0, y: 0, z: 0 };
   // Riding, the camera keeps inside the car you're in, as it would in a real
-  // one: it comes in as near as it has to.
+  // one: it comes in as near as it has to. (On your feet, it's worked out
+  // where you walk about the car: `still`.)
   player.cameraBlockers.push((o: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }) => {
     const r = runOf();
-    return r && aboard ? r.train.inside(aboard.car, o, dir) : Infinity;
+    if (!r || !aboard) return Infinity;
+    return standing ? look.loaded!.insideFrame(carDeck.still, r.train.cars[aboard.car].cab, o, dir) : r.train.inside(aboard.car, o, dir);
+  });
+  // Off the train, whichever way: on your own feet, carried by nothing.
+  function letGo() {
+    aboard = null;
+    standing = false;
+    hold?.release();
+    hold = null;
+    player.character.seat(null);
+    if (player.deck === carDeck) player.deck = null;
+    hud.cue(null, 'metro');
+  }
+  // Up out of your seat, into the aisle beside it.
+  function getUp() {
+    const r = runOf();
+    if (!r || !aboard || standing) return;
+    const m = look.loaded!;
+    const z = m.SEATS[aboard.seat % m.SEATS.length].z;
+    hold?.release();
+    hold = null;
+    player.character.seat(null);
+    standing = true;
+    frameOf(r, aboard.car, z, carDeck.at);
+    Object.assign(carDeck.still, carDeck.at);
+    putCars();
+    player.deck = carDeck;
+    const f = carDeck.still;
+    player.spawnOnDeck(f.x + Math.sin(f.yaw) * z, f.z + Math.cos(f.yaw) * z, player.yaw, player.camYaw, f.y + m.CAR.floor);
+    save.touch();
+  }
+  // On your feet, into a seat.
+  function sitDown(seat: number) {
+    const r = runOf();
+    if (!r || !aboard || !standing) return;
+    if (!player.rides.free) return void hud.flash(player.rides.why());
+    standing = false;
+    if (player.deck === carDeck) player.deck = null;
+    board(r, aboard.car, seat, true);
+  }
+  // The seat nearest you, on your feet in a car, if you're by one.
+  function seatNear(): number | null {
+    const r = runOf();
+    if (!r || !aboard || !standing) return null;
+    const m = look.loaded!;
+    const W = m.walkable(r.train.cars[aboard.car].cab);
+    inFrame(carDeck.at, player.pos.x, player.pos.z, _l);
+    let best: number | null = null;
+    let bd = SIT;
+    for (let k = 0; k < m.SEATS.length; k++) {
+      const s = m.SEATS[k];
+      if (s.z > W.z1 - 0.6) continue;
+      const d = Math.hypot(s.x - _l.x, s.z - _l.z);
+      if (d < bd) [bd, best] = [d, k];
+    }
+    return best;
+  }
+  // The doors of car c of a standing train that open onto its platform: m
+  // along, and which side.
+  const opens = new Map<string, Array<{ z: number; side: number }>>();
+  function doorsOpen(r: Run, c: number): Array<{ z: number; side: number }> {
+    const stop = stopOf(r, r.w.at);
+    if (!stop) return [];
+    const key = `${r.key}:${r.w.at}:${c}`;
+    let list = opens.get(key);
+    if (list) return list;
+    list = [];
+    const L = stop.level;
+    const W = look.loaded!.walkable(r.train.cars[c].cab);
+    for (const z of W.doors) {
+      for (const side of [-1, 1]) {
+        r.train.point(c, side * (W.outer + 0.6), 0, z, _pt);
+        if (space!.under(_pt.x, _pt.z, L.floor + 0.2, _in) && Math.abs(_in.floor - L.floor) < 0.05) list.push({ z, side });
+      }
+    }
+    if (opens.size > 64) opens.clear();
+    opens.set(key, list);
+    return list;
+  }
+  const standingAt = (r: Run) => r.w.at >= 0 && r.w.v < STOOD;
+  // The cars that are somewhere to be (space.js): the one you're on your feet
+  // in, where you walk about it; and, near you, those of the trains standing
+  // at a platform, their doors open onto it.
+  type CarRoom = { x: number; z: number; yaw: number; rail: number; inside: ReturnType<Look['walkable']>; open: Array<{ z: number; side: number }>; k: number; j: number; c: number };
+  // (the same objects each frame: as many as have been needed at once)
+  const rooms: CarRoom[] = [];
+  const pool: CarRoom[] = [];
+  const NONE: Array<{ z: number; side: number }> = [];
+  function room(x: number, z: number, yaw: number, rail: number, cab: boolean, open: Array<{ z: number; side: number }>, k: number, j: number, c: number) {
+    const o = pool[rooms.length] || (pool[rooms.length] = { x: 0, z: 0, yaw: 0, rail: 0, inside: look.loaded!.walkable(false), open: NONE, k: 0, j: 0, c: 0 });
+    o.x = x;
+    o.z = z;
+    o.yaw = yaw;
+    o.rail = rail;
+    o.inside = look.loaded!.walkable(cab);
+    o.open = open;
+    o.k = k;
+    o.j = j;
+    o.c = c;
+    rooms.push(o);
+  }
+  function putCars() {
+    if (!space || !look.loaded) return;
+    rooms.length = 0;
+    const r = runOf();
+    if (standing && r && aboard) {
+      const f = carDeck.still;
+      room(f.x, f.z, f.yaw, f.y, r.train.cars[aboard.car].cab, standingAt(r) ? doorsOpen(r, aboard.car) : NONE, r.k, r.j, aboard.car);
+    }
+    const p = player.pos;
+    for (const t of trains.values()) {
+      if (!standingAt(t)) continue;
+      for (let c = 0; c < CARS; c++) {
+        if (standing && t === r && c === aboard!.car) continue;
+        const g = t.train.cars[c].group;
+        if (!g.visible || Math.abs(g.position.x - p.x) > NEAR_CARS || Math.abs(g.position.z - p.z) > NEAR_CARS || Math.abs(g.position.y - p.y) > 4) continue;
+        room(g.position.x, g.position.z, g.rotation.y, g.position.y, t.train.cars[c].cab, doorsOpen(t, c), t.k, t.j, c);
+      }
+    }
+    space.setCars(rooms);
+  }
+  // Each frame, once the trains are where they are now and before you move:
+  // carried in the car you're on your feet in, or not, and the cars put
+  // where they are.
+  game.addSystem({
+    name: 'metro-cars',
+    phase: 'input',
+    update() {
+      if (!net || !space || !look.loaded) return;
+      const p = player.pos;
+      const W = look.loaded.walkable;
+      if (standing && aboard) {
+        const r = runOf();
+        // where you are in it, as it last put you
+        inFrame(carDeck.at, p.x, p.z, _l);
+        const I = r && W(r.train.cars[aboard.car].cab);
+        const inside = I && Math.abs(_l.x) < I.wall + OUT_CAR && _l.z > I.z0 - 1 && _l.z < I.z1 + 1 && Math.abs(p.y - carDeck.at.y - I.floor) < 1.5;
+        if (!r || !inside) {
+          // out of an open door onto the platform (or somewhere else altogether)
+          const L = r && standingAt(r) ? stopOf(r, r.w.at)?.level : null;
+          letGo();
+          if (L && levelAt(p.x, p.z, p.y + 0.05)) hud.flash(L.station.name, 2500);
+          save.touch();
+        } else {
+          frameOf(r, aboard.car, _l.z, carDeck.at);
+          // standing at a platform, where you walk about it is where it is
+          if (standingAt(r)) Object.assign(carDeck.still, carDeck.at);
+        }
+      }
+      putCars();
+      // walked in through an open door
+      if (!aboard && player.rides.free && player.space === space) {
+        for (const room of rooms) {
+          inFrame(room, p.x, p.z, _l);
+          if (Math.abs(_l.x) > room.inside.wall - IN_CAR || _l.z < room.inside.z0 || _l.z > room.inside.z1 || Math.abs(p.y - room.rail - room.inside.floor) > 0.5) continue;
+          const r = trains.get(`${room.k}#${room.j}`);
+          if (!r || !r.route) continue;
+          let seat = 0;
+          let sd = Infinity;
+          look.loaded.SEATS.forEach((s: { x: number; z: number }, k: number) => {
+            const d = Math.hypot(s.x - _l.x, s.z - _l.z);
+            if (d < sd) [sd, seat] = [d, k];
+          });
+          aboard = { k: r.k, j: r.j, car: room.c, seat };
+          standing = true;
+          frameOf(r, room.c, _l.z, carDeck.at);
+          Object.assign(carDeck.still, carDeck.at);
+          player.deck = carDeck;
+          putCars();
+          const next = stopOf(r, r.w.at >= 0 ? r.w.at + 1 : r.w.next);
+          hud.flash(`aboard, the ${r.route.line.name} to ${r.route.to}${next ? ` · next: ${next.level.station.name}` : ''}`, SAY);
+          save.touch();
+          break;
+        }
+      }
+    },
   });
   const stopOf = (r: Run, k: number) => (r.route && k >= 0 ? r.route.stops[k] : null);
-  function board(r: Run, car: number, seat: number) {
+  function board(r: Run, car: number, seat: number, quiet = false) {
     const taken = player.rides.take({
       by: 'metro',
       what: 'the train',
       aboard: seatPlace,
       lost() {
-        aboard = hold = null;
-        player.character.seat(null);
-        hud.cue(null, 'metro');
+        hold = null;
+        letGo();
         save.touch();
       },
     });
@@ -669,7 +876,7 @@ export function installMetro(game: Game) {
     player.vel.set(0, 0, 0);
     player.character.seat(SITTING);
     const next = stopOf(r, r.w.at >= 0 ? r.w.at + 1 : r.w.next);
-    hud.flash(`aboard, the ${r.route!.line.name} to ${r.route!.to}${next ? ` · next: ${next.level.station.name}` : ''}`, SAY);
+    if (!quiet) hud.flash(`aboard, the ${r.route!.line.name} to ${r.route!.to}${next ? ` · next: ${next.level.station.name}` : ''}`, SAY);
     save.touch();
   }
   // Off the train: onto the platform beside its doors.
@@ -682,17 +889,13 @@ export function installMetro(game: Game) {
       return false;
     }
     const was = aboard;
-    aboard = null;
-    hold?.release();
-    hold = null;
-    player.character.seat(null);
+    letGo();
     player.vel.set(0, 0, 0);
-    hud.cue(null, 'metro');
     if (r && at) {
       // the door of the car you were in that opens onto a platform
       const L = at.level;
       for (const d of r.train.doors(was.car)) {
-        if (!space!.inside(d.x, d.z, L.floor + 0.2, _in) || Math.abs(_in.floor - L.floor) > 0.05) continue;
+        if (!space!.under(d.x, d.z, L.floor + 0.2, _in) || Math.abs(_in.floor - L.floor) > 0.05) continue;
         const yaw = Math.atan2(d.x - (r.train.cars[was.car].group.position.x as number), d.z - (r.train.cars[was.car].group.position.z as number));
         player.spawn(d.x, d.z, yaw, yaw + Math.PI, L.floor);
         break;
@@ -799,7 +1002,18 @@ export function installMetro(game: Game) {
   act.offer({
     id: 'metro-train',
     at() {
-      if (aboard) return { d: 0, word: 'get off', run: () => leave(), icon: pictures.PYLON };
+      if (aboard) {
+        const r = runOf();
+        const stood = !!r && standingAt(r);
+        if (standing) {
+          // on your feet: into a seat you're by; or off, at a platform
+          const seat = seatNear();
+          if (seat !== null) return { d: 0, word: 'sit down', run: () => sitDown(seat), icon: pictures.PYLON };
+          return stood ? { d: 0, word: 'get off', run: () => leave(), icon: pictures.PYLON } : null;
+        }
+        // in your seat: off, at a platform; or up, to walk about
+        return stood ? { d: 0, word: 'get off', run: () => leave(), icon: pictures.PYLON } : { d: 0, word: 'stand up', run: () => getUp(), icon: pictures.PYLON };
+      }
       if (!net || !below || !player.rides.free || !look.loaded) return null;
       const c = carNear();
       if (!c) return null;
@@ -1112,11 +1326,7 @@ export function installMetro(game: Game) {
         if (!run || !run.route || (run.w.at < 0 && run.w.next < 0)) {
           const way = run?.route || tables[aboard.k].pattern.ways[0];
           const last = way.stops[way.stops.length - 1];
-          aboard = null;
-          hold?.release();
-          hold = null;
-          player.character.seat(null);
-          hud.cue(null, 'metro');
+          letGo();
           descend(last.level.station, null, last.level).catch(() => {});
           return;
         }
@@ -1132,8 +1342,8 @@ export function installMetro(game: Game) {
             hud.flash(goes ? `the ${line} goes on to ${run.route.to} from here, past life-size Washington: everyone off` : `${run.route.to}: the end of the line · everyone off`, SAY);
             return;
           }
-          hud.cue({ html: `${stop.level.station.name} · the ${line} to ${run.route.to} · ${act.key('get off')} to get off · leaving in ${when(w.leaves)}` }, 'metro');
-        } else if (stop) hud.cue({ html: `the ${line} to ${run.route.to} · next: ${stop.level.station.name}, in ${when(w.due)}` }, 'metro');
+          hud.cue({ html: `${stop.level.station.name} · the ${line} to ${run.route.to} · ${act.key('get off')} to get off${standing ? ', or walk off' : ''} · leaving in ${when(w.leaves)}` }, 'metro');
+        } else if (stop) hud.cue({ html: `the ${line} to ${run.route.to} · next: ${stop.level.station.name}, in ${when(w.due)} · ${standing ? `${act.key('sit down')} by a seat to sit down` : `${act.key('stand up')} to stand up`}` }, 'metro');
       }
     },
   });
@@ -1220,7 +1430,20 @@ export function installMetro(game: Game) {
       if (!r || !r.route) return null;
       const at = stopOf(r, r.w.at);
       const next = stopOf(r, r.w.at >= 0 ? r.w.at + 1 : r.w.next);
-      return { line: r.route.line.id, to: r.route.to, at: at ? at.level.station.id : null, next: next ? next.level.station.id : null };
+      const out: NonNullable<ReturnType<MetroService['aboard']>> = { line: r.route.line.id, to: r.route.to, at: at ? at.level.station.id : null, next: next ? next.level.station.id : null, standing };
+      if (standing && aboard) {
+        // where you stand in the car, and its doors open onto a platform:
+        // just outside each, on it, and the aisle in front of it
+        inFrame(carDeck.at, player.pos.x, player.pos.z, _l);
+        out.across = +_l.x.toFixed(2);
+        out.along = +_l.z.toFixed(2);
+        const at = (x: number, z: number) => {
+          const q = r.train.point(aboard!.car, x, 0, z, { x: 0, y: 0, z: 0 });
+          return { x: q.x, z: q.z };
+        };
+        out.doors = (standingAt(r) ? doorsOpen(r, aboard.car) : []).map((d) => ({ ...at(d.side * 2.3, d.z), aisle: at(0, d.z) }));
+      }
+      return out;
     },
   });
 }

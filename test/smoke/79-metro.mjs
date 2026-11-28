@@ -1,6 +1,8 @@
 // The Metro: from a station's entrance on the street, down the escalators
-// onto its platform, under the vault; a train in, on it, along the tunnel to
-// the next station and off onto its platform; up the escalators to the street.
+// onto its platform, under the vault; a train in, on it; up out of your seat
+// as it goes, along the car and back into a seat, and up again; along the
+// tunnel to the next station, and out of its door onto the platform; up the
+// escalators to the street.
 //
 // Needs: nothing in particular (the stations are on the map from anywhere).
 // Leaves: you on the street at an entrance of the station after Dupont Circle.
@@ -63,18 +65,57 @@ export default async function ({ page, step, frames, shot }) {
     return { ...aboard, heard };
   });
 
-  await step('along the tunnel to the next station, and off', async () => {
-    const next = await page.evaluate(() => world.metro.aboard().next);
+  await step('on your feet as it goes, along the car, and back in a seat', async () => {
     const moving = await page.evaluate(() => T.until(() => !world.metro.trains().some((t) => t.standing && t.at === 'dupont-circle'), 60000));
     assert.ok(moving, 'it pulls out');
     await frames(60);
     assert.ok(await page.evaluate(() => !!world.player.space), 'in the tunnel, under the street');
     await shot('in a Metro train');
-    const arrived = await page.evaluate((id) => T.until(() => world.metro.aboard()?.at === id, 240000), next);
-    assert.ok(arrived, `it stands at ${next}`);
+    assert.equal(await here(), 'stand up', 'in your seat as it goes, F stands you up');
     await page.evaluate(() => world.act.press());
     await frames(10);
-    assert.equal(await page.evaluate(() => world.metro.aboard()), null, 'off it');
+    const up = await page.evaluate(() => world.metro.aboard());
+    assert.ok(up && up.standing && Math.abs(up.across) < 0.3, 'on your feet in the aisle');
+    // along the aisle, the car carrying you as you go
+    await page.evaluate(() => { const p = world.player; p.camYaw = p.yaw + Math.PI; });
+    await page.keyboard.down('KeyW');
+    await frames(30);
+    await page.keyboard.up('KeyW');
+    await frames(10);
+    const along = await page.evaluate(() => world.metro.aboard());
+    assert.ok(along && along.standing && Math.abs(along.along - up.along) > 0.5, 'walked along the car');
+    assert.ok(Math.abs(along.across) < 1.5 && Math.abs(along.along) < 11, 'still inside it');
+    // back the way you came, to your seat
+    await page.keyboard.down('KeyS');
+    const by = await page.evaluate(() => T.until(() => world.act.here()?.word === 'sit down', 10000));
+    await page.keyboard.up('KeyS');
+    await frames(5);
+    assert.ok(by && (await here()) === 'sit down', 'by a seat, F sits you down');
+    await page.evaluate(() => world.act.press());
+    await frames(10);
+    assert.equal(await page.evaluate(() => world.metro.aboard()?.standing), false, 'in a seat again');
+    await page.evaluate(() => world.act.press());
+    await frames(10);
+    assert.equal(await page.evaluate(() => world.metro.aboard()?.standing), true, 'and up again');
+    return { up: { across: up.across, along: up.along }, walked: { across: along.across, along: along.along } };
+  });
+
+  await step('along the tunnel to the next station, and out of its door', async () => {
+    const next = await page.evaluate(() => world.metro.aboard().next);
+    const arrived = await page.evaluate((id) => T.until(() => world.metro.aboard()?.at === id && world.metro.aboard().doors?.length > 0, 240000), next);
+    assert.ok(arrived, `it stands at ${next}, its doors open`);
+    // to the aisle in front of the nearest open door, and out of it (walked there)
+    const door = await page.evaluate(() => {
+      const p = world.player.pos;
+      return world.metro.aboard().doors.sort((a, b) => Math.hypot(a.aisle.x - p.x, a.aisle.z - p.z) - Math.hypot(b.aisle.x - p.x, b.aisle.z - p.z))[0];
+    });
+    await page.evaluate((d) => { world.player.steer = { x: d.aisle.x, z: d.aisle.z }; }, door);
+    assert.ok(await page.evaluate((d) => T.until(() => Math.hypot(world.player.pos.x - d.aisle.x, world.player.pos.z - d.aisle.z) < 0.4, 20000), door), 'to the door');
+    assert.equal(await here(), 'get off', 'by the door, F would get you off');
+    await page.evaluate((d) => { world.player.steer = { x: d.x, z: d.z }; }, door);
+    const off = await page.evaluate(() => T.until(() => !world.metro.aboard(), 20000));
+    await page.evaluate(() => { world.player.steer = null; });
+    assert.ok(off, 'walked off it');
     assert.ok(await page.evaluate(() => !!world.player.space), 'on the platform');
     return { at: next };
   });

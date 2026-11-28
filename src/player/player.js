@@ -19,10 +19,11 @@
 // Under the ground, in a cave (world/spaces.js), its floor is what you stand
 // on, its walls and roof keep you in, and the camera keeps to its air.
 //
-// Something you stand on can move (player.deck: a ship under way). What's
-// solid of it stays where it was made solid, and it's drawn where it is now;
-// while it carries you, you go about on it where it's solid, and are put
-// where that is on it now. So it carries you, and turns you with it.
+// Something you stand on can move (player.deck: a ship under way, a train's
+// car). What's solid of it stays where it was made solid, and it's drawn
+// where it is now; while it carries you, you go about on it where it's
+// solid, and are put where that is on it now. So it carries you, turns you
+// with it, and takes you up and down with it.
 //
 // Water held up in something built (world/basins.js: a pool, a hot tub) is
 // waded and swum in like the land's, where your feet are about as high as it.
@@ -319,9 +320,10 @@ export class Player extends Emitter {
     this._heading = 0;
     this._looked = 0; // s since you last looked about, while aboard
     // Something you stand on that moves, or null:
-    //   still      { x, z, yaw }: where what's solid of it is (its own
-    //              frame there, as world/frame.js's toWorld has it)
-    //   at         { x, z, yaw }: where it is now, and drawn
+    //   still      { x, z, yaw, y? }: where what's solid of it is (its own
+    //              frame there, as world/frame.js's toWorld has it; y, if
+    //              it rises and falls, how high that frame is)
+    //   at         { x, z, yaw, y? }: where it is now, and drawn
     // While it's set, you move about against what's solid of it at `still`,
     // and are put where that is on it `at` now. Who sets it sets it while
     // you're on it, and only then: set, you're taken to be standing on what's
@@ -428,7 +430,7 @@ export class Player extends Emitter {
     this.spawn(x, z, yaw, camYaw, y);
     if (!d) return;
     this._moveFrame(d.still, d.at);
-    this._deckAt = { x: d.at.x, z: d.at.z, yaw: d.at.yaw };
+    this._deckAt = { x: d.at.x, z: d.at.z, yaw: d.at.yaw, y: d.at.y };
   }
 
   get eye() {
@@ -466,15 +468,16 @@ export class Player extends Emitter {
     this._update(dt);
     // ...and back to where that is on it now
     this._moveFrame(d.still, d.at);
-    this._deckAt = { x: d.at.x, z: d.at.z, yaw: d.at.yaw };
+    this._deckAt = { x: d.at.x, z: d.at.z, yaw: d.at.yaw, y: d.at.y };
   }
 
-  // Everything about you placed relative to `from` ({ x, z, yaw }), placed
-  // the same relative to `to` instead: where you are and look from, which
-  // way you face and move.
+  // Everything about you placed relative to `from` ({ x, z, yaw, y? }),
+  // placed the same relative to `to` instead: where you are and look from,
+  // which way you face and move.
   _moveFrame(from, to) {
     const turn = to.yaw - from.yaw;
-    if (!turn && from.x === to.x && from.z === to.z) return;
+    const rise = (to.y ?? 0) - (from.y ?? 0);
+    if (!turn && !rise && from.x === to.x && from.z === to.z) return;
     const cf = Math.cos(from.yaw);
     const sf = Math.sin(from.yaw);
     const ct = Math.cos(to.yaw);
@@ -486,6 +489,7 @@ export class Player extends Emitter {
       const lz = dx * sf + dz * cf;
       v.x = to.x + lx * ct + lz * st;
       v.z = to.z - lx * st + lz * ct;
+      v.y += rise;
     };
     move(this.pos);
     move(this.camTarget);

@@ -23,7 +23,7 @@ import { createBuildingMaterial } from '../build/surfaces.js';
 
 export { buildPiece, piecesOf, PIECE } from './track.js';
 export { buildLevel, buildVault, buildEntrance } from './stations.js';
-export { MetroTrain, TrainKit, SEATS, CAR } from './trains.js';
+export { MetroTrain, TrainKit, SEATS, CAR, walkable, insideFrame } from './trains.js';
 
 // how much of its colour each gives off as light of its own, and how much
 // of the scene's light it takes as well (1: all of it, as anything does)

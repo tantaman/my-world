@@ -27,6 +27,9 @@
 //                                         out.x, y (the hips), z, yaw
 //   train.doors(car, out)                 the doors of a car, each side: [{ x, z, side }]
 //   train.inside(car, from, dir)          m along dir from `from` (in the car) to its walls
+//   train.frame(car, out)                 where a car is: out.x, y (its rail), z, yaw
+//   insideFrame(frame, cab, from, dir)    likewise, for a car at a frame (level: no tip)
+//   walkable(cab)                         what's walkable inside a car, for space.js
 //   train.point(car, x, y, z, out)        where (x, y, z) in a car's own frame is, in the world
 //
 // A car rests on two trucks TRUCK m either side of its middle; each sits on
@@ -310,6 +313,62 @@ function wheel(m, x, z, col) {
 function insideOf(cab) {
   return { z0: -CAR.len / 2 + 0.2, z1: cab ? CAR.len / 2 - CAB - 0.1 : CAR.len / 2 - 0.2 };
 }
+
+// How far (m) along d from o (both in a car's own frame) its walls, floor,
+// ceiling or ends are, kept `clear` m back from them; Infinity if o isn't
+// inside it.
+function outOf(cab, o, d, clear) {
+  const { z0, z1 } = insideOf(cab);
+  const lo = [-IN.wall + clear, CAR.floor + clear, z0 + clear];
+  const hi = [IN.wall - clear, IN.ceiling - clear, z1 - clear];
+  const p = [o.x, o.y, o.z];
+  const v = [d.x, d.y, d.z];
+  let t = Infinity;
+  for (let k = 0; k < 3; k++) {
+    if (p[k] < lo[k] || p[k] > hi[k]) return Infinity;
+    if (v[k] > 1e-9) t = Math.min(t, (hi[k] - p[k]) / v[k]);
+    else if (v[k] < -1e-9) t = Math.min(t, (lo[k] - p[k]) / v[k]);
+  }
+  return t;
+}
+
+// As train.inside, for a car standing level at `frame` ({ x, y (its rail),
+// z, yaw }, as train.frame gives).
+export function insideFrame(frame, cab, from, dir, clear = 0.15) {
+  const c = Math.cos(frame.yaw);
+  const s = Math.sin(frame.yaw);
+  const dx = from.x - frame.x;
+  const dz = from.z - frame.z;
+  _o.set(dx * c - dz * s, from.y - frame.y, dx * s + dz * c);
+  _d.set(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+  return outOf(cab, _o, _d, clear);
+}
+
+// What's walkable inside a car, in its own frame (x across, y up from the
+// rail, z along), for the space you walk about it in (space.js, which has
+// no three.js): its floor and ceiling; its walls, and its outside; its ends;
+// its doors (m along) and half a door's width; and the runs of seats in the
+// way, [x0, x1, z0, z1] each, their edges by the aisle taken SEAT_ROOM in
+// from where they're drawn, so that there's room to walk down it.
+const SEAT_ROOM = 0.12; // m
+function walkableOf(cab) {
+  const { z0, z1 } = insideOf(cab);
+  const seats = [];
+  for (const side of [-1, 1]) {
+    const zs = [...new Set(SEATS.filter((s) => Math.sign(s.x) === side && !(cab && s.z > z1 - 0.6)).map((s) => s.z))].sort((a, b) => a - b);
+    const inner = Math.min(...SEATS.map((s) => Math.abs(s.x))) - 0.22 + SEAT_ROOM;
+    const [x0, x1] = side > 0 ? [inner, IN.wall] : [-IN.wall, -inner];
+    for (let k = 0; k < zs.length; ) {
+      let j = k;
+      while (j + 1 < zs.length && zs[j + 1] - zs[j] < SEAT.row + 0.01) j++;
+      seats.push([x0, x1, zs[k] - SEAT.depth / 2 - 0.03, zs[j] + SEAT.depth / 2 + 0.03]);
+      k = j + 1;
+    }
+  }
+  return { floor: CAR.floor, ceiling: IN.ceiling, wall: IN.wall, outer: CAR.half, z0, z1, doors: DOORS, doorHalf: DOOR_HALF, seats };
+}
+const WALKABLE = { cab: walkableOf(true), mid: walkableOf(false) };
+export const walkable = (cab) => (cab ? WALKABLE.cab : WALKABLE.mid);
 
 // The inside's outline across a car, round from the floor at one side.
 const PROFILE = [[-IN.wall, CAR.floor], [IN.wall, CAR.floor], [IN.wall, IN.cove], [IN.edge, IN.ceiling], [-IN.edge, IN.ceiling], [-IN.wall, IN.cove]];
@@ -604,18 +663,18 @@ export class MetroTrain {
     _q.copy(g.quaternion).invert();
     _o.set(from.x, from.y, from.z).sub(g.position).applyQuaternion(_q);
     _d.set(dir.x, dir.y, dir.z).applyQuaternion(_q);
-    const { z0, z1 } = insideOf(c.cab);
-    const lo = [-IN.wall + clear, CAR.floor + clear, z0 + clear];
-    const hi = [IN.wall - clear, IN.ceiling - clear, z1 - clear];
-    const o = [_o.x, _o.y, _o.z];
-    const d = [_d.x, _d.y, _d.z];
-    let t = Infinity;
-    for (let k = 0; k < 3; k++) {
-      if (o[k] < lo[k] || o[k] > hi[k]) return Infinity;
-      if (d[k] > 1e-9) t = Math.min(t, (hi[k] - o[k]) / d[k]);
-      else if (d[k] < -1e-9) t = Math.min(t, (lo[k] - o[k]) / d[k]);
-    }
-    return t;
+    return outOf(c.cab, _o, _d, clear);
+  }
+
+  // Where car `car` is: its middle (out.x, out.z), its rail there (out.y),
+  // and the way it faces (out.yaw: its own z is (sin yaw, cos yaw)).
+  frame(car, out) {
+    const g = this.cars[car].group;
+    out.x = g.position.x;
+    out.y = g.position.y;
+    out.z = g.position.z;
+    out.yaw = g.rotation.y;
+    return out;
   }
 
   // Where a car's doors are, in the world, on its right side (+1) and left (-1).

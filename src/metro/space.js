@@ -14,6 +14,13 @@
 // under the street): that's walked down into, while the entrance is stood up
 // (addWell).
 //
+// Inside a train's car is somewhere to be too (setCars): its floor, between
+// its walls and ends, round its seats; and while it stands at a platform,
+// out of its open doors onto the platform and in again. The car you're in
+// is put here where it was when you got up (or last stood at a platform),
+// which is where you walk about in it: the feature carries you from there
+// to where the car is now (player.deck).
+//
 // Under the street no daylight gets in (light: next to none), but all of it
 // is lit by its own lamps (lamps): the station by the light washed up its
 // vault, a tunnel by the train you're riding through it. So the eye gets
@@ -32,6 +39,8 @@ const WIDER = 1.6; // m a vault reaches out past its outermost platform or track
 const ABOVE = 1.2; // m under a platform's floor that feet still count as on it
 const OPEN_UP = 6; // m over an open platform's floor that still counts as on it
 const UNDER = 0.02; // the daylight under the street
+const DOOR_OUT = 0.6; // m past a car's side that its open door's floor reaches, over the platform's edge
+const DOOR_IN = 0.8; // m in from a car's wall that its open door is taken to start
 
 const _o = { a: 0, c: 0 };
 const _w = { along: 0, c: 0 };
@@ -90,8 +99,85 @@ export class MetroSpace {
       }
     }
     Object.assign(this, { x0, z0, x1, z1 });
-    this._hit = { room: null, tube: null, well: null, floor: 0, roof: 0, c: 0, a: 0, across: 0, u: 0 };
+    this._hit = { room: null, tube: null, well: null, car: null, floor: 0, roof: 0, c: 0, a: 0, across: 0, u: 0, lx: 0, lz: 0 };
     this.wells = new Set();
+    this.cars = [];
+  }
+
+  // The cars that are somewhere to be just now: [{ x, z, yaw (its middle,
+  // and the way it faces: its own z is (sin yaw, cos yaw)), rail (how high
+  // its rail is there), inside (what's walkable of it, in its own frame:
+  // trains.js walkable()), open: [{ z, side }] (the doors open onto a
+  // platform: m along, and which side, ±1 across) }].
+  setCars(cars) {
+    this.cars = cars;
+  }
+
+  // The car (x, z) is in, for feet at about y: inside it, or in one of its
+  // open doors (out to a little past its side, over the platform's edge).
+  // Fills out.lx and out.lz, where in its frame.
+  _car(x, z, y, out) {
+    for (const car of this.cars) {
+      const I = car.inside;
+      if (y < car.rail + I.floor - ABOVE || y > car.rail + I.ceiling) continue;
+      const c = Math.cos(car.yaw);
+      const s = Math.sin(car.yaw);
+      const dx = x - car.x;
+      const dz = z - car.z;
+      const lx = dx * c - dz * s;
+      const lz = dx * s + dz * c;
+      let ok = Math.abs(lx) <= I.wall && lz >= I.z0 && lz <= I.z1;
+      for (const d of car.open) if (!ok && d.side * lx > 0 && d.side * lx <= I.outer + DOOR_OUT && Math.abs(lz - d.z) <= I.doorHalf) ok = true;
+      if (!ok) continue;
+      out.lx = lx;
+      out.lz = lz;
+      return car;
+    }
+    return null;
+  }
+
+  // On foot in a car: how far to what keeps you in it (out.d, < 0 in it),
+  // and the way out of that (out.nx, out.nz). Its walls and ends and the
+  // runs of seats; or in an open door, its sides, out to the car's outside
+  // (past it, over the platform, nothing).
+  _carWalls(car, lx, lz, out) {
+    const I = car.inside;
+    let d = Infinity;
+    let nx = 0;
+    let nz = 0;
+    const by = (v, ax, az) => {
+      if (v < d) [d, nx, nz] = [v, ax, az];
+    };
+    by(I.wall - lx, -1, 0);
+    by(I.wall + lx, 1, 0);
+    by(lz - I.z0, 0, 1);
+    by(I.z1 - lz, 0, -1);
+    for (const [x0, x1, z0, z1] of I.seats) {
+      const ox = Math.max(x0 - lx, lx - x1);
+      const oz = Math.max(z0 - lz, lz - z1);
+      if (ox > 0 && oz > 0) {
+        const l = Math.hypot(ox, oz);
+        by(l, (lx < x0 ? -ox : ox) / l, (lz < z0 ? -oz : oz) / l);
+      } else if (ox > oz) by(ox, lx < (x0 + x1) / 2 ? -1 : 1, 0);
+      else by(oz, 0, lz < (z0 + z1) / 2 ? -1 : 1);
+    }
+    // an open door: its sides, from well inside to the car's outside
+    for (const o of car.open) {
+      const across = o.side * lx;
+      const along = Math.abs(lz - o.z);
+      if (across < I.wall - DOOR_IN || along > I.doorHalf) continue;
+      let v = across > I.outer ? Infinity : I.doorHalf - along;
+      let ax = 0;
+      let az = lz < o.z ? 1 : -1;
+      if (across - (I.wall - DOOR_IN) < v) [v, ax, az] = [across - (I.wall - DOOR_IN), o.side, 0];
+      if (v > d) [d, nx, nz] = [v, ax, az];
+    }
+    const c = Math.cos(car.yaw);
+    const s = Math.sin(car.yaw);
+    out.d = d;
+    out.nx = nx * c + nz * s;
+    out.nz = -nx * s + nz * c;
+    return out;
   }
 
   // An entrance's well: { x, z (the top of its escalators), dx, dz (the way
@@ -151,8 +237,18 @@ export class MetroSpace {
 
   // What's at (x, z) for feet at about y: a room (a station's level), or a
   // tunnel. Fills this._hit.
-  _find(x, z, y) {
+  _find(x, z, y, cars = true) {
     const h = this._hit;
+    const car = cars && this.cars.length ? this._car(x, z, y, h) : null;
+    h.car = car;
+    if (car) {
+      h.room = null;
+      h.tube = null;
+      h.well = null;
+      h.floor = car.rail + car.inside.floor;
+      h.roof = car.rail + car.inside.ceiling;
+      return h;
+    }
     const w = this.wells.size ? this._well(x, z, _w) : null;
     if (w) {
       const floor = this.wellFloor(w, _w.along);
@@ -217,6 +313,20 @@ export class MetroSpace {
     return true;
   }
 
+  // As inside(), but only the platforms, tunnels and wells, never a car.
+  under(x, z, y, out) {
+    const h = this._find(x, z, y, false);
+    if (!h) return false;
+    out.floor = h.floor;
+    out.roof = h.roof;
+    return true;
+  }
+
+  // The car (x, z) is in, for feet at about y, or null.
+  carAt(x, z, y) {
+    return this.cars.length ? this._car(x, z, y, this._hit) : null;
+  }
+
   // On foot, the platform is all there is: its edges and its ends are walls,
   // and anywhere else (over the track) is in them, the way out towards it.
   walls(x, z, out, y = Infinity) {
@@ -225,6 +335,7 @@ export class MetroSpace {
     out.nx = 0;
     out.nz = 0;
     if (!h) return out;
+    if (h.car) return this._carWalls(h.car, h.lx, h.lz, out);
     if (h.well) {
       // its sides, and its far end (the top is open, to the street)
       const w = h.well;
@@ -286,6 +397,14 @@ export class MetroSpace {
   // Open air, at least m from the vault, the tube or the floor? (Only under
   // the street: an open platform's air is the sky's.)
   air(x, y, z, m = 0) {
+    for (const car of this.cars) {
+      const I = car.inside;
+      const c = Math.cos(car.yaw);
+      const s = Math.sin(car.yaw);
+      const lx = (x - car.x) * c - (z - car.z) * s;
+      const lz = (x - car.x) * s + (z - car.z) * c;
+      if (Math.abs(lx) < I.wall - m && lz > I.z0 + m && lz < I.z1 - m && y > car.rail + I.floor + m && y < car.rail + I.ceiling - m) return true;
+    }
     const w = this.wells.size ? this._well(x, z, _w) : null;
     if (w && Math.abs(_w.c) < w.half - m && y > this.wellFloor(w, _w.along) + m && y < this.wellRoof(w, _w.along) - m) return true;
     const cell = this._cell(x, z);
