@@ -1,9 +1,10 @@
 // The Metro's signs, painted in code onto a canvas: the brown pylon at an
 // entrance, with its white M and a band of colour for each line that stops
 // there; a station's name on the pylons along its platforms, with a dot for
-// each line; the sign on a train's front and the ones along its sides, its
-// line's colour and where it's going; and the boards hung over a platform
-// that say when the next trains come, as Metro's do:
+// each line; the system's map, for the lit cases on a platform; the sign on
+// a train's front and the ones along its sides, its line's colour and where
+// it's going; and the boards hung over a platform that say when the next
+// trains come, as Metro's do:
 //
 //   LN  CAR  DEST       MIN
 //   RD   6   Glenmont     3
@@ -115,6 +116,67 @@ export function destination(colour, line, to) {
     g.textAlign = 'left';
     fit(g, to, w - 186, 34);
     g.fillText(to, 172, h / 2 + 1);
+  });
+}
+
+// The system's map, as it hangs in a lit case on a platform: every line in
+// its colour where it really runs (`routes`: [{ colour, x, z }], a service's
+// track as points in the world), a dot at each station (`stops`: [[x, z]]),
+// under a brown band with the M. Lines that share a track are drawn side by
+// side. (null in Node.)
+export function systemMap(routes, stops) {
+  return paint('system-map', 512, 768, (g, w, h) => {
+    g.fillStyle = '#f3f1ea';
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = BRONZE;
+    g.fillRect(0, 0, w, 96);
+    g.fillStyle = '#f4f1ea';
+    g.textBaseline = 'middle';
+    g.textAlign = 'left';
+    g.font = `bold 72px ${FONT}`;
+    g.fillText('M', 22, 50);
+    g.font = `bold 34px ${FONT}`;
+    g.fillText('System Map', 110, 50);
+    // everything drawn fitted into the page under the band, north up
+    let [x0, z0, x1, z1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const r of routes) {
+      for (let i = 0; i < r.x.length; i++) [x0, z0, x1, z1] = [Math.min(x0, r.x[i]), Math.min(z0, r.z[i]), Math.max(x1, r.x[i]), Math.max(z1, r.z[i])];
+    }
+    const room = { x: 34, y: 130, w: w - 68, h: h - 190 };
+    const k = Math.min(room.w / (x1 - x0 || 1), room.h / (z1 - z0 || 1));
+    const at = (x, z) => [room.x + room.w / 2 + (x - (x0 + x1) / 2) * k, room.y + room.h / 2 + (z - (z0 + z1) / 2) * k];
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    routes.forEach((r, n) => {
+      // (set a little to one side of the others, so those on the same track show)
+      const off = (n - (routes.length - 1) / 2) * 2.4;
+      g.strokeStyle = r.colour;
+      g.lineWidth = 5;
+      g.beginPath();
+      // (a point every 60 m or so is plenty)
+      let last = null;
+      for (let i = 0; i < r.x.length; i++) {
+        const p = at(r.x[i], r.z[i]);
+        if (last && i < r.x.length - 1 && Math.hypot(p[0] - last[0], p[1] - last[1]) < 2) continue;
+        if (last) g.lineTo(p[0] + off, p[1] + off);
+        else g.moveTo(p[0] + off, p[1] + off);
+        last = p;
+      }
+      g.stroke();
+    });
+    for (const [x, z] of stops) {
+      const p = at(x, z);
+      g.fillStyle = '#ffffff';
+      g.strokeStyle = '#222222';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(p[0], p[1], 4.2, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+    }
+    g.fillStyle = '#55504a';
+    g.font = `20px ${FONT}`;
+    g.fillText('Washington Metropolitan Area', 34, h - 34);
   });
 }
 

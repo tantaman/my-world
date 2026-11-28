@@ -14,6 +14,8 @@
 //   timetable.js where every train is, by the clock on the wall
 //   space.js     the platforms, the tunnels and the entrances' wells, as a place to be in
 //   look.js      (fetched) the materials, and what builds it all:
+//     light.js     how a station under the street is lit: its rows of lamps, what its vault gives back
+//     under.js     what everything under a vault is drawn with, by that light
 //     track.js     tunnels, viaducts, ballast, rails
 //     stations.js  vaults, platforms, canopies, escalators; the entrances
 //     trains.js    the cars
@@ -119,7 +121,7 @@ const ENCLOSED = 0.8; // how shut in the station sounds (audio/soundscape.js)
 // over the rail (just under its ceiling). In the car you're riding in, its
 // strips of lamps light you from over the aisle ahead of you and behind you
 // (`seat`: m either way along, and how bright).
-const LAMP = { every: 22, up: 4.2, power: 3.5, range: 22, near: 45, color: [1.0, 0.8, 0.56] };
+const LAMP = { every: 22, up: 4.2, power: 3.5, range: 22, near: 45, color: [1.0, 0.94, 0.82] };
 const CAR_LAMP = { up: 2.95, power: 8, range: 11, decay: 1.3, near: 70, color: [0.9, 0.95, 1.0], seat: { along: 1.3, power: 2.5, range: 7 } };
 const BOARDS_EVERY = 1; // s between paintings of the boards near you
 const BOARDS_NEAR = 220; // m: the boards this near are kept up to date
@@ -345,7 +347,7 @@ export function installMetro(game: Game) {
         r: p.r,
         d,
         build: (m) => {
-          const b = m.buildPiece(p.t, p.s0, p.s1, { ground, outside: outsideOf(p.t), station: (x: number, z: number, y: number) => !!space!.stationAt(x, z, y), mats: mats! });
+          const b = m.buildPiece(p.t, p.s0, p.s1, { ground, outside: outsideOf(p.t), station: (x: number, z: number, y: number) => space!.stationAt(x, z, y), mats: mats! });
           return { key: p.key, x: p.x, z: p.z, r: p.r, over: b.over, under: b.under };
         },
       });
@@ -437,7 +439,7 @@ export function installMetro(game: Game) {
   async function standUp(x: number, z: number, keep: (w: Want) => boolean) {
     await ready();
     const m = look.loaded!;
-    if (!mats) mats = m.makeMaterials(net!.lines);
+    if (!mats) mats = m.makeMaterials(net!);
     for (const w of wanted(x, z)) {
       if (built.has(w.key) || !keep(w)) continue;
       try {
@@ -453,7 +455,7 @@ export function installMetro(game: Game) {
     work(ms: number) {
       const m = look.want();
       if (!m || !net) return false;
-      if (!mats) mats = m.makeMaterials(net.lines);
+      if (!mats) mats = m.makeMaterials(net);
       const t0 = performance.now();
       while (queue.length && performance.now() - t0 < ms) {
         const w = queue.shift()!;
@@ -492,7 +494,7 @@ export function installMetro(game: Game) {
   function placeTrains(t: number) {
     if (!net || !look.loaded) return;
     const m = look.loaded;
-    if (!mats) mats = m.makeMaterials(net.lines);
+    if (!mats) mats = m.makeMaterials(net);
     if (!kit) {
       kit = new m.TrainKit(mats);
       for (const g of [kit.cab, kit.mid]) for (const geo of Object.values(g)) shared.add(geo);
@@ -533,6 +535,7 @@ export function installMetro(game: Game) {
       }
     }
     near.sort((a, b) => a.d - b.d);
+    for (const list of inRooms.values()) list.length = 0;
     const want = new Set(near.slice(0, TRAINS_MOST).map((n) => n.key));
     for (const [key, r] of trains) {
       if (want.has(key)) continue;
@@ -557,18 +560,47 @@ export function installMetro(game: Game) {
       const line = tt.pattern.line;
       r.train.show(line.colour, line.name.replace(/ Line$/, ''), r.route!.to);
       r.train.place(r.route, r.w.s);
+      // each car's outside by where it is: in a station's vault, lit as the
+      // station is (and lighting it, from its windows); in a tunnel, by
+      // nothing; over the street, by the day
+      for (let c = 0; c < r.train.cars.length; c++) {
+        const car = r.train.cars[c];
+        const p = car.group.position;
+        const room = car.group.visible ? space!.stationAt(p.x, p.z, p.y) : null;
+        r.train.outside(c, room ? mats.room(room).car : pointAt(r.route!, r.w.s - (c + 0.5) * CAR_LEN, _q).kind === TUNNEL ? mats.tunnelCar : null);
+        if (!room) continue;
+        let list = inRooms.get(room);
+        if (!list) inRooms.set(room, (list = []));
+        list.push({ x: p.x, y: p.y, z: p.z, half: CAR_LEN / 2 - 1.2, d: Math.hypot(p.x - f.x, p.z - f.z) });
+      }
     }
   }
-  game.addSystem({ name: 'metro-trains', phase: 'input', update: () => placeTrains(clock()) });
+  // the cars in each station's room just now, nearest you first, for the room to be lit by (under.js)
+  const inRooms = new Map<NonNullable<ReturnType<MetroSpace['stationAt']>>, Array<{ x: number; y: number; z: number; half: number; d: number }>>();
+  function lightRooms() {
+    if (!mats) return;
+    for (const [room, list] of inRooms) {
+      mats.room(room).cars(list.sort((a, b) => a.d - b.d));
+      if (!list.length) inRooms.delete(room);
+    }
+  }
+  game.addSystem({
+    name: 'metro-trains',
+    phase: 'input',
+    update() {
+      placeTrains(clock());
+      lightRooms();
+    },
+  });
 
   // ── Light ──────────────────────────────────────────────────────────────────
-  // Under the street no daylight gets in (space.js), and the station's vault
-  // and platforms carry the light their lamps put on them (look.js). What
-  // moves through it is lit by lamps the pool of real lights gives to the
-  // nearest (render/lights.js): along each platform, the warm light come
-  // down off the vault; and in each car of a train, its own, which spills
-  // out of its windows onto the walls of the tunnel it's going through and
-  // the edge of a platform as it comes in.
+  // Under the street no daylight gets in (space.js). A station, and a
+  // train's outside while it's in one, are drawn by the station's own light
+  // (light.js, under.js), which takes none of the scene's. Whoever walks
+  // through it is lit by lamps the pool of real lights gives to the nearest
+  // (render/lights.js): along each platform, the light come down off the
+  // vault; and in each car of a train, its own, which spills out of its
+  // windows onto the walls of the tunnel it's going through.
   type Lamp = { x: number; y: number; z: number; color: number[]; power: number; range: number; decay: number; shadow: boolean };
   const lampsAt = new Map<Level, Lamp[]>();
   function lampsOf(L: Level): Lamp[] {

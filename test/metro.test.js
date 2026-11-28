@@ -23,6 +23,7 @@ import { Network, readSystem, pointAt, onLevel, fromLevel, TUNNEL, TUBE, PLATFOR
 import { Timetable, arrivals, DWELL, TRAIN_LEN, HEADWAY, ARRIVING } from '../src/metro/timetable.js';
 import { MetroSpace } from '../src/metro/space.js';
 import * as look from '../src/metro/look.js';
+import { roomLight, lit, vaultPoint, lightUniforms, STRIPS, LAMPS } from '../src/metro/light.js';
 import { inflate } from '../src/world/earth.js';
 import { HIKES } from '../src/world/hikes.js';
 import { loadHike } from '../src/world/landforms.js';
@@ -290,11 +291,61 @@ test('a platform is somewhere to stand, its edges walls; over the track and down
   assert.ok(!space.inside(well.x + 6, well.z, 17, out), 'gone with its entrance');
 });
 
+// ── How a station is lit ─────────────────────────────────────────────────────
+
+test('a station under the street is lit from its feet: the vault by its lamps, and everything else by the vault', () => {
+  const space = new MetroSpace(net);
+  const luma = (v) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  for (const [id, third] of [['dupont-circle', 'between'], ['farragut-north', 'pylons']]) {
+    const L = net.station(id).levels[0];
+    const room = space.roomOf(L);
+    const light = roomLight(room);
+    assert.equal(roomLight(room), light, 'worked out once for a room');
+    // a row of lamps along each wall's foot; and between the tracks, where
+    // they run side by side, or down the platform, where it's between them
+    assert.deepEqual(light.lamps.map((l) => l.kind), ['foot', 'foot', third], `${id}: its rows of lamps`);
+    for (const l of light.lamps) assert.ok(l.c > room.c0 && l.c < room.c1 && l.y > L.rail && l.y < room.crown && l.ay > 0.9, 'in the room, throwing its light up');
+    // the vault, looking in, θ round from one foot
+    const vault = (deg) => {
+      const th = (deg * Math.PI) / 180;
+      const [c, y] = vaultPoint(room, th);
+      const n = [0, Math.cos(th) / room.half, -Math.sin(th) / (room.crown - room.spring)];
+      const l = Math.hypot(n[1], n[2]);
+      return luma(lit(light, c, y, [0, n[1] / l, n[2] / l]));
+    };
+    const [low, haunch, crown] = [vault(5), vault(40), vault(90)];
+    assert.ok(low > crown && low > haunch, `${id}: brightest over the lamps at its foot (${low.toFixed(2)}, ${haunch.toFixed(2)}, ${crown.toFixed(2)})`);
+    assert.ok(crown > 0.3 && haunch > 0.3, 'and lit all the way over its crown');
+    // (with a row between the tracks straight under it, the crown is brighter than the haunches)
+    if (third === 'between') assert.ok(crown > haunch * 1.3, 'the crown lit from between the tracks');
+    assert.ok(Math.abs(vault(40) - vault(140)) < 0.12 * haunch, 'much the same either side');
+    // the platform: none of the lamps shines on it (they're behind their
+    // lips), and it's lit all the same, by what the vault gives back
+    const p = L.platforms[0];
+    const at = [(p.c0 + p.c1) / 2, L.floor];
+    const floor = luma(lit(light, at[0], at[1], [0, 0, 1]));
+    assert.equal(floor, luma(lit(light, at[0], at[1], [0, 0, 1], [0, 0, 0], () => 0)), 'nothing on the floor straight from a lamp');
+    assert.ok(floor > 0.15 && floor < low, `${id}: the floor lit by the vault (${floor.toFixed(2)})`);
+    // and what faces along the station is lit too, by the length of the vault it looks down
+    assert.ok(luma(lit(light, room.mid, L.floor + 3, [1, 0, 0])) > 0.1, 'an end wall is lit');
+    // the white of fluorescent tubes, and warmer for having come back off the concrete and the tile
+    const colour = lit(light, at[0], at[1], [0, 0, 1]);
+    assert.ok(colour[0] > colour[2] && colour[1] > colour[2], 'warm');
+    // as a shader is given it: of the sizes the shader is written for, and all numbers
+    const u = lightUniforms(room);
+    assert.equal(u.lamp.length, LAMPS);
+    assert.equal(u.strip.length, STRIPS + 1);
+    assert.equal(u.stripB.length, STRIPS);
+    for (const v of [u.vault, ...u.lamp, ...u.lampCol, ...u.strip, ...u.stripB, u.floor, u.all]) for (const x of v) assert.ok(Number.isFinite(x), 'a number');
+    assert.ok(Math.abs(u.strip[0][0] + room.half) < 1e-9 && Math.abs(u.strip[STRIPS][0] - room.half) < 1e-9, 'the strips run from one foot of the vault to the other, measured from its middle');
+  }
+});
+
 // ── What it looks like ───────────────────────────────────────────────────────
 
 test('stations, track, entrances and trains are built, the vault looking in', () => {
   const space = new MetroSpace(net);
-  const mats = look.makeMaterials(net.lines);
+  const mats = look.makeMaterials(net);
   const ground = () => 40;
   const finite = (o) => {
     let n = 0;
@@ -316,7 +367,7 @@ test('stations, track, entrances and trains are built, the vault looking in', ()
   assert.ok(finite(b.group) > 20000, 'a vault of coffers');
   assert.ok(b.spots.length >= 1, 'escalators up from its platforms');
   // the vault's shell: its faces look into the room
-  const shell = b.group.children.find((m) => m.material === mats.vault);
+  const shell = b.group.children.find((m) => m.material === mats.room(room).shell);
   const pos = shell.geometry.attributes.position;
   const nor = shell.geometry.attributes.normal;
   const mid = new THREE.Vector3();
@@ -335,6 +386,14 @@ test('stations, track, entrances and trains are built, the vault looking in', ()
   }
   void middle;
   assert.ok(inward / total > 0.97, `the vault looks inward (${inward} of ${total})`);
+  // everything under the vault is drawn with the room's own materials, by its own light
+  const own = Object.values(mats.room(room)).filter((m) => m && m.isMaterial);
+  let drawn = 0;
+  b.group.traverse((m) => {
+    if (m.isMesh && own.includes(m.material)) drawn++;
+  });
+  assert.ok(drawn >= 4, 'the vault, what stands under it, its tile and its granite');
+  assert.equal(mats.room(room), mats.room(room), 'a room has one set of materials');
   const over = net.station('rhode-island-avenue').levels[0];
   assert.ok(!look.buildLevel(over, space.roomOf(over), { ground, mats }).under, 'over the street, open');
   for (const e of st.entrances.slice(0, 2)) assert.ok(finite(look.buildEntrance(e, st, { ground, mats, under: true })) > 200, 'an entrance, its pylon and its well');
@@ -359,4 +418,19 @@ test('stations, track, entrances and trains are built, the vault looking in', ()
   assert.ok(Math.hypot(seat.x - car.x, seat.z - car.z) < 12 && seat.y > car.y + 1, 'a seat in the car, over its floor');
   const doors = train.doors(2);
   assert.equal(doors.length, 6, 'three pairs of doors a side');
+  // a car's outside is drawn by where it is: in a station, as the station is lit
+  const outside = train.cars[2].outer;
+  assert.equal(outside.material, mats.solid, 'in the day, as anything is');
+  train.outside(2, mats.room(room).car);
+  assert.equal(outside.material, mats.room(room).car);
+  train.outside(2, mats.tunnelCar);
+  assert.equal(outside.material, mats.tunnelCar);
+  train.outside(2, null);
+  assert.equal(outside.material, mats.solid);
+  // and the cars in a room light it from their windows: the nearest few
+  mats.room(room).cars([{ x: L.x, y: L.rail, z: L.z, half: 9 }]);
+  const lit0 = mats.room(room).shell.uniforms.uCar.value;
+  assert.ok(lit0[0].w === 9 && Math.abs(lit0[0].x) < 1e-6 && lit0[1].w === 0, 'one car, at the middle of the level');
+  mats.room(room).cars([]);
+  assert.equal(lit0[0].w, 0, 'and gone');
 });
