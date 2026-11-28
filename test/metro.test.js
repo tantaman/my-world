@@ -280,6 +280,14 @@ test('a platform is somewhere to stand, its edges walls; over the track and down
   assert.ok(!space.air(mid.x, mid.y + TUBE.top + 1, mid.z, 0), 'and over it, the earth');
   assert.ok(space.light(on.x, on.z) < 0.1 && space.light(mid.x, mid.z) < 0.1, 'no daylight under the street');
   assert.ok(space.lamps(on.x, on.z) >= 0.5, 'but lit by its own lamps: no headlamp');
+  // a vault with no way to see out of it is sealed; one whose track comes up into the open near it isn't
+  const rooms = net.levels.filter((l) => l.what === 'tunnel').map((l) => space.roomOf(l));
+  assert.ok(space.roomOf(net.station('dupont-circle').levels[0]).sealed, 'Dupont Circle: deep in the tunnels, sealed');
+  assert.ok(rooms.some((r) => r.sealed) && rooms.some((r) => !r.sealed), 'some are and some are not');
+  for (const r of rooms) {
+    const near = net.tracks.some((t) => Array.from({ length: t.n - 1 }, (_, i) => i).some((i) => t.kind[i] !== TUNNEL && Math.hypot(t.x[i] - r.L.x, t.z[i] - r.L.z) < 300));
+    if (near) assert.ok(!r.sealed, `${r.L.station.id}: track in the open within 300 m, so not sealed`);
+  }
   // an entrance's well, down from the street
   const well = { x: on.x + 400, z: on.z, dx: 1, dz: 0, half: 1.8, run: 12, g0: 20, depth: 6.6, open: 0.45 };
   space.addWell(well);

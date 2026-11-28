@@ -283,6 +283,7 @@ place in that order, not at the end:
 | `wildlife/wildlife.js` | shooting at the animals, or startling them with a loud noise | `wildlife.aimed(o, d, far)`, `kill(hit)`, `startle(x, z, reach)` |
 | `world/basins.js` | water held up in something built (a pool, a tub), to wade and swim in | `game.basins.set(owner, [basin])` |
 | `world/breakers.js` | waves breaking on a shore, for the sea to rise with and anyone to ride | `game.breakers.set(break)`; how high they stand: `breakers.sample(x, z)`, `chunks.waterAt`'s `rise` |
+| `world/chunks.js` | somewhere shut in under the ground, not far under it, that the ground mustn't show through into (the skirts of its chunks hang metres down) | `game.chunks.hideGround(owner, on)`, while the eye is in it |
 | `world/claims.ts` | what a search for somewhere to put a thing keeps clear of, from what was there first | `keepClear([landOf(landforms), placesOf(sites), …])` → `keepOff(x0, z0, x1, z1)`, `keepOff.ready` |
 | `world/country.js` | a kind of country (its ground, plants, sky, animals, what its trees are called) | an entry in `COUNTRY` |
 | `world/country.js` | what kind of country a climate is, out on the real Earth | an entry in `EARTH_COUNTRY` |

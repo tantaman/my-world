@@ -58,7 +58,7 @@ const WARM_WHITE = [0.97, 1.0, 0.85];
 // down the platform. (Set against a photograph of Dupont Circle from its
 // mezzanine: the vault is brightest at its crown, straight over the row
 // between the tracks, then low on its haunches, over the rows at its feet.)
-const POWER = { foot: 1.6, between: 8.5, pylons: 3.4 };
+const POWER = { foot: 1.5, between: 7.8, pylons: 3.1 };
 // How narrowly each throws it (1: as wide as a bare tube; more: a beam):
 // the row between the tracks is in a trough, and throws its light straight
 // up at the crown.

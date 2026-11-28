@@ -8,6 +8,11 @@ Real photographs to set the look against (`npm run look`, tools/look.mjs).
   all of that.
 - `hikes/<hike>/photo-<k>.jpg`: another photo taken on the walk, numbered as
   in the hike's `photos`.
+- `metro/<station>.jpg`, `metro/<station>-mezzanine.jpg`: a Metro station
+  under the street, down its platform or from its mezzanine
+  (`npm run look -- metro:dupont-circle:mezzanine`). Or `--ref` a photograph
+  kept anywhere: the stations' look was set against two on Wikimedia Commons
+  (src/metro/README.md says which).
 
 They're yours. Their EXIF says where and when you were; the hikes in
 src/world/hikes.js already say where. Commit them if you're happy for that to

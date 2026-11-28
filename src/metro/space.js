@@ -21,6 +21,10 @@
 // which is where you walk about in it: the feature carries you from there
 // to where the car is now (player.deck).
 //
+// A station's vault under the street is a room (roomOf, stationAt), and one
+// with no way to see out of it is `sealed`: no track comes up into the open
+// within sight down its tunnels.
+//
 // Under the street no daylight gets in (light: next to none), but all of it
 // is lit by its own lamps (lamps): the station by the light washed up its
 // vault, a tunnel by the train you're riding through it. So the eye gets
@@ -41,6 +45,7 @@ const OPEN_UP = 6; // m over an open platform's floor that still counts as on it
 const UNDER = 0.02; // the daylight under the street
 const DOOR_OUT = 0.6; // m past a car's side that its open door's floor reaches, over the platform's edge
 const DOOR_IN = 0.8; // m in from a car's wall that its open door is taken to start
+const SEES = 450; // m: track that comes out into the open this near a station's vault might be seen from it, down its tunnel
 
 const _o = { a: 0, c: 0 };
 const _w = { along: 0, c: 0 };
@@ -97,6 +102,18 @@ export class MetroSpace {
         const r = TUBE.half;
         cover(Math.min(tube.ax, tube.bx) - r, Math.min(tube.az, tube.bz) - r, Math.max(tube.ax, tube.bx) + r, Math.max(tube.az, tube.bz) + r, (c) => c.tubes.push(tube));
       }
+    }
+    // A room under the street with no track coming out into the open within
+    // sight of it is sealed: nothing of the land over it can be seen from it
+    // (room.sealed, for whoever draws the land: index.ts).
+    for (const room of this.rooms) {
+      if (!room.under) continue;
+      const { x, z } = room.L;
+      room.sealed = !net.tracks.some((t) => {
+        if (t.box[0] > x + SEES || t.box[2] < x - SEES || t.box[1] > z + SEES || t.box[3] < z - SEES) return false;
+        for (let i = 0; i + 1 < t.n; i++) if (t.kind[i] !== TUNNEL && Math.hypot(t.x[i] - x, t.z[i] - z) < SEES) return true;
+        return false;
+      });
     }
     Object.assign(this, { x0, z0, x1, z1 });
     this._hit = { room: null, tube: null, well: null, car: null, floor: 0, roof: 0, c: 0, a: 0, across: 0, u: 0, lx: 0, lz: 0 };
