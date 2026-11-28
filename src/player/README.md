@@ -136,8 +136,9 @@ starts sound only after a key or a click, so with a pad alone the forest may
 stay quiet until one.
 
 Plug in two, three or four pads and the screen splits, with someone else on
-each pad after the first ([Split screen](../splitscreen/README.md)). The
-first pad is still yours alone (`game.pads.only`).
+each pad after the first ([Split screen](../splitscreen/README.md)), each
+with a HUD of their own and their own choice of who to be and of where their
+camera sits. The first pad is still yours alone (`game.pads.only`).
 
 A feature gives a command a pad button by listing it with its keys
 (`keys: ['KeyM', 'PadSelect']`); `gamepad.js` has the names.
@@ -188,7 +189,7 @@ hikers/oliver.js      Oliver: his look, henley, joggers and trainers
 hikers/elliott.js     Elliott: his look, puffer jacket, henley at the neck, joggers and trainers
 hikers/child.js       what the children share: a head built to a look, patterns taken in, trainers
 clothing.js           garment sections, cloth folds, boots and generated weave, and putting them on the bones
-head.js               a grown-up's head to a look: face, ears, hair and beard (strands in layers, or long hair drawn back smooth); sunglasses and caps
+head.js               a grown-up's head to a look: face, ears, hair and beard (strands in layers, or long hair drawn back smooth), stubble; eyes under parted lids that turn to look, for a face without dark glasses; sunglasses and caps; shaped all at once, or a little at a time (shapeHead)
 input.js              keyboard, mouse, touch, and a pad's buttons as keys
 gamepad.js            game controllers: reading them, what their buttons are called, typing into panels
 peers.js              everyone else, drawn as whoever they are and eased between messages

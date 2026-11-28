@@ -57,6 +57,8 @@ npm run earth        # the real Earth under the world (see src/world/README.md)
 npm run zoo          # a real zoo's buildings and exhibits on its real ground (see src/zoo/README.md)
 npm run dc           # the city round it, Washington, DC, life size (see src/washington/README.md)
 npm run metro        # its Metro, under and over it (see src/metro/README.md)
+npm run photos       # the photographs of real surfaces the code asks for (see src/render/README.md)
+npm run look -- mount-storm-king   # the game beside a hike's photo, measured (see reference/README.md)
 ```
 
 The game is a static site and runs on its own; `npm run api` adds the save
@@ -207,7 +209,7 @@ place in that order, not at the end:
 | `build/kit.js` | flat-sided things from quads, boxes and panels, for a plain vertex-coloured material | `new Kit()`, `k.box(…, skip)`, `k.panel(…)`, `k.build()` |
 | `build/obstacles.js` | a thing tools must work round | `game.builder.obstacles.addSource(fn)`, with `{ grown: true }` if all of it is grown from the seed |
 | `build/obstacles.js` | whether something has been built on what you grew | `game.builder.obstacles.built(x, z, R)` |
-| `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()` |
+| `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()`, or `createBuildingMaterial({ photos: { brick, stone, pavers, asphalt, concrete } })` to photograph them |
 | `caves/sites.js` | the mouths of caves, as something grown later keeps clear of | `caveMouths(caves, clear)`, with `keepClear` |
 | `core/card.js` | a place out of a book: its name and lines over the picture as you come into it, read aloud where it's given a reader, and the dark on the way | `new Card({ id, book, reader })`, `card.show({ title, who, lines, canto })` → ms up, `await card.darken(on)` |
 | `core/lazy.ts` | code that isn't needed until you get there (what a place looks like), fetched then and once | `const look = lazy(() => import('./look.js'))`, `look.want()` → the module or null, `await look.ready()` |
@@ -236,6 +238,7 @@ place in that order, not at the end:
 | `pack/picture.js` | what something looks like in your pack: a thing to do, something yours, a material, what is at hand | pixel art in a `pictures.js` of its own, handed over as its `icon` |
 | `pack/things.js` | something you have, listed in your pack with what else is yours | `game.pack.have(() => [{ label, note, icon }])` |
 | `people/body.js` | someone who isn't a hiker: a clerk, a steward, a guard | `new Body(lookOf(style, rnd), seed)`, `body.pose(…)` |
+| `people/folk.js` | someone who isn't a hiker, made as a hiker is: their own face, eyes that look at you, clothes cut on the hikers' body | `new Folk(lookOf(style, rnd), seed, { ground })`, or `yield* growFolk(…)` from a `Searches`; `folk.pose(dt, speed, lookAt)`, `folk.waving` |
 | `player/character.js` | something the hiker holds up to the face | `character.addRaised(name, object, { stowed })`, `raise(name)` |
 | `player/character.js` | sitting astride what carries you, or in it with your arms over the sides | `character.seat({ spread, hang, lean, rest, stroke })` |
 | `player/character.js` | standing on something that slides (skis, a board) | `character.stance({ feet, crouch, lean, arms, shod, board, … })` |
@@ -260,6 +263,7 @@ place in that order, not at the end:
 | `render/lights.js` | light given off by something (a fire, lava, a lantern), and its shadows | `game.lights.add(scene, { x, y, z, color, power, range })`, or `addSource(scene, (eye, out) => …)` |
 | `render/liquid.js` | the surface of a liquid other than the forest's water (blood, pitch, lava) | `createLiquidMaterial(kinds)` on the `OVER` layer |
 | `render/origin.js` | a uniform that says where something is | `game.origin.place(uniform)` |
+| `render/photos.ts` | a photograph of a real surface, as the fine detail over the colour the code gives it | `photo('id', metres)`, read with `PHOTO_GLSL` (`photoShade`, `photoTilt`); then `npm run photos` |
 | `render/pipeline.js` | something drawn over the water, not seen through it (a splash, a spark), or over what's behind it | `object.layers.set(OVER)`; a light on it: `light.layers.enableAll()` |
 | `render/rig.js` | a creature or a person as one skinned mesh, built from primitives | `new RigBuilder(seed)`, `r.bone(…)`, `r.part(bone, geometry, { color })`, `r.build()` |
 | `render/sculpt.js` | a shape made of simple ones: boxes, drums, balls, limbs, tubes, panels (or melted out of them) | `new Sculpt()`, `s.box / drum / ball / limb / tube / quad`, `s.build()` |
@@ -294,6 +298,7 @@ place in that order, not at the end:
 | `world/solids.js` | something solid to bump into and stand on | `game.solids.set(owner, [capsule])` (`surface: 'boards'` for its footsteps) |
 | `world/spaces.js` | somewhere under the ground to be in: its floor, walls and roof (and how dark it is, if the lamp should come on there, unless it has lamps of its own) | `game.spaces.add(space)`, `spaces.onDemand(fn)` |
 | `world/strewn.js` | such a land strewn with what stands and walks on it, square by square near you | `new Strewn({ land, space, group, kit, strew })`, `kind(geo, mat, solid, still)` |
+| `world/terrainGrid.ts` | something laid a few centimetres over the land (a street, paving), cut along the land's own triangles so the land never pokes up through it | `terrainTriangles(polygon, [ox, oz])`, `gridSurface(height, 1)` for the land as drawn (2, 4 for the coarser rings, into `aRoadGrade`) |
 | `world/wind.js` | which way the wind blows | `WIND` |
 
 Each of those files opens with what the thing is and what it is handed.
@@ -494,6 +499,7 @@ src/
     reader.ts             the voice a book is read aloud in: its lines said as you come to each place
   people/
     body.js               someone who isn't a hiker: what they're made of, how they walk and wave
+    folk.js               someone who isn't a hiker, made as the hikers are: a face of their own, eyes, clothes for their town
   game/
     game.ts               the Game: what features share, and the frame's phases
     budget.ts             work that can wait, a little each frame, out of one allowance
@@ -517,6 +523,12 @@ tools/
   dc/                     a tile of the city's bytes; its landmarks
   metro.mjs               npm run metro: Washington's Metro, from OpenStreetMap's lines and the city's survey of its entrances
   metro/                  how high its rails run
+  photos.mjs              npm run photos: the photographs of real surfaces src/ asks for, from Poly Haven (CC0)
+  look.mjs                npm run look: the game beside a photograph of the same place, and how far apart they are
+public/
+  photos/<id>/            photographs of real surfaces: colour, normal, and occlusion/roughness/metalness
+reference/
+  hikes/                  your photographs of the hikes, to set the look against (npm run look)
 worker/
   index.js                the front door: mint an id, route to the world
   world.js                a world's Durable Object — the only writer, and who is who
