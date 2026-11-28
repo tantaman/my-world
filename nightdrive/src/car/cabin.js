@@ -13,7 +13,7 @@ import {
   MeshStandardNodeMaterial, MeshPhysicalNodeMaterial, MeshBasicNodeMaterial, SRGBColorSpace, Color, Vector3, PointLight,
   BufferGeometry, Float32BufferAttribute, DoubleSide,
 } from 'three/webgpu';
-import { texture, uniform, vec3, float, uv, color, mix, smoothstep, normalWorld, positionLocal, mx_noise_float } from 'three/tsl';
+import { texture, uniform, vec2, vec3, float, uv, color, mix, smoothstep, normalWorld, positionLocal, mx_noise_float } from 'three/tsl';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { CAR } from './drive.js';
 
@@ -276,7 +276,11 @@ export function createCabin() {
   mirror.position.set(0.3, 1.27, -0.04);
   mirror.rotation.y = -0.18;
   mirror.add(new Mesh(new RoundedBoxGeometry(0.05, 0.075, 0.27, 2, 0.015), dark));
-  const glass = new Mesh(new PlaneGeometry(0.25, 0.058), new MeshPhysicalNodeMaterial({ color: new Color('#050608'), roughness: 0.05, metalness: 0.9 }));
+  // The glass shows the view out the back (car/mirror.js draws it), turned
+  // left for right as a mirror does, dimmed as a mirror flipped to night is.
+  const glassMat = new MeshBasicNodeMaterial({ fog: false });
+  glassMat.colorNode = vec3(0.004, 0.0045, 0.005);
+  const glass = new Mesh(new PlaneGeometry(0.25, 0.058), glassMat);
   glass.position.x = -0.027;
   glass.rotation.y = -Math.PI / 2;
   mirror.add(glass);
@@ -302,6 +306,12 @@ export function createCabin() {
   let drawn = '';
   return {
     object: group,
+    // Show a view (a texture) in the mirror, at this share of its light.
+    mirror(tex, share) {
+      // (a render target is sampled with v = 0 at its top, on either backend; and a mirror turns left for right)
+      glassMat.colorNode = texture(tex, vec2(float(1).sub(uv().x), float(1).sub(uv().y))).rgb.mul(share).add(vec3(0.0015, 0.0017, 0.002));
+      glassMat.needsUpdate = true;
+    },
     // car (car/drive.js), and the lamps: { left, right, high }; the radio's text.
     update(car, lamps, radio) {
       spin.rotation.z = -(car.wheel * Math.PI) / 180;

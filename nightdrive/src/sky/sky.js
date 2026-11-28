@@ -27,8 +27,9 @@ export const SKY = {
   moonRadius: 0.0068,                                // radians: a little larger than real (0.0045), as a lens with a long throw shows it
   overcast: new Color(0.0011, 0.0009, 0.0008),       // a low cloud deck lit from below, far from towns
   starCells: 900,                                    // cells across each cube face
-  starChance: 0.11,                                  // of a cell holding a star
-  starBright: 0.55,                                  // cd/m^2 a pixel of the brightest stars reaches, about
+  starChance: 0.045,                                 // of a cell holding a star
+  starFaint: 0.00025,                                // the faintest star, of the brightest
+  starBright: 1.6,                                   // cd/m^2 a pixel of the brightest stars reaches, about
   milky: 0.00035,
 };
 
@@ -62,17 +63,19 @@ export function createSky({ seed, moon }) {
     const uv = select(fx, dir.yz.div(a.x), select(fy, dir.xz.div(a.y), dir.xy.div(a.z)));
     const g = uv.mul(0.5).add(0.5).mul(SKY.starCells);
     const cell = floor(g);
-    const id = cell.x.add(cell.y.mul(4099)).add(face.mul(16000057));
+    // (kept under 2^24, where a float still counts every integer: past it, neighbouring cells share an id)
+    const id = cell.x.add(cell.y.mul(SKY.starCells)).add(face.mul(SKY.starCells * SKY.starCells));
     const has = hash(id).lessThan(SKY.starChance);
     const at = vec2(hash(id.add(0.31)), hash(id.add(0.77))).mul(0.6).add(0.2);
-    const dist = length(fract(g).sub(at));
-    // A pixel's size in cells, so each star is drawn about a pixel wide.
-    const px = max(fwidth(g.x).add(fwidth(g.y)).mul(0.5), 1e-4);
-    const r = max(px.mul(0.65), 0.03);
-    const spot = exp(dist.mul(dist).div(r.mul(r)).negate());
-    // Brightness: a steep power law, as magnitudes go (most stars faint, a few bright).
-    const m = pow(hash(id.add(0.53)), 14.0);
-    const energy = m.mul(SKY.starBright).mul(min(float(1), float(0.0025).div(r.mul(r).mul(4.0))));
+    // The spot, measured in pixels on the screen (a cell is not square on
+    // screen near a face's edge), about a pixel and a half across.
+    const px = vec2(max(fwidth(g.x), 1e-5), max(fwidth(g.y), 1e-5));
+    const dpx = fract(g).sub(at).div(px);
+    const spot = exp(dot(dpx, dpx).div(-0.55));
+    // Brightness: a power law, as magnitudes go (the number brighter than L
+    // falls as L^-1.25: most stars faint, a few bright).
+    const m = min(float(1), pow(max(hash(id.add(0.53)), 1e-4), -0.8).mul(SKY.starFaint));
+    const energy = m.mul(SKY.starBright);
     // Colour by temperature: blue-white to orange.
     const t = hash(id.add(0.91));
     const tint = mix(vec3(1.0, 0.78, 0.55), vec3(0.75, 0.85, 1.0), smoothstep(0.2, 0.8, t));
@@ -137,7 +140,7 @@ export function createSky({ seed, moon }) {
     moonDir,
     update(t, camera) {
       u.time.value = t;
-      mesh.position.copy(camera.position);
+      camera.getWorldPosition(mesh.position);
     },
   };
 }

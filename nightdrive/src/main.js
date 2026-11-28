@@ -23,6 +23,7 @@ import { createEnvironment } from './sky/environment.js';
 import { createPipeline } from './post/pipeline.js';
 import { createWipers } from './post/windshield.js';
 import { createWorld } from './world/index.js';
+import { createMirror, CABIN_LAYER } from './car/mirror.js';
 
 const started = performance.now();
 const stage = document.getElementById('stage');
@@ -85,7 +86,13 @@ const carObject = new Group();
 carObject.name = 'car';
 scene.add(carObject);
 const cabin = has('cabin') ? createCabin() : null;
-if (cabin) carObject.add(cabin.object);
+if (cabin) {
+  carObject.add(cabin.object);
+  cabin.object.traverse((o) => o.layers.set(CABIN_LAYER));
+}
+camera.layers.enable(CABIN_LAYER);
+const mirror = cabin && has('mirror') ? createMirror({ renderer, scene, carObject }) : null;
+if (mirror) cabin.mirror(mirror.texture, mirror.share);
 // The cabin's own surfaces see little of the sky (the roof is over them).
 if (environment && cabin) {
   cabin.object.traverse((o) => {
@@ -240,6 +247,7 @@ function frame(dt) {
   radioText = audio?.radio.text || clockText(params.hour + clock / 3600);
   cabin?.update(car, { left: signal === 'left' && blink, right: signal === 'right' && blink, high: headlights.state.high }, radioText);
   audio?.update(dt, car, { blink, rain: weather.rain, wipers: wipers.mode, wet: weather.wet });
+  if (view === 'cabin') mirror?.draw();
   post.update(clock);
   post.render();
 }

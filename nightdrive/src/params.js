@@ -11,6 +11,7 @@
 //   ?look=yaw,pitch      turn the driver's head (degrees)
 //   ?oncoming=90         put a car this far ahead on the other carriageway (for a still)
 //   ?ahead=60            put a truck this far ahead in our lane (for a still)
+//   ?behind=40           put a car this far behind, in the left lane, coming past (for a still)
 //   ?wipe=0.3            where the wipers are in their sweep at a still (0..1), and drops on the glass
 //   ?scale=0.5           draw smaller (software rendering is slow)
 //   ?stats               frame time, draw calls, triangles
@@ -40,6 +41,7 @@ export const params = {
   look: q.has('look') ? list('look').map(Number) : [0, 0],
   oncoming: q.has('oncoming') ? num('oncoming', 90) : null,
   ahead: q.has('ahead') ? num('ahead', 60) : null,
+  behind: q.has('behind') ? num('behind', 40) : null,
   wipe: q.has('wipe') ? num('wipe', 0.3) : null,
   scale: Math.min(2, Math.max(0.1, num('scale', 1))),
   stats: q.has('stats'),

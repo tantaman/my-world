@@ -74,7 +74,7 @@ export function createTraffic({ scene, route, origin, scatterLights, params, car
   }
 
   // For a still: put vehicles where asked (on the first frame, once the car has settled there).
-  let asked = params.oncoming != null || params.ahead != null;
+  let asked = params.oncoming != null || params.ahead != null || params.behind != null;
 
   // The nearest vehicle ahead of s in a lane (our way), and its gap.
   function ahead(s, dir, lane, self) {
@@ -105,6 +105,7 @@ export function createTraffic({ scene, route, origin, scatterLights, params, car
       asked = false;
       if (params.oncoming != null) spawn('car', -1, car.s + params.oncoming, 1, 31);
       if (params.ahead != null) spawn('truck', 1, car.s + params.ahead, 1, 26);
+      if (params.behind != null) spawn('car', 1, car.s - params.behind, 0, car.v + 5);
     }
     clock += dt;
     if (clock > next.oncoming) {
