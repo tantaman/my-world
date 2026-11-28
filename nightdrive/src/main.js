@@ -322,7 +322,11 @@ if (params.shot || params.mute) { title.remove(); running = true; }
 
 placeCar();
 headlights.update(carObject, scatterLights);
-renderer.compileAsync(scene, camera).catch(() => {});
+// While the title card is up: the shaders compile, then one frame of the
+// road is drawn behind it, so the card sits over the night it opens onto.
+renderer.compileAsync(scene, camera).then(() => {
+  if (!running) { resize(); frame(0); }
+}).catch(() => {});
 
 function stats() {
   const info = renderer.info;
