@@ -299,7 +299,8 @@ export function createCabin() {
   spill.position.set(0.47, 0.9, E.z);
   group.add(spill);
 
-  group.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; o.frustumCulled = false; } });
+  // (the roof and pillars shade the dash from the moon: main.js gives the moon a shadow round the car)
+  group.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } });
 
   const st = { odo: '', left: false, right: false, high: false, cruise: false, fuel: 0.62 };
   let radioText = '';

@@ -52,10 +52,10 @@ scene.background = new Color(0, 0, 0);
 const camera = new PerspectiveCamera(54, 16 / 9, 0.05, 6000);
 
 // The road, and the world grown along it.
-const route = new Route(params.seed);
+const route = new Route(params.seed, params.road);
 const origin = createOrigin();
 const stream = createStream({ scene, origin, route });
-const groundMaterial = createCorridorMaterial();
+const groundMaterial = createCorridorMaterial(route);
 stream.add({
   name: 'ground',
   build(k) {
@@ -78,9 +78,22 @@ if (sky) scene.add(sky.object);
 const environment = sky ? createEnvironment({ renderer, scene, sky }) : null;
 const moonLight = new DirectionalLight(new Color(0.72, 0.8, 1.0), 0);
 scene.add(moonLight, moonLight.target);
+// The moon's shadow, only round the car: what keeps its light off the dash
+// (the roof is over it) but lets it in through the side windows.
+if (has('shadows')) {
+  moonLight.castShadow = true;
+  moonLight.shadow.mapSize.set(512, 512);
+  const c = moonLight.shadow.camera;
+  c.left = c.bottom = -3.5;
+  c.right = c.top = 3.5;
+  c.near = 90;
+  c.far = 110;
+  moonLight.shadow.bias = -0.002;
+  moonLight.shadow.normalBias = 0.02;
+}
 
 // The car.
-const drive = createDrive({ route, start: params.at, speed: params.speed });
+const drive = createDrive({ route, start: params.at, speed: params.speed ?? route.speed });
 const car = drive.car;
 const carObject = new Group();
 carObject.name = 'car';
@@ -90,6 +103,7 @@ if (cabin) {
   carObject.add(cabin.object);
   cabin.object.traverse((o) => o.layers.set(CABIN_LAYER));
 }
+moonLight.shadow.camera.layers.enable(CABIN_LAYER);
 camera.layers.enable(CABIN_LAYER);
 const mirror = cabin && has('mirror') ? createMirror({ renderer, scene, carObject }) : null;
 if (mirror) cabin.mirror(mirror.texture, mirror.share);
@@ -149,6 +163,17 @@ function chooseWeather(kind) {
   for (const b of weatherButtons) b.setAttribute('aria-pressed', String(b.dataset.w === kind));
 }
 for (const b of weatherButtons) b.addEventListener('click', () => chooseWeather(b.dataset.w));
+// The road: a different road is a different world, so it reloads with it.
+for (const b of document.querySelectorAll('#road button')) {
+  b.setAttribute('aria-pressed', String(b.dataset.r === route.kind));
+  b.addEventListener('click', () => {
+    if (b.dataset.r === route.kind) return;
+    const q = new URLSearchParams(location.search);
+    q.set('road', b.dataset.r);
+    q.set('weather', weatherKind);
+    location.search = q.toString();
+  });
+}
 
 // Size: the stage's pixels times ?scale (or "lighter").
 let renderScale = params.scale;

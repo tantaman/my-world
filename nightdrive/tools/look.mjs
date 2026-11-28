@@ -27,7 +27,13 @@ try {
     for (const k of ['mute', 'webgl', 'shot']) q.set(k, '');
     const started = Date.now();
     await page.goto(`${base}?${q.toString().replace(/=(&|$)/g, '$1')}`, { waitUntil: 'commit' });
-    await page.waitForFunction(() => window.__ready === true || window.__failed, null, { timeout: 900000, polling: 200 });
+    // Ready, or failed: by the page's own say, or by an error it threw before it could say.
+    const t0 = Date.now();
+    while (!(await page.evaluate(() => window.__ready === true || !!window.__failed).catch(() => false))) {
+      if (errors.some((e) => e.startsWith('pageerror'))) break;
+      if (Date.now() - t0 > 900000) throw new Error('timed out');
+      await new Promise((r) => setTimeout(r, 300));
+    }
     const failed = await page.evaluate(() => window.__failed);
     if (failed) console.log(`${name}: failed: ${failed}`);
     const file = join(OUT, `${name}.png`);

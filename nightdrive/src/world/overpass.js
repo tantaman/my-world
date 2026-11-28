@@ -12,7 +12,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { texture, vec2, vec3, abs, select, positionLocal, normalLocal, max, mx_noise_float, uv, fract, smoothstep, float, mix } from 'three/tsl';
 import { pbr } from '../materials/textures.js';
 import { overpassNear, OVERPASS } from '../route/places.js';
-import { EDGE, SECTION } from '../route/road.js';
 import { CHUNK } from './corridor.js';
 
 export const BRIDGE = {
@@ -57,6 +56,8 @@ export function createOverpasses({ route }) {
   const f = {};
 
   const build = (k, { anchor }) => {
+    if (!route.overpasses) return null;
+    const EDGE = route.edge;
     const s0 = k * CHUNK;
     const o = overpassNear(seed, s0 + CHUNK / 2);
     if (o === null || o < s0 || o >= s0 + CHUNK) return null;
@@ -124,6 +125,5 @@ export function createOverpasses({ route }) {
     group.add(road);
     return { objects: [group] };
   };
-  void SECTION;
   return { name: 'overpasses', build };
 }

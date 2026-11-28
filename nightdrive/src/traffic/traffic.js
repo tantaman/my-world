@@ -12,7 +12,6 @@
 import { Group, SpotLight, Color, Vector3, Matrix4 } from 'three/webgpu';
 import { glints } from '../world/glints.js';
 import { sedan, pickup, semi, LAMPS } from './models.js';
-import { SECTION } from '../route/road.js';
 import { rng } from '../route/noise.js';
 
 export const TRAFFIC = {
@@ -59,10 +58,12 @@ export function createTraffic({ scene, route, origin, scatterLights, params, car
   });
 
   // d of a lane's middle at s: dir +1 our way, -1 oncoming; lane 0 next to the median, 1 outside it.
-  const laneD = (s, dir, lane) => {
-    route.frame(s, _f);
-    return dir * (_f.hm + SECTION.lane * (lane + 0.5));
-  };
+  const S = route.section;
+  const twoLanes = S.lanes > 1;
+  const outer = S.lanes - 1;
+  const laneD = (s, dir, lane) => route.laneD(s, dir, lane);
+  // A back road is quieter still.
+  const rate = twoLanes ? 1 : 1.8;
 
   function spawn(kind, dir, s, lane, v) {
     const make = kind === 'truck' ? semi : r() < 0.3 ? pickup : sedan;
@@ -103,23 +104,23 @@ export function createTraffic({ scene, route, origin, scatterLights, params, car
   function step(dt) {
     if (asked) {
       asked = false;
-      if (params.oncoming != null) spawn('car', -1, car.s + params.oncoming, 1, 31);
-      if (params.ahead != null) spawn('truck', 1, car.s + params.ahead, 1, 26);
+      if (params.oncoming != null) spawn('car', -1, car.s + params.oncoming, outer, twoLanes ? 31 : 24);
+      if (params.ahead != null) spawn('truck', 1, car.s + params.ahead, outer, twoLanes ? 26 : 20);
       if (params.behind != null) spawn('car', 1, car.s - params.behind, 0, car.v + 5);
     }
     clock += dt;
     if (clock > next.oncoming) {
-      spawn(r() < 0.22 ? 'truck' : 'car', -1, car.s + TRAFFIC.spawnAhead, r() < 0.8 ? 1 : 0, 0);
+      spawn(r() < 0.22 ? 'truck' : 'car', -1, car.s + TRAFFIC.spawnAhead, r() < 0.8 ? outer : 0, 0);
       const v = vehicles[vehicles.length - 1];
-      v.v = v.want = v.kind === 'truck' ? 26 + r() * 2 : 29 + r() * 6;
-      next.oncoming = clock - Math.log(1 - r()) * TRAFFIC.oncomingEvery;
+      v.v = v.want = (v.kind === 'truck' ? 26 + r() * 2 : 29 + r() * 6) * (twoLanes ? 1 : 0.82);
+      next.oncoming = clock - Math.log(1 - r()) * TRAFFIC.oncomingEvery * rate;
     }
     if (clock > next.truck) {
       const v = 24.5 + r() * 2.5;
-      if (clear(car.s + 900, 1, 60, 60)) spawn('truck', 1, car.s + 900, 1, v);
-      next.truck = clock - Math.log(1 - r()) * TRAFFIC.trucksEvery;
+      if (clear(car.s + 900, outer, 60, 60)) spawn('truck', 1, car.s + 900, outer, v * (twoLanes ? 1 : 0.8));
+      next.truck = clock - Math.log(1 - r()) * TRAFFIC.trucksEvery * rate;
     }
-    if (clock > next.passer) {
+    if (twoLanes && clock > next.passer) {
       const v = Math.max(car.v, 25) + 4 + r() * 4;
       if (clear(car.s - 300, 0, 60, 60)) spawn('car', 1, car.s - 300, 0, v);
       next.passer = clock - Math.log(1 - r()) * TRAFFIC.passersEvery;
@@ -131,20 +132,24 @@ export function createTraffic({ scene, route, origin, scatterLights, params, car
       if (o.dir === 1) {
         const { gap, other } = ahead(o.s, 1, o.lane, o);
         // The player's car counts as something ahead.
-        const playerLane = Math.abs(car.d) - (laneD(car.s, 1, 0) - SECTION.lane / 2) > SECTION.lane ? 1 : 0;
+        const playerLane = Math.min(outer, Math.abs(car.d) - (laneD(car.s, 1, 0) - S.lane / 2) > S.lane ? 1 : 0);
         const pg = playerLane === o.lane ? car.s - o.s - (o.length + 5) / 2 : Infinity;
         const g = Math.min(gap, pg > -2 ? pg : Infinity);
         const slower = (pg === g ? car.v : other?.v ?? 99) < o.want - 1;
         let target = o.want;
-        if (g < 90 && slower && o.lane === 1 && o.kind !== 'truck' && o.change >= 1 && clear(o.s, 0, 25, 60, o)) {
+        if (twoLanes && g < 90 && slower && o.lane === 1 && o.kind !== 'truck' && o.change >= 1 && clear(o.s, 0, 25, 60, o)) {
           o.laneFrom = 1; o.lane = 0; o.change = 0;
-        } else if (o.lane === 0 && o.change >= 1 && o.kind !== 'truck' && clear(o.s, 1, 30, 70, o)) {
+        } else if (twoLanes && o.lane === 0 && o.change >= 1 && o.kind !== 'truck' && clear(o.s, 1, 30, 70, o)) {
           o.laneFrom = 0; o.lane = 1; o.change = 0;
         }
         if (g < 80) target = Math.min(target, (pg === g ? car.v : other?.v ?? target) + (g - Math.max(12, o.v * 1.8)) * 0.3);
         o.brake = target < o.v - 0.5;
         o.v += Math.max(-4, Math.min(1.2, target - o.v)) * dt;
       }
+      // Everyone eases off for a tight curve ahead (on the back roads).
+      const k = Math.abs(route.frame(o.s + o.dir * 40, _f).kappa);
+      if (k > 1e-4) o.v = Math.min(o.v, Math.max(o.v - 3 * dt, Math.sqrt(2.8 / k)));
+      else if (o.dir < 0) o.v = Math.min(o.want, o.v + 1.0 * dt);
       o.v = Math.max(0, o.v);
       o.s += o.v * o.dir * dt;
       o.change = Math.min(1, o.change + dt / TRAFFIC.changeTime);

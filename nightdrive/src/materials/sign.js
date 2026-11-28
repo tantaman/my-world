@@ -182,3 +182,82 @@ export function plainTexture(lines, field = BLUE, w = 640) {
   lines.forEach((t, i) => ctx.fillText(t, w / 2, 75 + i * 90));
   return { texture: tex(c), aspect: w / H };
 }
+
+// A yellow diamond warning sign: a curve's arrow (left or right), or a deer
+// leaping. ~0.9 m a side; and its advisory speed plate.
+export function warningTexture(kind) {
+  const N = 256;
+  const [c, ctx] = canvasFor(N, N);
+  ctx.translate(N / 2, N / 2);
+  ctx.rotate(Math.PI / 4);
+  const a = N * 0.69;
+  ctx.fillStyle = '#111';
+  ctx.beginPath();
+  ctx.roundRect(-a / 2, -a / 2, a, a, 12);
+  ctx.fill();
+  ctx.fillStyle = '#f2c21b';
+  ctx.beginPath();
+  ctx.roundRect(-a / 2 + 7, -a / 2 + 7, a - 14, a - 14, 8);
+  ctx.fill();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#111';
+  ctx.strokeStyle = '#111';
+  if (kind === 'deer') {
+    // A deer mid-leap, in a few strokes.
+    ctx.translate(N / 2, N / 2 + 6);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 44, 17, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 8;
+    ctx.lineCap = 'round';
+    for (const [x0, y0, x1, y1] of [[30, -4, 56, -42], [-34, 4, -62, 30], [-28, 8, -40, 44], [26, 6, 50, 34], [24, 6, 30, 44]]) {
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.ellipse(60, -48, 12, 8, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    for (const [x0, y0, x1, y1] of [[58, -56, 50, -74], [52, -66, 42, -70], [62, -56, 66, -76]]) {
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+  } else {
+    // A curve: a thick arrow bending to its side.
+    const dir = kind === 'curveR' ? 1 : -1;
+    ctx.translate(N / 2, N / 2);
+    ctx.scale(dir, 1);
+    ctx.lineWidth = 20;
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.moveTo(-10, 62);
+    ctx.lineTo(-10, 6);
+    ctx.quadraticCurveTo(-10, -30, 26, -38);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(22, -66);
+    ctx.lineTo(58, -40);
+    ctx.lineTo(22, -12);
+    ctx.closePath();
+    ctx.fill();
+  }
+  return tex(c);
+}
+
+export function advisoryTexture(mph) {
+  const [c, ctx] = canvasFor(160, 128);
+  ctx.fillStyle = '#111';
+  ctx.beginPath();
+  ctx.roundRect(0, 0, 160, 128, 10);
+  ctx.fill();
+  ctx.fillStyle = '#f2c21b';
+  ctx.beginPath();
+  ctx.roundRect(5, 5, 150, 118, 7);
+  ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = FONT(62);
+  ctx.fillText(String(mph), 80, 50);
+  ctx.font = FONT(30);
+  ctx.fillText('MPH', 80, 100);
+  return tex(c);
+}

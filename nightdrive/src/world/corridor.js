@@ -12,7 +12,6 @@
 // sharp whatever the grid's spacing. The curves are gentle enough (route/
 // road.js) that the widest column never folds over on a curve's inside.
 import { BufferGeometry, Float32BufferAttribute, Uint16BufferAttribute } from 'three/webgpu';
-import { EDGE, SECTION } from '../route/road.js';
 import { canopy, concrete, medianWoods, forest } from '../route/places.js';
 import { S_PERIOD } from '../materials/noiseTexture.js';
 import { fbm1 } from '../route/noise.js';
@@ -22,21 +21,39 @@ export const ROW = 4;               // metres between rows
 
 // Columns on one side, as [kind, value]: 'm' a fraction of the way from the
 // centreline to the inner shoulder's edge; 'u' metres from the inner lane
-// edge; 'b' metres beyond the outer shoulder's edge.
-const SIDE = [
-  ['m', 0.3], ['m', 0.62], ['m', 0.86], ['u', -SECTION.innerShoulder], ['u', 0], ['u', SECTION.lane], ['u', SECTION.lane * 2],
-  ['u', EDGE], ['b', 1.4], ['b', 4.4], ['b', 5.9], ['b', 8.5], ['b', 13], ['b', 19], ['b', 26], ['b', 33], ['b', 40], ['b', 47],
-  ['b', 60], ['b', 80], ['b', 110], ['b', 150], ['b', 210], ['b', 290], ['b', 400], ['b', 540], ['b', 700], ['b', 760],
-];
+// edge; 'b' metres beyond the outer shoulder's edge. Out as far as the
+// road's kind draws its land (on a back road's tight curves, a column wider
+// than the curve would fold over on its inside).
+const BEYOND = [1.4, 4.4, 5.9, 8.5, 13, 19, 26, 33, 40, 47, 60, 80, 110, 150, 210, 290, 400, 540, 700];
 const SKIRT = 60;                   // m the last column drops, so no gap shows under the far edge
 
-function columnD(kind, v, hm) {
-  if (kind === 'm') return v * (hm - SECTION.innerShoulder);
-  if (kind === 'u') return hm + v;
-  return hm + EDGE + v;
+function sideColumns(route) {
+  const S = route.section;
+  const cols = [];
+  if (S.innerShoulder > 0) cols.push(['m', 0.3], ['m', 0.62], ['m', 0.86], ['u', -S.innerShoulder], ['u', 0]);
+  for (let l = 1; l <= S.lanes; l++) cols.push(['u', S.lane * l]);
+  cols.push(['u', route.edge]);
+  const reach = route.landSpec.reach;
+  const beyond = route.kind === 'back' ? [0.8, 2.1, 2.9, 4.2, 6.5, 9.5, 13, 17, 22, 28, 35, 44, 56, 72, 92, 112] : BEYOND;
+  for (const b of beyond) if (b < reach) cols.push(['b', b]);
+  cols.push(['b', reach]);
+  return cols;
 }
 
-const COLS = [...SIDE.slice().reverse().map(([k, v]) => [k, v, -1]), ['m', 0, 1], ...SIDE.map(([k, v]) => [k, v, 1])];
+function columnD(route, kind, v, hm) {
+  if (kind === 'm') return v * (hm - route.section.innerShoulder);
+  if (kind === 'u') return hm + v;
+  return hm + route.edge + v;
+}
+
+const columnsCache = new WeakMap();
+function columns(route) {
+  if (!columnsCache.has(route)) {
+    const side = sideColumns(route);
+    columnsCache.set(route, { side, all: [...side.slice().reverse().map(([k, v]) => [k, v, -1]), ['m', 0, 1], ...side.map(([k, v]) => [k, v, 1])], last: side[side.length - 1][1] });
+  }
+  return columnsCache.get(route);
+}
 
 // Build the ground for chunk k (s from k * CHUNK to (k + 1) * CHUNK). Returns
 // { geometry, anchor: { x, z } }: positions are relative to the anchor, the
@@ -45,6 +62,7 @@ export function buildCorridor(route, k) {
   const seed = route.seed;
   const s0 = k * CHUNK;
   const rows = CHUNK / ROW + 1;
+  const { all: COLS, last } = columns(route);
   const nc = COLS.length;
   const f = {};
   route.frame(s0, f);
@@ -64,12 +82,12 @@ export function buildCorridor(route, k) {
     const med = medianWoods(seed, s, f.hm);
     for (let c = 0; c < nc; c++) {
       const [kind, v, side] = COLS[c];
-      const d = side * columnD(kind, v, f.hm);
+      const d = side * columnD(route, kind, v, f.hm);
       let h = route.height(s, d, f);
       let can = 0;
       if (kind === 'b') {
-        can = canopy(seed, s, side, v);
-        if (v === SIDE[SIDE.length - 1][1]) h -= SKIRT;
+        can = canopy(seed, s, side, v, route.kind);
+        if (v === last) h -= SKIRT;
       } else if (kind === 'm' && v <= 0.62) {
         // The median's own woods, in its middle.
         can = med * (13 + 4 * fbm1(seed + 57, s / 50, 2)) * (v === 0 ? 1 : 0.55);

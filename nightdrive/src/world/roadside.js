@@ -7,15 +7,14 @@
 //
 // Everything small and bright is a glint (world/glints.js); the posts, rails
 // and sign boards are merged into a few meshes a stretch.
-import { Mesh, BoxGeometry, PlaneGeometry, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Color, Matrix4, Quaternion, Vector3, DoubleSide } from 'three/webgpu';
+import { Mesh, BoxGeometry, PlaneGeometry, BufferGeometry, Float32BufferAttribute, MeshStandardNodeMaterial, Color, Matrix4, Quaternion, Vector3, DoubleSide, LineSegments, LineBasicNodeMaterial } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { color, positionWorld, mx_noise_float, float } from 'three/tsl';
+import { color, positionWorld, mx_noise_float, float, vec3 } from 'three/tsl';
 import { glints } from './glints.js';
-import { SECTION, EDGE, LANES_W } from '../route/road.js';
 import { MILE, townsAhead } from '../route/places.js';
 import { hash } from '../route/noise.js';
 import { S_PERIOD } from '../materials/noiseTexture.js';
-import { signMaterial, milepostTexture, distanceTexture, routeTexture, speedTexture } from '../materials/sign.js';
+import { signMaterial, milepostTexture, distanceTexture, routeTexture, speedTexture, warningTexture, advisoryTexture } from '../materials/sign.js';
 import { CHUNK } from './corridor.js';
 
 export const ROADSIDE = {
@@ -24,6 +23,10 @@ export const ROADSIDE = {
   delineator: { straight: 160, curve: 64, height: 1.15, ra: 1.6, size: 0.075 },
   guardrail: { fill: 1.5, post: 1.905, min: 80, extend: 24, reflector: 30 },
   milepostBase: 620,
+  // The back roads: telephone poles down one side, and a warning before a sharp curve.
+  pole: { every: 48, height: 9.5, beyond: 2.6, sag: 0.9 },
+  sharp: 1 / 330,               // 1/m: a curve this tight gets a warning sign
+  warnAhead: 120,               // m before it
 };
 
 const galvanised = new MeshStandardNodeMaterial({ metalness: 0.6, roughness: 0.5 });
@@ -32,6 +35,9 @@ const railSteel = new MeshStandardNodeMaterial({ metalness: 0.6, roughness: 0.42
 railSteel.colorNode = galvanised.colorNode;
 const postWhite = new MeshStandardNodeMaterial({ color: new Color('#bdbcb6'), roughness: 0.6 });
 const signBack = new MeshStandardNodeMaterial({ color: new Color('#6d6e6b'), roughness: 0.55, metalness: 0.4 });
+const wood = new MeshStandardNodeMaterial({ roughness: 0.9 });
+wood.colorNode = color('#3a2e22').mul(mx_noise_float(positionWorld.mul(vec3(4, 0.4, 4))).mul(0.25).add(0.8));
+const wire = new LineBasicNodeMaterial({ color: new Color(0.012, 0.012, 0.012) });
 
 const _f = {};
 const _m = new Matrix4();
@@ -40,12 +46,20 @@ const _s = new Vector3(1, 1, 1);
 const _p = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
+// A pole's small wander from its line (m, -0.5..0.5).
+function fbm1Safe(seed, s) {
+  return hash(seed, Math.round(s), 17) - 0.5;
+}
+
 export function mileNumber(seed, s) {
   return Math.max(0, ROADSIDE.milepostBase + Math.floor(hash(seed, 7) * 200) - Math.floor(s / MILE));
 }
 
 export function createRoadside({ route }) {
   const seed = route.seed;
+  const SECTION = route.section;
+  const EDGE = route.edge;
+  const back = route.kind === 'back';
 
   // A world point at (s, d), height above the ground there h, relative to the anchor.
   const at = (s, d, h, anchor, out) => {
@@ -55,6 +69,8 @@ export function createRoadside({ route }) {
     out.y = route.height(s, d, _f) + h;
     out.fx = _f.fx;
     out.fz = _f.fz;
+    out.rx = _f.rx;
+    out.rz = _f.rz;
     return out;
   };
 
@@ -73,6 +89,7 @@ export function createRoadside({ route }) {
     const g = glints(900);
     const steel = [];
     const rails = [];
+    const poles = [];
     const white = [];
     const faces = [];
     const textures = [];
@@ -82,7 +99,7 @@ export function createRoadside({ route }) {
     // other carriageway's line, their red backs (they warn the wrong way).
     const E = ROADSIDE.rpm.every;
     const gap = (ROADSIDE.rpm.every / 2) * 0.625;
-    for (let s = Math.ceil((s0 - gap) / E) * E + gap; s < s1; s += E) {
+    for (let s = Math.ceil((s0 - gap) / E) * E + gap; !back && s < s1; s += E) {
       if (s < s0) continue;
       route.frame(s, _f);
       const back = [-_f.fx, 0.08, -_f.fz];
@@ -95,17 +112,19 @@ export function createRoadside({ route }) {
     // Delineators: closer together on curves.
     for (let s = s0; s < s1;) {
       route.frame(s, _f);
-      const curved = Math.abs(_f.kappa) > 0.00035;
-      const step = curved ? ROADSIDE.delineator.curve : ROADSIDE.delineator.straight;
+      const curved = Math.abs(_f.kappa) > (back ? ROADSIDE.sharp * 0.8 : 0.00035);
+      if (back && !curved) { s += 16; continue; }
+      const step = curved ? (back ? 30 : ROADSIDE.delineator.curve) : ROADSIDE.delineator.straight;
       const sAt = Math.ceil(s / step) * step;
       if (sAt >= s1) break;
       route.frame(sAt, _f);
-      const back = [-_f.fx, 0, -_f.fz];
-      for (const [u, col] of [[EDGE + 0.6, [1, 1, 1]], [-SECTION.innerShoulder - 0.5, [1, 0.72, 0.15]]]) {
+      const facing = [-_f.fx, 0, -_f.fz];
+      const posts = back ? [[EDGE + 0.6, [1, 1, 1]]] : [[EDGE + 0.6, [1, 1, 1]], [-SECTION.innerShoulder - 0.5, [1, 0.72, 0.15]]];
+      for (const [u, col] of posts) {
         const d = _f.hm + u;
         const p = at(sAt, d, 0, anchor, P);
         box(0.08, ROADSIDE.delineator.height + 0.1, 0.04, p, white);
-        g.add({ x: p.x, y: p.y + ROADSIDE.delineator.height, z: p.z, colour: col, ra: ROADSIDE.delineator.ra, dir: back, size: ROADSIDE.delineator.size, sharp: 3 });
+        g.add({ x: p.x, y: p.y + ROADSIDE.delineator.height, z: p.z, colour: col, ra: ROADSIDE.delineator.ra, dir: facing, size: ROADSIDE.delineator.size, sharp: 3 });
       }
       s = sAt + 0.5;
     }
@@ -143,7 +162,7 @@ export function createRoadside({ route }) {
 
     // Mileposts.
     const firstMile = Math.ceil(s0 / MILE) * MILE;
-    for (let s = firstMile; s < s1; s += MILE) {
+    for (let s = firstMile; !back && s < s1; s += MILE) {
       route.frame(s, _f);
       const t = milepostTexture(mileNumber(seed, s + 1));
       textures.push(t);
@@ -153,7 +172,10 @@ export function createRoadside({ route }) {
     }
 
     // The bigger signs, each at its own spacing.
-    const big = [
+    const big = back ? [
+      { every: 6100, off: 2300, make: () => ({ t: speedTexture(55), w: 0.75, h: 1.0, at: 1.6 }) },
+      { every: 8300, off: 5100, make: () => ({ t: warningTexture('deer'), w: 0.9, h: 0.9, at: 1.6 }) },
+    ] : [
       { every: 7300, off: 650, make: () => ({ t: routeTexture(60, 'WEST'), w: 1.2, h: 1.6, at: 2.4 }) },
       { every: 9700, off: 4100, make: () => ({ t: speedTexture(70), w: 0.9, h: 1.2, at: 2.0 }) },
       {
@@ -170,7 +192,7 @@ export function createRoadside({ route }) {
       route.frame(sAt, _f);
       const { t, w, h, at: above, posts = 1 } = sign.make(sAt);
       textures.push(t);
-      const d = _f.hm + EDGE + 2.6 + w / 2;
+      const d = _f.hm + EDGE + (back ? 1.2 : 2.6) + w / 2;
       const p = at(sAt, d, 0, anchor, P);
       for (let i = 0; i < posts; i++) {
         const o = posts === 1 ? 0 : (i - 0.5) * w * 0.6;
@@ -180,7 +202,66 @@ export function createRoadside({ route }) {
       faces.push(signFace(t, w, h, p, above, _f));
     }
 
+    // Back roads: a warning before each sharp curve (where it tightens past
+    // ROADSIDE.sharp), with its advisory speed; telephone poles and wires.
+    const lines = [];
+    if (back) {
+      for (let s = s0 + ROADSIDE.warnAhead; s < s1 + ROADSIDE.warnAhead; s += 4) {
+        const k0 = Math.abs(route.frame(s - 4, _f).kappa);
+        const k1 = route.frame(s, _f).kappa;
+        if (k0 < ROADSIDE.sharp && Math.abs(k1) >= ROADSIDE.sharp) {
+          const sw = s - ROADSIDE.warnAhead;
+          if (sw < s0 || sw >= s1) continue;
+          // The curve's tightest in the next stretch sets the advisory (in 5s of mph).
+          let kMax = 0;
+          for (let a = 0; a < 200; a += 10) kMax = Math.max(kMax, Math.abs(route.frame(s + a, _f).kappa));
+          const mph = Math.max(15, Math.min(50, Math.floor((Math.sqrt(2.6 / kMax) * 2.237) / 5) * 5));
+          route.frame(sw, _f);
+          const t = warningTexture(k1 > 0 ? 'curveR' : 'curveL');
+          const t2 = advisoryTexture(mph);
+          textures.push(t, t2);
+          const d = _f.hm + EDGE + 1.6;
+          const p = at(sw, d, 0, anchor, P);
+          box(0.08, 2.6, 0.08, { ...p, y: p.y - 0.6 }, steel);
+          faces.push(signFace(t, 0.85, 0.85, p, 1.45, _f));
+          faces.push(signFace(t2, 0.5, 0.4, p, 0.98, _f));
+        }
+      }
+      // Poles on the right, at a steady spacing, and the wires between them.
+      const E = ROADSIDE.pole.every;
+      const top = (s) => {
+        route.frame(s, _f);
+        return at(s, _f.hm + EDGE + ROADSIDE.pole.beyond + 2 * fbm1Safe(seed, s), 0, anchor, {});
+      };
+      for (let s = Math.ceil(s0 / E) * E; s < s1; s += E) {
+        const p = top(s);
+        box(0.26, ROADSIDE.pole.height + 1.2, 0.26, { ...p, y: p.y - 1.2 }, poles);
+        box(0.12, 0.12, 1.9, { ...p, y: p.y + ROADSIDE.pole.height - 0.7 }, poles);
+        const q = top(s + E);
+        for (const o of [-0.8, 0, 0.8]) {
+          const yA = p.y + ROADSIDE.pole.height - 0.6 + (o === 0 ? 0.25 : 0);
+          const yB = q.y + ROADSIDE.pole.height - 0.6 + (o === 0 ? 0.25 : 0);
+          // The wire's sag: a parabola, in a few straight pieces.
+          const n = 8;
+          for (let i = 0; i < n; i++) {
+            for (const t of [i / n, (i + 1) / n]) {
+              // (each wire at its place along the crossarm, across the road)
+              const x = p.x + (q.x - p.x) * t + p.rx * o;
+              const z = p.z + (q.z - p.z) * t + p.rz * o;
+              lines.push(x, yA + (yB - yA) * t - 4 * ROADSIDE.pole.sag * t * (1 - t), z);
+            }
+          }
+        }
+      }
+    }
+
     const objects = [g.mesh];
+    if (lines.length) {
+      const lg = new BufferGeometry();
+      lg.setAttribute('position', new Float32BufferAttribute(lines, 3));
+      objects.push(new LineSegments(lg, wire));
+    }
+    if (poles.length) objects.push(new Mesh(mergeGeometries(poles), wood));
     if (steel.length) objects.push(new Mesh(mergeGeometries(steel), galvanised));
     if (rails.length) objects.push(new Mesh(mergeGeometries(rails), railSteel));
     if (white.length) objects.push(new Mesh(mergeGeometries(white), postWhite));

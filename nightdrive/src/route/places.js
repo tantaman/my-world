@@ -16,16 +16,18 @@ export function forest(seed, s, side) {
 
 // How far beyond the shoulder's edge the woods start (m): the cleared strip
 // is mowed, wider in places.
-export function treeline(seed, s, side) {
-  return 24 + 12 * (fbm1(seed + (side > 0 ? 37 : 39), s / 300, 2) * 0.5 + 0.5);
+export function treeline(seed, s, side, kind = 'interstate') {
+  const n = fbm1(seed + (side > 0 ? 37 : 39), s / 300, 2) * 0.5 + 0.5;
+  // (a back road's verge is a few metres of mowing before the woods)
+  return kind === 'back' ? 3 + 9 * n : 24 + 12 * n;
 }
 
 // The canopy over the woods: how high it stands above the land (m) at s,
 // and how far out (beyond the shoulder's edge).
-export function canopy(seed, s, side, beyond) {
+export function canopy(seed, s, side, beyond, kind = 'interstate') {
   const f = forest(seed, s, side);
   if (f <= 0) return 0;
-  const start = treeline(seed, s, side) + 10;
+  const start = treeline(seed, s, side, kind) + (kind === 'back' ? 9 : 10);
   const edge = smoothstep(start, start + 6, beyond);
   const height = 13 + 6 * fbm1(seed + 51, s / 60 + side * 13.1, 2) + 3 * fbm1(seed + 53, beyond / 40 + s / 35, 1);
   return f * edge * height;

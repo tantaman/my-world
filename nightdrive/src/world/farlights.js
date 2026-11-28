@@ -7,7 +7,6 @@
 import { glints } from './glints.js';
 import { forest } from '../route/places.js';
 import { rng } from '../route/noise.js';
-import { EDGE } from '../route/road.js';
 import { CHUNK } from './corridor.js';
 
 export const FAR = {
@@ -33,9 +32,10 @@ export function createFarLights({ route }) {
     };
     for (const side of [1, -1]) {
       const s = k * CHUNK + r() * CHUNK;
-      if (forest(seed, s, side) < 0.45 && r() < FAR.farmChance) {
+      const back = route.kind === 'back';
+      if (forest(seed, s, side) < 0.45 && r() < FAR.farmChance * (back ? 1.6 : 1)) {
         route.frame(s, f);
-        const d = side * (f.hm + EDGE + 110 + r() * 560);
+        const d = side * (f.hm + route.edge + (back ? 30 + r() * 90 : 110 + r() * 560));
         const p = at(s, d, 7 + r() * 3);
         const colour = FAR.yard[Math.floor(r() * FAR.yard.length)];
         g.add({ ...p, colour, cd: FAR.yardCd[0] + r() * (FAR.yardCd[1] - FAR.yardCd[0]), size: 0.4 });
@@ -51,7 +51,7 @@ export function createFarLights({ route }) {
       const side = r() < 0.5 ? 1 : -1;
       const s = k * CHUNK + r() * CHUNK;
       route.frame(s, f);
-      const d = side * (f.hm + EDGE + 380 + r() * 330);
+      const d = side * (f.hm + route.edge + (route.kind === 'back' ? 90 + r() * 30 : 380 + r() * 330));
       const height = 90 + r() * 120;
       for (const [h, blink] of [[height, true], [height * 0.5, false]]) {
         const p = at(s, d, h);

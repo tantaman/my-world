@@ -22,7 +22,6 @@ import {
 import { pbr } from './textures.js';
 import { tnoise, S_PERIOD } from './noiseTexture.js';
 import { retroFlat } from '../car/beam.js';
-import { SECTION, EDGE, LANES_W } from '../route/road.js';
 import { weatherUniforms } from '../sky/weather.js';
 
 // Linear albedos, dry.
@@ -91,7 +90,12 @@ function lookup(photo, p, m) {
   return { colour, rough, slope: mix(sA, sB, m) };
 }
 
-export function createCorridorMaterial() {
+export function createCorridorMaterial(route) {
+  const SECTION = route.section;
+  const EDGE = route.edge;
+  const LANES_W = route.lanesW;
+  // (a back road has no median: its paving runs across the centre line)
+  const INNER = SECTION.innerShoulder > 0 ? SECTION.innerShoulder : 1;
   const m = new MeshStandardNodeMaterial({ metalness: 0 });
   const R = attribute('road', 'vec4');
   const M = attribute('more', 'vec4');
@@ -113,13 +117,14 @@ export function createCorridorMaterial() {
 
   // Zones across the road. The shoulder's outer edge is ragged.
   const ragged = n4.y.sub(0.5).mul(0.25).add(n16.z.sub(0.5).mul(0.3));
-  const paved = smoothstep(-SECTION.innerShoulder - 0.03, -SECTION.innerShoulder + 0.03, u)
+  const paved = smoothstep(-INNER - 0.03, -INNER + 0.03, u)
     .mul(smoothstep(EDGE + 0.05, EDGE - 0.05, u.add(ragged.min(0)))).toVar();
-  const lanes = smoothstep(-0.02, 0.02, u).mul(smoothstep(LANES_W + 0.02, LANES_W - 0.02, u)).toVar();
+  const lanes = smoothstep(SECTION.innerShoulder > 0 ? -0.02 : -INNER - 0.02, SECTION.innerShoulder > 0 ? 0.02 : -INNER + 0.02, u)
+    .mul(smoothstep(LANES_W + 0.02, LANES_W - 0.02, u)).toVar();
   const shoulder = paved.sub(lanes).max(0).toVar();
   const beyond = u.sub(EDGE);
-  const inMedian = u.lessThan(-SECTION.innerShoulder);
-  const gravelBand = select(inMedian, smoothstep(-SECTION.innerShoulder - 0.6, -SECTION.innerShoulder - 0.2, u),
+  const inMedian = u.lessThan(-INNER);
+  const gravelBand = select(inMedian, smoothstep(-INNER - 0.6, -INNER - 0.2, u),
     smoothstep(1.1, 0.4, beyond.sub(ragged)));
   const gravel = gravelBand.mul(float(1).sub(paved)).toVar();
   const canopyK = smoothstep(1.5, 5.0, can).toVar();
@@ -156,7 +161,7 @@ export function createCorridorMaterial() {
   const rumbleBandInner = line(abs(u.add(RUMBLE.in + RUMBLE.width / 2)), RUMBLE.width);
   const groove = smoothstep(0.5 - RUMBLE.groove / RUMBLE.period / 2 - 0.08, 0.5 - RUMBLE.groove / RUMBLE.period / 2, fract(s.div(RUMBLE.period)))
     .mul(smoothstep(0.5 + RUMBLE.groove / RUMBLE.period / 2 + 0.08, 0.5 + RUMBLE.groove / RUMBLE.period / 2, fract(s.div(RUMBLE.period))));
-  const rumble = rumbleBandOuter.add(rumbleBandInner).mul(groove).mul(shoulder).toVar();
+  const rumble = rumbleBandOuter.add(rumbleBandInner).mul(groove).mul(shoulder).mul(SECTION.rumble ? 1 : 0).toVar();
 
   // The paint: a yellow edge line beside the median, a dashed white line
   // between the lanes, a white edge line on the right. Worn in patches.
@@ -165,7 +170,8 @@ export function createCorridorMaterial() {
   const df = fract(s.div(PAINT.dash.period));
   const dash = smoothstep(0.0, 0.004, df).mul(smoothstep(dashOn + 0.004, dashOn, df));
   const yellowLine = line(abs(u.sub(PAINT.edgeIn)), PAINT.width).toVar();
-  const laneLine = line(abs(u.sub(SECTION.lane)), PAINT.width).mul(dash).toVar();
+  // (a dashed line between lanes, where there is more than one each way)
+  const laneLine = line(abs(u.sub(SECTION.lane)), PAINT.width).mul(dash).mul(SECTION.lanes > 1 ? 1 : 0).toVar();
   const whiteLine = line(abs(u.sub(LANES_W - PAINT.edgeIn)), PAINT.width).toVar();
   const white = laneLine.add(whiteLine).mul(wear).toVar();
   const yellow = yellowLine.mul(wear).toVar();

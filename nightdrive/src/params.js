@@ -1,8 +1,9 @@
 // The only place that reads the URL. Everything else asks this module.
 //
-//   ?seed=7              which road: every seed grows its own interstate
+//   ?road=back           interstate (the default) or back: a two-lane county road
+//   ?seed=7              which road: every seed grows its own
 //   ?at=12000            start this many metres down it
-//   ?speed=31            start at this speed (m/s; 31 is about 70 mph)
+//   ?speed=31            start at this speed (m/s; 31 is about 70 mph; by default the road's own)
 //   ?weather=clear       clear | mist | rain | fog
 //   ?moon=0.7            how much moon: 0 none (stars and the Milky Way), 1 full
 //   ?hour=2.75           the clock on the dash, and how far the night has gone
@@ -27,12 +28,14 @@ const num = (k, d) => (q.has(k) && q.get(k) !== '' && Number.isFinite(+q.get(k))
 const list = (k) => (q.get(k) ?? '').split(',').filter(Boolean);
 
 const WEATHERS = ['clear', 'mist', 'rain', 'fog'];
+const ROADS = ['interstate', 'back'];
 const VIEWS = ['cabin', 'hood', 'chase'];
 
 export const params = {
+  road: ROADS.includes(q.get('road')) ? q.get('road') : 'interstate',
   seed: num('seed', 60),
   at: num('at', 4200),
-  speed: num('speed', 29),
+  speed: q.has('speed') ? num('speed', 29) : null,
   weather: WEATHERS.includes(q.get('weather')) ? q.get('weather') : 'clear',
   moon: Math.min(1, Math.max(0, num('moon', 0.62))),
   hour: num('hour', 2.75),

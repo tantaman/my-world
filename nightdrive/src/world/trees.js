@@ -15,13 +15,13 @@ import { texture, uv, vec2, vec3, color, mix, positionLocal, mx_noise_float, flo
 import { pbr } from '../materials/textures.js';
 import { rng, hash, fbm1 } from '../route/noise.js';
 import { forest, treeline, medianWoods } from '../route/places.js';
-import { SECTION, EDGE } from '../route/road.js';
 import { CHUNK } from './corridor.js';
 
 export const TREES = {
   spacing: 4.2,          // m between places a tree might stand
   band: [-5, 16],        // m either side of the treeline (beyond the shoulder's edge) where the edge trees stand
   near: [-350, 950],     // m of road behind and ahead whose trees are drawn
+  nearBack: [-160, 520], // on a back road: the woods close in, and hide what is past the next bend
   barkAlbedo: [0.11, 0.095, 0.08],
   needles: [0.022, 0.034, 0.02],
   cedar: [0.02, 0.028, 0.017],
@@ -79,7 +79,7 @@ function pineTree(seed) {
   const needles = [];
   const H = 15 + r() * 4;
   wood.push(limb(new Vector3(0, -0.4, 0), new Vector3(0, H, 0), 0.26, 0.04, 7));
-  for (let y = 4.5 + r(); y < H; y += 1.1 + r() * 0.7) {
+  for (let y = 4.5 + r(); y < H; y += 1.5 + r() * 0.8) {
     const k = (H - y) / H;
     const reach = 0.8 + k * 3.6;
     const n = 3 + Math.floor(r() * 3);
@@ -87,16 +87,23 @@ function pineTree(seed) {
       const a = r() * Math.PI * 2;
       const tip = new Vector3(Math.cos(a) * reach, y + (r() - 0.3) * 0.6, Math.sin(a) * reach);
       wood.push(limb(new Vector3(0, y, 0), tip, 0.05, 0.02, 3));
-      const clump = new IcosahedronGeometry(0.7 + k * 1.1 + r() * 0.4, 0);
-      clump.scale(1.4, 0.55, 1.4);
-      jitter(clump, r, 0.3);
-      clump.translate(tip.x * 0.8, tip.y + 0.15, tip.z * 0.8);
-      needles.push(clump);
+      // A spray of needles: a few small lumps along the branch, shaded as a
+      // soft mass (their normals point out from the trunk, not off each facet).
+      for (let j = 0; j < 2; j++) {
+        const t = 0.55 + j * 0.35;
+        const clump = new IcosahedronGeometry((0.55 + k * 0.7 + r() * 0.3) * (1.1 - j * 0.2), 0);
+        clump.scale(1.5, 0.5, 1.5);
+        jitter(clump, r, 0.28);
+        clump.translate(tip.x * t, y + (tip.y - y) * t + 0.1, tip.z * t);
+        soften(clump, new Vector3(0, y - 1.5, 0), 0.75);
+        needles.push(clump);
+      }
     }
   }
-  const top = new ConeGeometry(0.9, 2.6, 6);
+  const top = new ConeGeometry(0.9, 2.6, 7, 2);
   jitter(top, r, 0.2);
   top.translate(0, H - 0.6, 0);
+  soften(top.toNonIndexed ? top : top, new Vector3(0, H - 2.5, 0), 0.7);
   needles.push(top);
   return {
     wood: mergeGeometries(wood.map((g) => g.toNonIndexed())),
@@ -109,10 +116,30 @@ function cedarTree(seed) {
   const r = rng(seed, 303);
   const H = 7 + r() * 5;
   const wood = limb(new Vector3(0, -0.3, 0), new Vector3(0, 1.4, 0), 0.16, 0.12, 6).toNonIndexed();
-  const body = new ConeGeometry(1.1 + r() * 0.6, H, 9, 6);
+  const body = new ConeGeometry(1.1 + r() * 0.6, H, 10, 6);
   jitter(body, r, 0.35);
   body.translate(0, H / 2 + 0.6, 0);
-  return { wood, needles: body.toNonIndexed() };
+  const flat = body.toNonIndexed();
+  soften(flat, null, 0.8, H * 0.35);
+  return { wood, needles: flat };
+}
+
+// Bend a foliage mass's normals out from a centre (or from the trunk's axis,
+// at height y0, when centre is null) by `amount`: a mass of needles scatters
+// light softly all over, not facet by facet.
+function soften(g, centre, amount, y0 = 0) {
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const v = new Vector3();
+  const o = new Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i), p.getY(i), p.getZ(i));
+    if (centre) o.copy(v).sub(centre);
+    else o.set(v.x, (v.y - y0) * 0.35, v.z);
+    o.normalize();
+    v.set(n.getX(i), n.getY(i), n.getZ(i)).lerp(o, amount).normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
+  }
 }
 
 function jitter(g, r, amount) {
@@ -187,32 +214,35 @@ export function createTrees({ route, has }) {
       if (stand > 0.15) return r() < 0.8 ? PINE + v : BARE + v;
       return r() < 0.12 ? CEDAR + v : BARE + v;
     };
-    for (let s = s0; s < s0 + CHUNK; s += TREES.spacing) {
+    const back = route.kind === 'back';
+    const spacing = back ? 5 : TREES.spacing;
+    const band = back ? [-3, 11] : TREES.band;
+    for (let s = s0; s < s0 + CHUNK; s += spacing) {
       for (const side of [1, -1]) {
         const dens = forest(seed, s, side);
-        const line = treeline(seed, s, side);
+        const line = treeline(seed, s, side, route.kind);
         if (dens > 0.05) {
-          for (let b = TREES.band[0]; b < TREES.band[1]; b += TREES.spacing) {
+          for (let b = band[0]; b < band[1]; b += spacing) {
             const beyond = line + b + (r() - 0.5) * 3;
             // Thinner at the front of the woods.
-            const front = Math.min(1, (b - TREES.band[0]) / 6);
+            const front = Math.min(1, (b - band[0]) / 6);
             if (r() > dens * (0.35 + 0.55 * front)) continue;
             const sj = s + (r() - 0.5) * TREES.spacing;
             route.frame(sj, f);
-            const d = side * (f.hm + EDGE + beyond);
-            put(pick(sj, side, b - TREES.band[0]), sj, d, 0.75 + r() * 0.5);
+            const d = side * (f.hm + route.edge + Math.max(1.5, beyond));
+            put(pick(sj, side, b - band[0]), sj, d, 0.75 + r() * 0.5);
           }
         } else if (hash(seed, Math.round(s), side, 5) < 0.012) {
           // A lone tree out in the open.
           route.frame(s, f);
-          put(BARE + Math.floor(r() * VARIANTS), s, side * (f.hm + EDGE + 14 + r() * 40), 0.9 + r() * 0.4);
+          put(BARE + Math.floor(r() * VARIANTS), s, side * (f.hm + route.edge + 8 + r() * 40), 0.9 + r() * 0.4);
         }
       }
       // Trees in the median, where it is wide and wooded.
       route.frame(s, f);
       const med = medianWoods(seed, s, f.hm);
       if (med > 0.2) {
-        const half = f.hm - SECTION.innerShoulder - 5;
+        const half = f.hm - route.section.innerShoulder - 5;
         for (let d = -half; d < half; d += TREES.spacing) {
           if (r() > med * 0.75) continue;
           put(pick(s, 0, 5), s + (r() - 0.5) * 3, d + (r() - 0.5) * 2, 0.7 + r() * 0.45);
@@ -244,7 +274,8 @@ export function createTrees({ route, has }) {
     update(s) {
       for (const [k, meshes] of built) {
         const a = k * CHUNK - s;
-        const show = a + CHUNK > TREES.near[0] && a < TREES.near[1];
+        const near = route.kind === 'back' ? TREES.nearBack : TREES.near;
+        const show = a + CHUNK > near[0] && a < near[1];
         for (const m of meshes) m.visible = show;
       }
     },

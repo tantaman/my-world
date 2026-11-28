@@ -4,7 +4,9 @@ A study beside the abduction's (`../abduction/`), on the same stack and the
 same look: driving alone at night, westbound on an interstate that is on no
 map. The idea is the film *Interstate 60* (2002, James Marsden), whose
 road isn't on any map either; there is no real I-60, so the shields here say
-60, and the towns on the signs are made up. The road goes on for as long as you drive, grown from
+60, and the towns on the signs are made up. Or take the back roads instead:
+a two-lane county road with a double yellow line, curves you take at 40,
+telephone poles, farms close by. The road goes on for as long as you drive, grown from
 a seed, and everything on it is made in code: the land, the trees, the car,
 the other traffic, the sky, the sound and the three radio stations. The
 only things that are not are CC0 photographs of real surfaces (asphalt,
@@ -13,7 +15,7 @@ grain, never their colour, as in the abduction study.
 
 ```bash
 node nightdrive/tools/assets.mjs     # fetch the CC0 photo surfaces the page asks for (needs curl); once
-npm run nightdrive                   # the page, http://localhost:5175 (pick the weather, click Drive)
+npm run nightdrive                   # the page, http://localhost:5175 (pick the road and the weather, click Drive)
 npm run nightdrive:build             # a static page in nightdrive/dist/
 npm run nightdrive:test              # the road, in Node: grown the same every time, smooth, no NaN
 node nightdrive/tools/look.mjs name "at=8070&high"    # a still at any URL parameters, into out/look/
@@ -23,10 +25,11 @@ node nightdrive/tools/console.mjs "at=5000" 30         # what the page says in i
 
 ## Driving
 
-It starts on cruise control, holding 65 in the right lane, so you can just
-watch. Steer and you have the wheel; brake and cruise lets go; C takes it
-back. On cruise it keeps its lane, slows behind a slower truck and passes it
-when the left lane is clear.
+It starts on cruise control, holding 65 in the right lane (55 on the back
+roads), so you can just watch. Steer and you have the wheel; brake and
+cruise lets go; C takes it back. On cruise it keeps its lane, slows for
+curves and behind a slower truck, and on the interstate passes it when the
+left lane is clear.
 
 | Key | |
 | --- | --- |
@@ -44,7 +47,7 @@ when the left lane is clear.
 A gamepad works too (triggers, left stick; A cruise, Y high beams, X radio,
 B view, the bumpers the signals).
 
-URL parameters, all read in `src/params.js`: `?seed=` another road,
+URL parameters, all read in `src/params.js`: `?road=interstate|back`, `?seed=` another road,
 `?at=` metres down it, `?speed=`, `?weather=clear|mist|rain|fog`, `?moon=0..1`,
 `?hour=`, `?high`, `?view=cabin|hood|chase`, `?look=yaw,pitch`; for stills,
 `?oncoming=90`, `?ahead=60`, `?behind=40` put traffic there and `?wipe=0.3`
@@ -63,7 +66,12 @@ leaves a part out to see what it looks like and costs.
   height integrated every 2 m. Across it (d, positive to the right): two
   carriageways of two 12 ft lanes, shoulders, a grass median that widens and
   narrows, banking on curves and the crown on straights, ditches, and the land
-  meeting it in a cut or an embankment. `route/places.js` says, from the seed,
+  meeting it in a cut or an embankment. The back road is the same machine
+  with other numbers (`ROADS` in road.js): one lane each way, no median, curves
+  down to 170 m and grades to 7 per cent, a narrow strip of land drawn (wider
+  would fold over on the inside of its curves), the woods close; on it, curve
+  warnings with their advisory speeds, telephone poles and their wires, and
+  no passing. `route/places.js` says, from the seed,
   where the woods are, where the pavement is concrete, where the towns and the
   overpasses are. Every other part asks these two.
 - **The world is grown along the road** in 256 m stretches as the car goes
@@ -121,6 +129,11 @@ leaves a part out to see what it looks like and costs.
   exposure is set for asphalt in low beams (about 0.05 to 0.2 cd/m^2). Paint
   then comes out tens of times brighter than the asphalt round it, as it
   does, without being told to.
+- **AgX keeps too much of the dark for a night.** The abduction study chose
+  it for its gentle toe; here, moonlit fields four or five stops under the
+  road came out a mid grey and pines looked snow-lit. A filmic curve (the
+  ACES fit's shape) applied to luminance alone gives the night its blacks and
+  keeps hues (a tail lamp stays red as it brightens).
 - **Bloom needs its input clamped.** The moon's face is thousands of times
   the road; a few pixels of it, unclamped, washed the whole frame.
 - **A lamp seen from just behind is not a point source.** The abduction
@@ -139,8 +152,9 @@ leaves a part out to see what it looks like and costs.
 ## Not yet
 
 Exits and interchanges (the signs name towns the road never turns off for),
-back roads, a town or a lit gas station at an exit, the driver's hands,
-oncoming high beams flashed at you, deer.
+crossroads and small towns on the back roads, a lit gas station at an exit
+(the abduction study's would do), the driver's hands, oncoming high beams
+flashed at you, deer (only their sign so far).
 
 ## Files
 

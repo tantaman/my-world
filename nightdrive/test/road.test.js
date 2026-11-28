@@ -63,3 +63,18 @@ test('locate finds a point again', () => {
     }
   }
 });
+
+test('the back road: finite, within its own curvature, one lane each way, no median', async () => {
+  const { ROADS } = await import('../src/route/road.js');
+  const r = new Route(5, 'back');
+  const f = {};
+  for (let s = 0; s < 30000; s += 3.1) {
+    r.frame(s, f);
+    assert.ok(Math.abs(f.kappa) <= ROADS.back.plan.kappaMax * 1.0001, `curvature at ${s}`);
+    assert.equal(f.hm, 0);
+    for (let d = -ROADS.back.land.reach; d <= ROADS.back.land.reach; d += 7.3) assert.ok(Number.isFinite(r.height(s, d, f)), `height at ${s}, ${d}`);
+    // Our lane and theirs are either side of the centre line.
+    assert.ok(Math.abs(r.laneD(s, 1, 1, f) - ROADS.back.section.lane / 2) < 1e-9);
+    assert.ok(Math.abs(r.laneD(s, -1, 0, f) + ROADS.back.section.lane / 2) < 1e-9);
+  }
+});

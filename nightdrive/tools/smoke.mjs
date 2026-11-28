@@ -2,12 +2,14 @@
 // and check that nothing threw and the car kept going down the road.
 //
 //   node nightdrive/tools/smoke.mjs            (about a minute or two in software)
+//   node nightdrive/tools/smoke.mjs back       on the back roads
 import { startPage } from './browser.mjs';
 
 const { base, page, errors, close } = await startPage({ width: 640, height: 360 });
 const fail = (msg) => { console.error(`FAIL: ${msg}`); process.exitCode = 1; };
 try {
-  await page.goto(`${base}?webgl&scale=0.4&weather=rain`, { waitUntil: 'load' });
+  const road = process.argv[2] === 'back' ? 'back' : 'interstate';
+  await page.goto(`${base}?webgl&scale=0.4&weather=rain&road=${road}`, { waitUntil: 'load' });
   await page.waitForSelector('#go', { timeout: 120000 });
   await page.click('#go');
   const info = () => page.evaluate(() => ({ s: window.__drive?.car.s, v: window.__drive?.car.v, failed: window.__failed }));

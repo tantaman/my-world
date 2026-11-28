@@ -11,7 +11,6 @@
 // passes a slow truck when the left lane is clear.
 //
 // World position is in doubles; car-local axes are +X ahead, +Y up, +Z right.
-import { SECTION } from '../route/road.js';
 import { clamp, smoothstep } from '../route/noise.js';
 
 export const CAR = {
@@ -39,6 +38,7 @@ export const CAR = {
   rollPerG: 4.2,          // degrees of lean per g of cornering
   pitchPerG: 2.2,         // degrees of dive per g of braking
   eye: { x: -0.16, y: 1.19, z: -0.37 },   // the driver's eye, car-local
+  sideG: 2.6,             // m/s^2: the side force cruise slows for curves to keep under
 };
 
 const G = 9.81;
@@ -46,15 +46,16 @@ const D2R = Math.PI / 180;
 
 export function createDrive({ route, start, speed }) {
   const f = route.frame(start);
-  // In the right lane (the outer of our two), facing down the road.
-  const laneD = (lane) => f.hm + SECTION.lane * (lane + 0.5);
+  const S = route.section;
+  const outer = S.lanes - 1;
+  // In the right lane (the outer of our two, or our only one), facing down the road.
   const car = {
-    x: f.x + f.rx * laneD(1),
-    z: f.z + f.rz * laneD(1),
+    x: f.x + f.rx * route.laneD(start, 1, outer, f),
+    z: f.z + f.rz * route.laneD(start, 1, outer, f),
     yaw: f.theta,
     v: speed,
     s: start,
-    d: laneD(1),
+    d: route.laneD(start, 1, outer, f),
     wheel: 0,              // steering wheel angle, degrees (+ right)
     steer: 0,              // road wheel angle, radians
     yawRate: 0,
@@ -70,7 +71,7 @@ export function createDrive({ route, start, speed }) {
     concrete: 0,
     cruise: speed > 1,
     setSpeed: speed,
-    lane: 1,               // the lane cruise keeps: 0 left, 1 right
+    lane: outer,           // the lane cruise keeps: 0 left, 1 right
     passing: false,
     throttle: 0,
     brake: 0,
@@ -94,8 +95,15 @@ export function createDrive({ route, start, speed }) {
 
   // Where the lane cruise holds is across the road at s.
   function laneTarget(s) {
-    route.frame(s, F);
-    return F.hm + SECTION.lane * (car.lane + 0.5);
+    return route.laneD(s, 1, car.lane, route.frame(s, F));
+  }
+
+  // The fastest it is comfortable to take the road from here on: the
+  // tightest curve in the next few seconds, at a side force a driver keeps under.
+  function curveSpeed() {
+    let k = 0;
+    for (let a = 0; a <= Math.max(60, car.v * 4); a += 8) k = Math.max(k, Math.abs(route.frame(car.s + a, F).kappa));
+    return k > 1e-5 ? Math.sqrt(CAR.sideG / k) : 99;
   }
 
   // Lane keeping: pure pursuit of a point down the lane, a second and a bit ahead.
@@ -142,10 +150,10 @@ export function createDrive({ route, start, speed }) {
     let brake = input.brake;
     if (brake > 0.05 && car.cruise) car.cruise = false;
     if (car.cruise) {
-      let want = car.setSpeed;
+      let want = Math.min(car.setSpeed, curveSpeed());
       if (traffic && traffic.gap < 140) {
         const slower = traffic.speed < car.setSpeed - 1.5;
-        if (slower && car.lane === 1 && traffic.leftClear && traffic.gap < 120) { car.lane = 0; car.passing = true; }
+        if (S.lanes > 1 && slower && car.lane === 1 && traffic.leftClear && traffic.gap < 120) { car.lane = 0; car.passing = true; }
         // Hold back two seconds behind it.
         const safe = Math.max(10, v * 2.0);
         want = Math.min(want, traffic.speed + (traffic.gap - safe) * 0.25);
@@ -158,7 +166,7 @@ export function createDrive({ route, start, speed }) {
     } else if (input.cruiseSet) {
       car.cruise = true;
       car.setSpeed = Math.max(15, v);
-      car.lane = Math.abs(car.d) - route.frame(car.s, F).hm > SECTION.lane ? 1 : 0;
+      car.lane = Math.min(S.lanes - 1, Math.abs(car.d) - route.frame(car.s, F).hm > S.lane ? 1 : 0);
     }
     car.throttle = throttle;
     car.brake = brake;
@@ -186,8 +194,10 @@ export function createDrive({ route, start, speed }) {
     route.frame(car.s, F);
     const u = Math.abs(car.d) - F.hm;
     const tyreU = [u - CAR.track / 2, u + CAR.track / 2];
-    const onRumble = tyreU.some((t) => (t > 7.5 && t < 7.92) || (t < -0.18 && t > -0.58));
-    car.surface = tyreU[1] > 10.6 || tyreU[0] < -1.5 ? 'grass' : onRumble ? 'rumble' : tyreU[1] > 7.32 || tyreU[0] < 0 ? 'shoulder' : 'lane';
+    const lanesW = route.lanesW;
+    const onRumble = S.rumble && tyreU.some((t) => (t > lanesW + 0.18 && t < lanesW + 0.6) || (t < -0.18 && t > -0.58));
+    const inner = S.innerShoulder > 0 ? -S.innerShoulder - 0.3 : -99;
+    car.surface = tyreU[1] > route.edge + 0.3 || tyreU[0] < inner ? 'grass' : onRumble ? 'rumble' : tyreU[1] > lanesW || (S.innerShoulder > 0 && tyreU[0] < 0) ? 'shoulder' : 'lane';
 
     // The box: the gear the speed wants (shifting late when pressed), and the rpm.
     const wheelRpm = (Math.abs(car.v) / (2 * Math.PI * CAR.tyreRadius)) * 60;
