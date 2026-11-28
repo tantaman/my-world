@@ -83,7 +83,7 @@ const GLOSS = {
 // glsl.js: a mirror): how many steps (?mirror=, config.js: none, and a
 // floor mirrors only the vault), the first (m), how far out, and halvings
 // to find where it met what it met. FAR_SKY: past this the copy is the sky.
-const MIRROR = { steps: Math.max(0, Math.round(CONFIG.mirror)), first: 0.12, far: 90, refine: 4 };
+const MIRROR = { steps: Math.max(0, Math.round(CONFIG.mirror)), first: 0.12, far: 90, refine: 6 };
 MIRROR.grow = Math.pow(MIRROR.far / MIRROR.first, 1 / Math.max(1, MIRROR.steps - 1));
 const FAR_SKY = 5.0e4;
 // How far what a floor mirrors is smeared, for how rough it is: the angle

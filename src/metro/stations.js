@@ -66,7 +66,9 @@ import { roomLight, lit, vaultPoint, ALBEDO, BETWEEN } from './light.js';
 const COFFER = { along: 2.25, round: 22, rib: 0.24, depth: 0.2, splay: 0.11, slot: { rows: [1, 3], wide: 0.75, high: 0.09, up: 0.1 } };
 // How much of the light round it a coffer's inside is open to: its sides at
 // the lip, and at the back; the back along its edges, and across its middle.
-const NOOK = { lip: 0.95, deep: 0.72, edge: 0.74, middle: 0.86 };
+// And its ribs, which stand proud and take the dust: against the
+// photographs, a rib is a shade darker than the back of the coffer beside it.
+const NOOK = { lip: 0.86, deep: 0.68, edge: 0.82, middle: 0.98, rib: 0.82 };
 const PENUMBRA = 0.1; // m: how soft the edge of a lip's shadow is on a coffer's back
 const MEZZ = { from: 6, deep: 12, up: 5.4, slab: 0.7 }; // m in from the vault's end; how far it spans; its floor over the platform's
 // The platform under the mezzanine is in its shade: this much of the light, coming on over this many m
@@ -105,14 +107,11 @@ const PYLON = ENTRANCE.pylon; // the brown pylon at an entrance
 const lin = (hex) => new THREE.Color(hex);
 const rgb = ([r, g, b]) => new THREE.Color().setRGB(r, g, b);
 export const PAL = {
-  vault: lin(0xb6a68e),
   tile: lin(0x9c5844),
   granite: lin(0xc9c5bc),
-  trackbed: lin(0x3a3835),
   wall: lin(0x9a8f7f),
   bronze: lin(0x4a3426),
   bronzeLight: lin(0x6b4c37),
-  cove: lin(0xffd9a0),
   edgeLight: lin(0xfff1c8),
   steel: lin(0xa7aaad),
   step: lin(0x3c3d3f),
@@ -541,10 +540,11 @@ function vaultPart(shell, L, room, part, parts) {
     const [b0, b1, u0, u1] = [r + sp, A - r - sp, r + sp, S - r - sp]; // its back
     const flat = [1, 1, 1, 1];
     // the ribs round it
-    add([[0, 0, 0], [A, 0, 0], [a1, s0, 0], [a0, s0, 0]], flat);
-    add([[0, S, 0], [A, S, 0], [a1, s1, 0], [a0, s1, 0]], flat);
-    add([[0, 0, 0], [0, S, 0], [a0, s1, 0], [a0, s0, 0]], flat);
-    add([[A, 0, 0], [A, S, 0], [a1, s1, 0], [a1, s0, 0]], flat);
+    const rib = [NOOK.rib, NOOK.rib, NOOK.rib, NOOK.rib];
+    add([[0, 0, 0], [A, 0, 0], [a1, s0, 0], [a0, s0, 0]], rib);
+    add([[0, S, 0], [A, S, 0], [a1, s1, 0], [a0, s1, 0]], rib);
+    add([[0, 0, 0], [0, S, 0], [a0, s1, 0], [a0, s0, 0]], rib);
+    add([[A, 0, 0], [A, S, 0], [a1, s1, 0], [a1, s0, 0]], rib);
     // its splayed sides
     const side = [NOOK.lip, NOOK.lip, NOOK.deep, NOOK.deep];
     add([[a0, s0, 0], [a1, s0, 0], [b1, u0, D], [b0, u0, D]], side);
