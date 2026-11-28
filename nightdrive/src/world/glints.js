@@ -18,10 +18,13 @@
 import { Mesh, InstancedBufferGeometry, InstancedBufferAttribute, PlaneGeometry, MeshBasicNodeMaterial, AdditiveBlending } from 'three/webgpu';
 import {
   Fn, attribute, vec3, vec4, float, max, dot, normalize, pow, clamp, select, uv, exp, length, varying, positionGeometry,
-  modelViewMatrix, cameraProjectionMatrix, screenSize, modelWorldMatrix, cameraPosition, smoothstep,
+  modelViewMatrix, cameraProjectionMatrix, screenSize, modelWorldMatrix, cameraPosition, smoothstep, uniform, fract, hash,
 } from 'three/tsl';
 import { retro } from '../car/beam.js';
 import { fogUniforms, FOG } from '../sky/fog.js';
+
+// The clock, for what blinks (radio masts' beacons): set each frame.
+export const glintTime = uniform(0);
 
 export const GLINT = {
   minPixels: 1.6,       // the smallest a glint is drawn, across
@@ -59,7 +62,10 @@ export function glints(count) {
     const toEye = normalize(cameraPosition.sub(world));
     const facing = select(length(D.xyz).lessThan(0.5), float(1), pow(clamp(dot(normalize(D.xyz), toEye), 0, 1), D.w));
     const reflected = retro(world, select(length(D.xyz).lessThan(0.5), toEye, normalize(D.xyz)));
-    const cd = select(C.w.lessThan(0.5), facing, reflected);
+    // Kinds: 0 a lamp, 1 a reflector, 2 a lamp that flashes (a mast's beacon, about 25 a minute).
+    const phase = hash(P.x.mul(0.37).add(P.z.mul(1.31)));
+    const flash = smoothstep(0.0, 0.04, fract(glintTime.mul(0.42).add(phase))).mul(smoothstep(0.42, 0.36, fract(glintTime.mul(0.42).add(phase))));
+    const cd = select(C.w.lessThan(0.5), facing, select(C.w.lessThan(1.5), reflected, flash));
     // Lost in the air on the way (the fog's own density near the ground; glints are not fogged otherwise).
     const air = fogUniforms.density.mul(exp(world.y.sub(fogUniforms.floor).mul(-FOG.falloff * 0.5)));
     const far = float(1).sub(smoothstep(GLINT.fade[0], GLINT.fade[1], dist)).mul(exp(air.mul(max(dist.sub(FOG.start), 0)).negate()));
@@ -90,10 +96,10 @@ export function glints(count) {
       geo.instanceCount = n;
       return n - 1;
     },
-    set(i, { x, y, z, colour = [1, 1, 1], cd, ra, dir: d = null, size = 0.1, sharp = 2 }) {
+    set(i, { x, y, z, colour = [1, 1, 1], cd, ra, dir: d = null, size = 0.1, sharp = 2, blink = false }) {
       pos.set([x, y, z, size], i * 4);
       const k = ra != null ? ra : cd;
-      col.set([colour[0] * k, colour[1] * k, colour[2] * k, ra != null ? 1 : 0], i * 4);
+      col.set([colour[0] * k, colour[1] * k, colour[2] * k, ra != null ? 1 : blink ? 2 : 0], i * 4);
       dir.set(d ? [d[0], d[1], d[2], sharp] : [0, 0, 0, 0], i * 4);
       geo.attributes.gPos.needsUpdate = true;
       geo.attributes.gCol.needsUpdate = true;

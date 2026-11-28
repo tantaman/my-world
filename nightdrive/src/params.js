@@ -33,7 +33,7 @@ export const params = {
   at: num('at', 4200),
   speed: num('speed', 29),
   weather: WEATHERS.includes(q.get('weather')) ? q.get('weather') : 'clear',
-  moon: Math.min(1, Math.max(0, num('moon', 0.35))),
+  moon: Math.min(1, Math.max(0, num('moon', 0.62))),
   hour: num('hour', 2.75),
   high: q.has('high'),
   view: VIEWS.includes(q.get('view')) ? q.get('view') : 'cabin',

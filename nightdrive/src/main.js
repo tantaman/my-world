@@ -48,7 +48,7 @@ stage.prepend(renderer.domElement);
 
 const scene = new Scene();
 scene.background = new Color(0, 0, 0);
-const camera = new PerspectiveCamera(58, 16 / 9, 0.05, 6000);
+const camera = new PerspectiveCamera(54, 16 / 9, 0.05, 6000);
 
 // The road, and the world grown along it.
 const route = new Route(params.seed);
@@ -86,6 +86,13 @@ carObject.name = 'car';
 scene.add(carObject);
 const cabin = has('cabin') ? createCabin() : null;
 if (cabin) carObject.add(cabin.object);
+// The cabin's own surfaces see little of the sky (the roof is over them).
+if (environment && cabin) {
+  cabin.object.traverse((o) => {
+    if (o.material?.userData.inside) o.material.envMap = scene.environment;
+  });
+}
+
 camera.rotation.order = 'YXZ';
 carObject.add(camera);
 const headlights = createHeadlights({ scene, has });
@@ -155,7 +162,7 @@ function resize() {
 // Placing the car and the eye.
 const _moon = new Vector3();
 // The eye looks a little down the road, as a driver's does: the gauges at the frame's foot.
-const VIEW_PITCH = (4.5 * Math.PI) / 180;
+const VIEW_PITCH = (2.2 * Math.PI) / 180;
 function placeCar() {
   origin.follow(car.x, car.z);
   carObject.position.set(car.x - origin.x, car.y, car.z - origin.z);
@@ -182,7 +189,7 @@ function placeCar() {
   // The moon's light, from its direction, on what is round the car.
   if (sky) {
     _moon.copy(sky.moonDir);
-    const strength = params.moon * 0.12 * Math.max(0, Math.min(1, sky.moonDir.y * 5)) * (1 - weather.cloud * 0.85);
+    const strength = params.moon * 0.26 * Math.max(0, Math.min(1, sky.moonDir.y * 5)) * (1 - weather.cloud * 0.85);
     moonLight.intensity = strength;
     moonLight.target.position.copy(carObject.position);
     moonLight.position.copy(carObject.position).addScaledVector(_moon, 100);

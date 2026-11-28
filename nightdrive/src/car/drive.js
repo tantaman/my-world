@@ -38,7 +38,7 @@ export const CAR = {
   damping: 0.55,          // of critical
   rollPerG: 4.2,          // degrees of lean per g of cornering
   pitchPerG: 2.2,         // degrees of dive per g of braking
-  eye: { x: -0.18, y: 1.16, z: -0.37 },   // the driver's eye, car-local
+  eye: { x: -0.16, y: 1.19, z: -0.37 },   // the driver's eye, car-local
 };
 
 const G = 9.81;

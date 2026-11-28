@@ -31,6 +31,10 @@ const MPH = 2.23694;
 // A dark plastic or fabric.
 function trim(hex, rough = 0.7, grain = 0.15) {
   const m = new MeshStandardNodeMaterial({ roughness: rough, metalness: 0 });
+  // (the roof hides most of the sky from the inside: little of it to
+  // reflect; main.js hands these the sky's cube at this strength)
+  m.envMapIntensity = 0.12;
+  m.userData.inside = true;
   const n = mx_noise_float(positionLocal.mul(180)).mul(grain).add(1);
   m.colorNode = color(hex).mul(n);
   return m;
@@ -191,7 +195,7 @@ export function createCabin() {
   const cw = 0.44;
   const ch = (cw * H) / W;
   const cluster = new Mesh(new PlaneGeometry(cw, ch), faceMat);
-  const clusterAt = new Vector3(0.405, 0.862, E.z);
+  const clusterAt = new Vector3(0.405, 0.884, E.z);
   cluster.position.copy(clusterAt);
   cluster.lookAt(clusterAt.clone().add(new Vector3(-1, 0.42, 0)));
   group.add(cluster);

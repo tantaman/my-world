@@ -29,7 +29,8 @@
     "abduction:build": "vite build abduction --config abduction/vite.config.js",
     "abduction:publish": "node abduction/tools/publish.mjs",
     "nightdrive": "vite nightdrive --config nightdrive/vite.config.js --port 5175",
-    "nightdrive:build": "vite build nightdrive --config nightdrive/vite.config.js"
+    "nightdrive:build": "vite build nightdrive --config nightdrive/vite.config.js",
+    "nightdrive:test": "node --test \"nightdrive/test/*.test.js\""
   },
   "dependencies": {
     "three": "^0.187.0"

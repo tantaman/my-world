@@ -19,6 +19,7 @@
 // Frame: y up; heading theta has the road running along (cos θ, 0, sin θ);
 // positive curvature turns right; right of the road is (-sin θ, 0, cos θ).
 import { hash, noise1, fbm1, fbm2, smoothstep, clamp, smax, smin } from './noise.js';
+import { overpassNear, OVERPASS } from './places.js';
 
 export const STEP = 2;                 // metres between centreline samples
 
@@ -127,8 +128,9 @@ export class Route {
   // Grow the centreline to cover s (and a little past it).
   ensure(s) {
     const need = Math.ceil(s / STEP) + 2;
-    const a = this.a;
     while (this.n < need) {
+      // (read afresh each time: a push may grow the arrays into new ones)
+      const a = this.a;
       const i = this.n - 1;
       const s0 = i * STEP;
       // Heading by the trapezoid rule; position and height along the mean heading.
@@ -224,7 +226,14 @@ export class Route {
     const beyond = u - EDGE;
     const x = f.x + f.rx * d;
     const z = f.z + f.rz * d;
-    const T = y + this.land(s, x, z, beyond);
+    let T = y + this.land(s, x, z, beyond);
+    // Where a road crosses over, the land rises to carry it (a ridge across the cut).
+    const o = overpassNear(this.seed, s);
+    if (o !== null) {
+      const fo = this.frame(o, _g);
+      const ridge = fo.y + OVERPASS.rise - Math.max(0, Math.abs(s - o) - OVERPASS.crest) * OVERPASS.slope;
+      T = smax(T, ridge, 1.5);
+    }
     const fore = ye - SECTION.foreslope * beyond;
     const ditch = ye - SECTION.ditchDepth;
     const back = ditch + SECTION.backslope * (beyond - DITCH_END);
@@ -258,4 +267,5 @@ export function crown(e) {
 }
 
 const _f = {};
+const _g = {};
 export { clamp };

@@ -69,3 +69,26 @@ export function townsAhead(seed, s, n = 3) {
   }
   return out;
 }
+
+// Overpasses: a county road crossing over on a bridge, every few
+// kilometres. The land is raised to an approach ridge at each (route/
+// road.js), so the interstate runs through a cut under it, as it does.
+export const OVERPASS = {
+  every: 5300,            // m: one in each such stretch, mostly
+  chance: 0.7,
+  rise: 7.4,              // m: the crossing road's surface above the interstate's (16 ft under the girders)
+  crest: 7,               // m: half the ridge's flat top, along the interstate
+  slope: 0.5,             // the ridge's sides, rise over run
+  margin: 900,            // m: none this near the start of the road
+};
+// The overpass nearest s, as its s, or null.
+export function overpassNear(seed, s) {
+  const k = Math.round(s / OVERPASS.every);
+  for (const j of [k, k - 1, k + 1]) {
+    if (hash(seed, j, 81) > OVERPASS.chance) continue;
+    const at = j * OVERPASS.every + (hash(seed, j, 82) - 0.5) * OVERPASS.every * 0.5;
+    if (at < OVERPASS.margin) continue;
+    if (Math.abs(at - s) < OVERPASS.every / 2) return at;
+  }
+  return null;
+}

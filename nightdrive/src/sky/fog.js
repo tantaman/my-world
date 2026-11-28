@@ -119,7 +119,7 @@ export const scatter = Fn(([eye, ray, dist, lights, time, density, floorY]) => {
 // distance squared, times how much the air sends back toward the eye
 // (Henyey-Greenstein: haze scatters mostly forward, so a beam seen from
 // behind is faint unless the air is thick), times the air's density.
-export const BEAM_AIR = { steps: 14, far: 140, g: 0.75, back: -0.4, backShare: 0.12 };
+export const BEAM_AIR = { steps: 14, far: 140, g: 0.75, back: -0.4, backShare: 0.06 };
 
 const hg = (cosT, g) => float((1 - g * g) / (4 * Math.PI)).div(float(1 + g * g).sub(cosT.mul(2 * g)).pow(1.5));
 // Droplets scatter mostly forward, with a little lobe straight back (the

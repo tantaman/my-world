@@ -16,6 +16,7 @@ export const SHEETING = {
   white: 260,       // cd per lux per m^2 (high-intensity prismatic, aged)
   colour: 0.12,     // coloured sheeting, of white's
   dirt: 0.7,        // what the grime of a few winters leaves
+  knee: 0.035,      // lux (as returned): where what a face sends back starts to roll off
 };
 
 export function signMaterial(map, { gain = 1 } = {}) {
@@ -26,7 +27,12 @@ export function signMaterial(map, { gain = 1 } = {}) {
   // How white this part of the face is: legend and border, or the field.
   const whiteness = smoothstep(0.25, 0.75, y);
   const ra = mix(float(SHEETING.white * SHEETING.colour), float(SHEETING.white), whiteness).mul(SHEETING.dirt * gain);
-  m.emissiveNode = c.mul(ra).mul(retro(positionWorld, normalWorld));
+  // (with a knee on the light it returns: a face under high beams near by
+  // would be hundreds of cd/m^2, white and green alike past white on screen;
+  // held under the knee, the legend stays brighter than its field, as the
+  // eye sees it)
+  const E = retro(positionWorld, normalWorld);
+  m.emissiveNode = c.mul(ra).mul(E.div(E.div(SHEETING.knee).add(1)));
   return m;
 }
 
