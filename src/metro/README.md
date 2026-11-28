@@ -148,9 +148,13 @@ Track and stations over the street stand up within about a kilometre of you,
 a piece at a time; the trains within 800 m. The forest's own trees and grass
 keep off the track over the street, and out of the entrances' wells. An
 entrance's well is cut into the ground and the street's paving
-(`world/cuts.js`), for the four nearest you, and the top of its escalators
-is under a canopy of glass on steel ribs; where the ground falls away from
-the well, its granite parapets go on down to meet it.
+(`world/cuts.js`), for the four nearest you: the whole of it, wall to wall,
+from its top step to its far end, so nothing of the street is left in it
+however the street lies round it. Its two escalators go down it with stairs
+between, on in under its roof, whose top is level with the street at the
+well's top; the top of its escalators is under a canopy of glass on steel
+ribs; where the ground falls away from the well, its granite parapets go on
+down to meet it.
 
 **Heard.** A train's rumble, the whine of its motors, the squeal of its
 brakes in the last few metres, and the chime of its doors; under the street,

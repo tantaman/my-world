@@ -23,16 +23,52 @@ export const EDGE = 1.6;
 // A tunnel's tube, over the rail (m): its crown and half its width; and a
 // station's vault, over the rail at its crown
 export const TUBE = { top: 5.6, half: 2.4, vault: 10 };
-// What a stretch of track runs in or on.
 // An entrance under the street: its escalator well (half its width, how
-// long, how steep, its parapet's height) and the brown pylon beside its top
-// (half its width, its height, its M and bands), all m. What builds them
-// (stations.js), what keeps the forest off them (index.ts) and what turns
-// them clear of the city (tools/metro/wells.js) all go by these.
+// long, how steep, its parapet's height and thickness; how far down it its
+// roof starts, where it goes in under the street, as a share of its run) and
+// the brown pylon beside its top (half its width, its height, its M and
+// bands), all m. What builds them (stations.js), what keeps the forest off
+// them (index.ts) and what turns them clear of the city
+// (tools/metro/wells.js) all go by these.
 export const ENTRANCE = {
-  well: { half: 2.2, run: 12, slope: 0.55, wall: 1.05 },
+  well: { half: 2.2, run: 12, slope: 0.55, wall: 1.05, parapet: 0.3, roof: 0.55 },
   pylon: { half: 0.3, h: 4.0, top: 1.1 },
 };
+
+// What's cut out of the ground (and the street's paving) for an entrance's
+// well (world/cuts.js), whose top is at (e.x, e.z), going down along e.yaw,
+// where the street is g0 high: an open cut, from its top step to its far
+// end, and across, so the ground's edge is hidden in its parapets. Down to
+// WELL_UNDER under its steps (what's under its floor is hidden by it), and
+// open up to WELL_OPEN_UP over the street: the street round a well isn't
+// level, and where it's higher or lower than the well's top, the well is
+// still all there is in it (its roof's top is level with the street at its
+// top).
+const WELL_OVER = 0.05; // m the street runs on over the top step
+const WELL_UNDER = 3; // m
+const WELL_OPEN_UP = 3; // m
+export function wellCut(e, g0, shrink) {
+  const W = ENTRANCE.well;
+  const [dx, dz] = [Math.sin(e.yaw), Math.cos(e.yaw)];
+  const depth = W.run * W.slope;
+  // (the ground stops `shrink` inside a cut's edges: so each edge is where it should stop, moved out by that)
+  const a = WELL_OVER - shrink;
+  const b = W.run + W.parapet / 2 + shrink;
+  const floor = (u) => g0 - (depth * u) / W.run - WELL_UNDER;
+  return {
+    ax: e.x + dx * a,
+    az: e.z + dz * a,
+    bx: e.x + dx * b,
+    bz: e.z + dz * b,
+    fa: floor(a),
+    fb: floor(b),
+    w: W.half + W.parapet / 2 + shrink,
+    h: g0 + WELL_OPEN_UP - floor(a),
+    open: true,
+  };
+}
+
+// What a stretch of track runs in or on.
 export const TUNNEL = 0;
 export const BRIDGE = 1;
 export const GROUND = 2;

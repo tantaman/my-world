@@ -48,10 +48,10 @@ import { isNotYet } from '../core/notYet.ts';
 import { formatDistance } from '../core/format.js';
 import { VEG_STRIDE } from '../world/flora.js';
 import { inflate } from '../world/earth.js';
-import { setCuts } from '../world/cuts.js';
+import { setCuts, SHRINK } from '../world/cuts.js';
 import { SEAT_HIPS } from '../player/character.js';
 import { METRO } from './metro.js';
-import { Network, readSystem, pointAt, onLevel, TUNNEL, ENTRANCE } from './network.js';
+import { Network, readSystem, pointAt, onLevel, wellCut, TUNNEL, ENTRANCE } from './network.js';
 import { Timetable, arrivals, TRAIN_LEN, CAR_LEN, CARS } from './timetable.js';
 import { MetroSpace } from './space.js';
 import { metroSounds } from './sound.js';
@@ -312,7 +312,7 @@ export function installMetro(game: Game) {
   const built = new Map<string, Built>();
   let queue: Want[] = [];
   const spots: Spot[] = [];
-  const wells = new Map<string, { e: Entrance; station: Station; well: Record<string, number>; cut: Record<string, number> }>();
+  const wells = new Map<string, { e: Entrance; station: Station; well: Record<string, number>; cut: ReturnType<typeof wellCut> }>();
   let below = false; // under the street, in a station or a tunnel
 
   const outsideOf = (t: Network['tracks'][number]) => (x: number, z: number, dx: number, dz: number) => {
@@ -397,7 +397,7 @@ export function installMetro(game: Game) {
       const depth = W.run * W.slope;
       const well = { x: e.x, z: e.z, dx, dz, half: W.half - 0.35, run: W.run, g0, depth, open: 0.45 };
       space!.addWell(well);
-      const cut = { ax: e.x - dx * 0.4, az: e.z - dz * 0.4, bx: e.x + dx * W.run, bz: e.z + dz * W.run, fa: g0 - 0.25, fb: g0 - depth - 0.25, w: W.half + 0.05, h: 3.3 };
+      const cut = wellCut(e, g0, SHRINK);
       wells.set(key, { e, station: st, well, cut });
       // its parapets, to walk round (the top's open: that's the way in)
       const [rx, rz] = [-dz, dx];
