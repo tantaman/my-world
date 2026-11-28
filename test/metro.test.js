@@ -10,8 +10,9 @@
 // along the track, and the boards say when they come; that a platform is a
 // place to stand, with its edges for walls, its vault overhead, and a
 // train's tunnel open air, and no daylight but its own lamps down there;
-// and that the stations, the track, the entrances and the trains are built,
-// with the vault's faces looking in.
+// that an entrance's well is cut out of the ground, all of it and nothing
+// round it; and that the stations, the track, the entrances and the trains
+// are built, with the vault's faces looking in.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,7 +20,8 @@ import * as THREE from 'three';
 import { fall, rise, solveProfile, GRADE } from '../tools/metro/profile.js';
 import SYSTEM from '../src/metro/system.js';
 import { METRO } from '../src/metro/metro.js';
-import { Network, readSystem, pointAt, onLevel, fromLevel, TUNNEL, TUBE, PLATFORM_UP } from '../src/metro/network.js';
+import { Network, readSystem, pointAt, onLevel, fromLevel, wellCut, TUNNEL, TUBE, PLATFORM_UP, ENTRANCE } from '../src/metro/network.js';
+import { cutField, SHRINK } from '../src/world/cuts.js';
 import { Timetable, arrivals, DWELL, TRAIN_LEN, HEADWAY, ARRIVING } from '../src/metro/timetable.js';
 import { MetroSpace } from '../src/metro/space.js';
 import * as look from '../src/metro/look.js';
@@ -297,6 +299,27 @@ test('a platform is somewhere to stand, its edges walls; over the track and down
   assert.ok(space.light(well.x + 1, well.z) === 1 && space.light(well.x + 11.5, well.z) < 0.5, 'daylight at its top, less under its roof');
   space.removeWell(well);
   assert.ok(!space.inside(well.x + 6, well.z, 17, out), 'gone with its entrance');
+});
+
+test('an entrance’s well is cut out of the ground, all of it, and nothing round it', () => {
+  const W = ENTRANCE.well;
+  const e = { x: 300, z: -120, yaw: 0.7 };
+  const g0 = 20;
+  const cut = wellCut(e, g0, SHRINK);
+  const [dx, dz] = [Math.sin(e.yaw), Math.cos(e.yaw)];
+  // u m down it from its top step, c across, y high: is the ground cut away there?
+  const cutAt = (u, c, y) => cutField(e.x + dx * u + dz * c, y, e.z + dz * u - dx * c, cut) < -SHRINK;
+  // all of it, from its top step to its far end, wall to wall, wherever the street round it is
+  for (const u of [0.1, 3, W.run * W.roof - 0.1, W.run * W.roof + 0.1, W.run - 0.1])
+    for (const c of [-W.half, -1, 0, 1, W.half])
+      for (const y of [g0 - 1, g0, g0 + 2]) assert.ok(cutAt(u, c, y), `cut ${u} m down it, ${c} across, ${y - g0} m over its top`);
+  // and on under its parapets, so the ground's edge is hidden in them
+  for (const s of [-1, 1]) assert.ok(cutAt(W.run / 2, s * (W.half + W.parapet * 0.4), g0), 'under its parapets');
+  // but not behind its top, nor past its parapets, nor under its floor
+  for (const c of [-W.half, 0, W.half]) assert.ok(!cutAt(-0.05, c, g0), 'the street at its top');
+  for (const s of [-1, 1]) assert.ok(!cutAt(W.run / 2, s * (W.half + W.parapet * 0.6), g0), 'the street beside it');
+  assert.ok(!cutAt(W.run + W.parapet * 0.6, 0, g0), 'the street past its far end');
+  assert.ok(!cutAt(W.run / 2, 0, g0 - W.run * W.slope), 'the ground under it');
 });
 
 // ── How a station is lit ─────────────────────────────────────────────────────

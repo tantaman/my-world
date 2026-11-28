@@ -102,6 +102,9 @@ const WALL_NAME = { w: 2.0, h: 0.75, up: 1.95, first: 12, every: 28 };
 const CANOPY = { up: 3.7, wing: 0.85, thick: 0.32, every: 14 };
 const WELL = ENTRANCE.well; // an entrance's escalator well (network.js)
 const ENTRY_ROOF = { run: 7.5, up: 3.4, rib: 1.5 }; // the glass canopy over a well's top: how far down it, how high, m between ribs
+const STAIR = { run: 0.4 }; // m along a step of the stairs between a well's escalators
+const FLOOR_UNDER = 0.13; // m a well's floor is under its escalators' steps
+const SILL_DROP = 0.3; // m the sill at the front of a well's roof comes down under it
 const PYLON = ENTRANCE.pylon; // the brown pylon at an entrance
 
 const lin = (hex) => new THREE.Color(hex);
@@ -773,7 +776,8 @@ export function buildEntrance(e, station, { ground, mats, under }) {
       }
       return [lo, hi];
     };
-    const outside = WELL.half + 0.3;
+    const P = WELL.parapet;
+    const outside = WELL.half + P;
     for (const s of [-1, 1]) {
       const c = s * WELL.half;
       const [lo, hi] = along(s * outside);
@@ -781,20 +785,47 @@ export function buildEntrance(e, station, { ground, mats, under }) {
       const top = Math.max(g0, hi) + 0.1;
       face(m, at(0, c, top), at(WELL.run, c, top), at(WELL.run, c, g0 - depth - 0.5), at(0, c, g0 - 0.5), PAL.granite, [-rx * s, 0, -rz * s]);
       // the parapet along the top
-      box(m, ...at(WELL.run / 2, c + s * 0.15, g0 + WELL.wall / 2 - 0.1), 0.15, WELL.wall / 2 + 0.1, WELL.run / 2 + 0.15, e.yaw, PAL.granite);
+      box(m, ...at(WELL.run / 2, c + (s * P) / 2, g0 + WELL.wall / 2 - 0.1), P / 2, WELL.wall / 2 + 0.1, WELL.run / 2 + P / 2, e.yaw, PAL.granite);
       // and its outside on down, where the ground falls away from it
-      if (lo < g0 - 0.15) face(m, at(0, s * outside, g0 - 0.2), at(WELL.run + 0.3, s * outside, g0 - 0.2), at(WELL.run + 0.3, s * outside, lo - 0.3), at(0, s * outside, lo - 0.3), PAL.granite, [rx * s, 0, rz * s]);
+      if (lo < g0 - 0.15) face(m, at(0, s * outside, g0 - 0.2), at(WELL.run + P, s * outside, g0 - 0.2), at(WELL.run + P, s * outside, lo - 0.3), at(0, s * outside, lo - 0.3), PAL.granite, [rx * s, 0, rz * s]);
     }
     // and across the far end, and the end wall below it
-    box(m, ...at(WELL.run + 0.15, 0, g0 + WELL.wall / 2 - 0.1), WELL.half + 0.3, WELL.wall / 2 + 0.1, 0.15, e.yaw, PAL.granite);
+    box(m, ...at(WELL.run + P / 2, 0, g0 + WELL.wall / 2 - 0.1), outside, WELL.wall / 2 + 0.1, P / 2, e.yaw, PAL.granite);
     let end = g0;
-    for (let c = -outside; c <= outside; c += 1) end = Math.min(end, groundAt(WELL.run + 0.3, c));
-    if (end < g0 - 0.15) face(m, at(WELL.run + 0.3, -outside, g0 - 0.2), at(WELL.run + 0.3, outside, g0 - 0.2), at(WELL.run + 0.3, outside, end - 0.3), at(WELL.run + 0.3, -outside, end - 0.3), PAL.granite, [dx, 0, dz]);
+    for (let c = -outside; c <= outside; c += 1) end = Math.min(end, groundAt(WELL.run + P, c));
+    if (end < g0 - 0.15) face(m, at(WELL.run + P, -outside, g0 - 0.2), at(WELL.run + P, outside, g0 - 0.2), at(WELL.run + P, outside, end - 0.3), at(WELL.run + P, -outside, end - 0.3), PAL.granite, [dx, 0, dz]);
+    // The ground is cut away over the whole well, and across to under its
+    // parapets (network.js: wellCut), so nothing of the street is left in it
+    // or over it, however the street lies round it: all there is is what's
+    // built here. Where its roof starts, a granite sill across it, from under
+    // the roof to over its top;
+    const roofAt = WELL.run * WELL.roof;
+    box(m, ...at(roofAt + P / 2, 0, g0 + (0.1 - 0.25 - SILL_DROP) / 2), WELL.half, (0.1 + 0.25 + SILL_DROP) / 2, P / 2, e.yaw, PAL.granite);
+    // the top step's edge, down to the floor under it
+    face(m, at(0, -WELL.half, g0 + 0.02), at(0, WELL.half, g0 + 0.02), at(0, WELL.half, g0 - 0.5), at(0, -WELL.half, g0 - 0.5), PAL.granite, [dx, 0, dz]);
     m.surf = SURF.concrete;
     face(m, at(WELL.run, -WELL.half, g0 + 0.1), at(WELL.run, WELL.half, g0 + 0.1), at(WELL.run, WELL.half, g0 - depth - 3), at(WELL.run, -WELL.half, g0 - depth - 3), PAL.wall, [-dx, 0, -dz]);
-    // the roof over the lower end (where it goes in under the street)
-    face(m, at(WELL.run * 0.55, -WELL.half, g0 - 0.25), at(WELL.run, -WELL.half, g0 - 0.25), at(WELL.run, WELL.half, g0 - 0.25), at(WELL.run * 0.55, WELL.half, g0 - 0.25), PAL.wall, [0, -1, 0]);
+    // the roof over the lower end (where it goes in under the street): its
+    // underside, and its top, level with the street at the well's top
+    const roofSlab = (y, toward) => face(m, at(roofAt, -WELL.half, y), at(WELL.run, -WELL.half, y), at(WELL.run, WELL.half, y), at(roofAt, WELL.half, y), PAL.wall, toward);
+    roofSlab(g0 - 0.25, [0, -1, 0]);
+    roofSlab(g0, [0, 1, 0]);
+    // and the floor, wall to wall, under the escalators and the stairs
+    face(m, at(0, -WELL.half, g0 - FLOOR_UNDER), at(WELL.run, -WELL.half, g0 - depth - FLOOR_UNDER), at(WELL.run, WELL.half, g0 - depth - FLOOR_UNDER), at(0, WELL.half, g0 - FLOOR_UNDER), PAL.wall, [0, 1, 0]);
     // two escalators, and stairs between
+    m.surf = SURF.stone;
+    {
+      const n = Math.ceil(WELL.run / STAIR.run);
+      const half = 1.05 - ESCALATOR.half - 0.02;
+      const rise = depth / n;
+      for (let k = 0; k < n; k++) {
+        // a step: its tread level with the escalators' at its middle, down to the floor
+        const y = g0 - depth * ((k + 0.5) / n);
+        const bottom = y - rise / 2 - FLOOR_UNDER;
+        box(m, ...at(((k + 0.5) / n) * WELL.run, 0, (y + bottom) / 2), half, (y - bottom) / 2, WELL.run / n / 2, e.yaw, PAL.granite);
+      }
+    }
+    m.surf = SURF.concrete;
     for (const c of [-1.05, 1.05]) {
       const n = Math.ceil(WELL.run / 0.4);
       for (let k = 0; k < n; k++) {

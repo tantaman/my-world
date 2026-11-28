@@ -12,7 +12,13 @@
 // Round the hole, within RIM, the ground is broken rock and no grass grows:
 // a brow over the opening, banks either side, an apron in front.
 //
-//   setCuts([{ ax, az, bx, bz, fa, fb, w, h }, …])   up to MAX_CUTS, nearest first
+// An open cut ({ open: true }) is a trench instead (trenchField): straight
+// down at its sides to its floor, square across at a and at b, and open to
+// the sky over it, up to h over fa. It's for something dug into the ground
+// with walls of its own, like the well of a Metro entrance, which an arch,
+// narrowing towards its floor and rounded at its ends, can't follow.
+//
+//   setCuts([{ ax, az, bx, bz, fa, fb, w, h, open? }, …])   up to MAX_CUTS, nearest first
 //   setCuts([…], owner)     …for someone else who cuts the ground (the gate
 //                           of src/hell/): each owner's list is its own, and
 //                           the ground is cut for the first of every list,
@@ -43,17 +49,33 @@ export function archField(dl, v, w, h) {
   return f > -v ? f : -v;
 }
 
-// archField for a passage { ax, az, bx, bz, fa, fb, w, h } at (x, y, z).
+// How far outside an open cut a point is, in metres: < 0 inside.
+//   across  distance across, from the line down its middle
+//   past    how far past its nearer end it is, along it (< 0 between its ends)
+//   v       height above its floor
+//   top     height above where its floor starts (fa)
+export function trenchField(across, past, v, top, w, h) {
+  return Math.max(across - w, past, -v, top - h);
+}
+
+// archField (or trenchField, for an open cut) for a cut
+// { ax, az, bx, bz, fa, fb, w, h, open } at (x, y, z).
 // out (optional) gets t, how far along it the nearest point is (0..1).
 export function cutField(x, y, z, c, out = null) {
   const ex = c.bx - c.ax;
   const ez = c.bz - c.az;
   const l2 = ex * ex + ez * ez;
-  let t = l2 > 1e-9 ? ((x - c.ax) * ex + (z - c.az) * ez) / l2 : 0;
-  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  const s = l2 > 1e-9 ? ((x - c.ax) * ex + (z - c.az) * ez) / l2 : 0;
+  const t = s < 0 ? 0 : s > 1 ? 1 : s;
   if (out) out.t = t;
+  const v = y - (c.fa + (c.fb - c.fa) * t);
+  if (c.open) {
+    const l = Math.sqrt(l2);
+    const across = l > 1e-4 ? Math.abs((x - c.ax) * ez - (z - c.az) * ex) / l : Math.hypot(x - c.ax, z - c.az);
+    return trenchField(across, Math.max(-s, s - 1) * l, v, y - c.fa, c.w, c.h);
+  }
   const dl = Math.hypot(x - c.ax - ex * t, z - c.az - ez * t);
-  return archField(dl, y - (c.fa + (c.fb - c.fa) * t), c.w, c.h);
+  return archField(dl, v, c.w, c.h);
 }
 
 // Shared by every material that has to keep out of a cut (see
@@ -64,7 +86,7 @@ export function cutField(x, y, z, c, out = null) {
 export const CUTS = {
   uCutAt: { value: Array.from({ length: MAX_CUTS }, () => new THREE.Vector2()) }, // ax, az
   uCutRun: { value: Array.from({ length: MAX_CUTS }, () => new THREE.Vector2()) }, // bx - ax, bz - az
-  uCutB: { value: Array.from({ length: MAX_CUTS }, () => new THREE.Vector4()) }, // fa, fb, w, h (h 0: none)
+  uCutB: { value: Array.from({ length: MAX_CUTS }, () => new THREE.Vector4()) }, // fa, fb, w, h (h 0: none; < 0: an open cut, -h high)
 };
 
 const owners = new Map(); // owner -> its cuts
@@ -88,7 +110,7 @@ export function setCuts(mine, owner = 'caves') {
     if (c) {
       CUTS.uCutAt.value[i].set(c.ax, c.az);
       CUTS.uCutRun.value[i].set(c.bx - c.ax, c.bz - c.az);
-      CUTS.uCutB.value[i].set(c.fa, c.fb, c.w, c.h);
+      CUTS.uCutB.value[i].set(c.fa, c.fb, c.w, c.open ? -c.h : c.h);
     } else CUTS.uCutB.value[i].set(0, 0, 1, 0);
   }
 }
@@ -111,12 +133,21 @@ float groundCut(vec3 p) {
   float best = 1e9;
   for (int i = 0; i < ${MAX_CUTS}; i++) {
     vec4 b = uCutB[i];
-    if (b.w <= 0.0) continue;
+    if (b.w == 0.0) continue;
     vec2 e = uCutRun[i];
     vec2 d = p.xz - uCutAt[i];
-    float t = clamp(dot(d, e) / max(dot(e, e), 1e-9), 0.0, 1.0);
-    float dl = length(d - e * t);
-    best = min(best, archField(dl, p.y - mix(b.x, b.y, t), b.z, b.w));
+    float l2 = max(dot(e, e), 1e-9);
+    float s = dot(d, e) / l2;
+    float t = clamp(s, 0.0, 1.0);
+    float v = p.y - mix(b.x, b.y, t);
+    if (b.w > 0.0) {
+      best = min(best, archField(length(d - e * t), v, b.z, b.w));
+    } else {
+      // an open cut (trenchField): square across its ends, open over it
+      float l = sqrt(l2);
+      float f = max(abs(d.x * e.y - d.y * e.x) / l - b.z, max(-s, s - 1.0) * l);
+      best = min(best, max(max(f, -v), p.y - b.x + b.w));
+    }
   }
   return best;
 }
