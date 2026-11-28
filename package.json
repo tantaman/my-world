@@ -27,7 +27,9 @@
     "typecheck": "tsc --noEmit",
     "abduction": "vite abduction --config abduction/vite.config.js --port 5174",
     "abduction:build": "vite build abduction --config abduction/vite.config.js",
-    "abduction:publish": "node abduction/tools/publish.mjs"
+    "abduction:publish": "node abduction/tools/publish.mjs",
+    "nightdrive": "vite nightdrive --config nightdrive/vite.config.js --port 5175",
+    "nightdrive:build": "vite build nightdrive --config nightdrive/vite.config.js"
   },
   "dependencies": {
     "three": "^0.187.0"

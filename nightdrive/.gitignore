@@ -1,0 +1,5 @@
+# What the tools draw, and the build.
+out/
+dist/
+# CC0 photo surfaces, fetched by tools/assets.mjs (src/materials/textures.js).
+public/tex/
