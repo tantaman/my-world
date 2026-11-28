@@ -48,7 +48,15 @@ the HUD says where it stops next and when. Inside, it's as tall as a real
 car, 2.1 m from the floor to the ceiling, lit a cool white by the two strips
 of lamps along its ceiling: brightest on the floor of the aisle and the walls
 under them, the ceiling lit only by what comes back off everything, the
-floor under the seats in their shadow. The camera stays in the car with you. The doors' chime sounds, and it
+floor under the seats in their shadow. The camera stays in the car with you.
+
+**On your feet.** As it goes, **F** stands you up in the aisle beside your
+seat, and you can walk about the car while it carries you along: down the
+aisle and into the spaces by the doors, the seats in your way, round the
+bends and up and down the grades with it. By a seat, **F** sits you down
+again. While a train stands at a platform its doors are open: walk out of
+one onto the platform, or in through one from it (over the street, too,
+where **F** won't put you on). The doors' chime sounds, and it
 pulls away down the tunnel. At a station, **F** gets you off onto the
 platform by its doors. Where the line goes on past life-size Washington (to
 Shady Grove, Vienna, Franconia, Ashburn…) the train leaves you at the last
@@ -64,6 +72,8 @@ the other line's.
 | **M**, then *metro* | the stations: pick one and *go here* |
 | **F** at an entrance | down to the trains (or up, to a platform over the street) |
 | **F** beside a standing train | get on; on a train at a station, get off |
+| **F** in your seat as it goes | stand up, and walk about the car |
+| **F** by a seat, on your feet | sit down |
 | **F** at the end of a platform | up to the street |
 | **F** where lines cross | to the other line's platform |
 | **Tab** | your pack: *Metro: the nearest station* |
@@ -174,7 +184,7 @@ metro.js        (written by tools/metro.mjs) the lines; the stations, their entr
 system.js       (written by tools/metro.mjs; fetched) the tracks and their heights, the levels, the services
 network.js      that, read into the world: routes, where along them, a level's own frame
 timetable.js    where every train is, by the clock on the wall
-space.js        the platforms, the tunnels and the entrances' wells, as a space you can be in (world/spaces.js)
+space.js        the platforms, the tunnels, the entrances' wells and the cars, as a space you can be in (world/spaces.js)
 look.js         (fetched) the materials (lit by their own lamps under the street; the platforms' tile), and what builds it all:
 track.js        tunnels, viaducts and their piers, ballast and ties, rails
 stations.js     the vaults, platforms, mezzanines and escalators, canopies; the entrances
