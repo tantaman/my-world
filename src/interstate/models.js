@@ -1,8 +1,11 @@
-// The other vehicles, modelled plainly (at night they are mostly their
-// lamps, and what of them the headlights catch): a sedan, a pickup and a
-// tractor-trailer, each a few rounded boxes on wheels, merged into a few
-// draws. Every model faces +X, its origin on the ground under its middle,
-// and says where its lamps are (car-local), for traffic/traffic.js to light.
+// The other vehicles (at night they are mostly their lamps, and what of
+// them the headlights catch): a sedan, a pickup and a tractor-trailer,
+// each merged into a few draws, one a material. The sedan is modelled
+// (sedan.js: a lofted body with its chrome, glass and whitewalls, ported
+// from the abduction study); the pickup and the semi are a few rounded
+// boxes on wheels. Every model faces +X, its origin on the ground under
+// its middle, and says where its lamps are (car-local), for traffic.js to
+// light.
 //
 // The trailer carries the red-and-white conspicuity tape along its sides
 // and across its back, which is retroreflective, so a truck ahead shows up
@@ -11,6 +14,7 @@ import { Group, Mesh, BoxGeometry, CylinderGeometry, MeshStandardMaterial, MeshP
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createTapeMaterial } from './look.js';
+import { sedanGeometry, sedanTextures, SEDAN } from './sedan.js';
 
 const PAINTS = ['#2b2f36', '#5a1414', '#1d2a3f', '#6b6b66', '#c9c6bc', '#14301f', '#3a2f26', '#0e0e10', '#8a8478'];
 
@@ -36,6 +40,40 @@ const markerMat = lampMaterial('marker');
 
 // Conspicuity tape: alternating red and white lengths of retroreflective sheeting.
 const tape = createTapeMaterial();
+
+// The sedan's own: plated metal; lenses coloured by vertex (corner lamps,
+// reversing lamps, side markers); and, parked, the head and tail lamps'
+// lenses unlit, clear over a reflector and deep red.
+const chrome = new MeshPhysicalMaterial({ color: new Color('#e4e3df'), metalness: 1, roughness: 0.16 });
+const lens = new MeshPhysicalMaterial({ vertexColors: true, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05 });
+const parkedHead = new MeshPhysicalMaterial({ color: new Color('#bdbdb5'), roughness: 0.18, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.04 });
+const parkedTail = new MeshPhysicalMaterial({ color: new Color('#3a0402'), roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04 });
+// Its paint: the colour, multiplied by the atlas's shade (seams, dirt, the
+// vinyl top), its roughness and relief from the atlas's surface, under a
+// clearcoat. How much coat is the shade's red (three.js reads a coat map's
+// red, and the surface's red is its height): all of it on the paint, less
+// on the vinyl and the dirt, none in the seams; its roughness follows the
+// surface's. One material a paint; the wheels' faces one.
+const SEDAN_PAINT = { metal: 0.15, bump: 1.2, coatRough: 0.35 };
+const sedanPaints = new Map();
+function sedanPaint(i) {
+  if (!sedanPaints.has(i)) {
+    const { shade, surface } = sedanTextures();
+    sedanPaints.set(i, new MeshPhysicalMaterial({
+      color: new Color(PAINTS[i]), map: shade, roughness: 1, roughnessMap: surface, bumpMap: surface, bumpScale: SEDAN_PAINT.bump,
+      metalness: SEDAN_PAINT.metal, clearcoat: 1, clearcoatMap: shade, clearcoatRoughness: SEDAN_PAINT.coatRough, clearcoatRoughnessMap: surface,
+    }));
+  }
+  return sedanPaints.get(i);
+}
+let hub = null;
+function hubMaterial() {
+  if (!hub) {
+    const t = sedanTextures();
+    hub = new MeshStandardMaterial({ map: t.hub, roughness: 1, roughnessMap: t.hubSurface, metalness: 1, metalnessMap: t.hubSurface });
+  }
+  return hub;
+}
 
 function paint(hex) {
   return new MeshPhysicalMaterial({ color: new Color(hex), roughness: 0.35, metalness: 0.25, clearcoat: 0.8, clearcoatRoughness: 0.1 });
@@ -70,24 +108,22 @@ function assemble(groups) {
   return out;
 }
 
-// A sedan: 4.9 m long.
-export function sedan(paintIndex = 0) {
-  const body = [box(4.9, 0.62, 1.84, 0, 0.62, 0, 0.12), box(2.5, 0.08, 1.7, -0.2, 0.96, 0, 0.03)];
-  const cab = [box(2.4, 0.5, 1.56, -0.25, 1.2, 0, 0.14)];
-  const dark = [box(4.92, 0.12, 1.86, 0, 0.36, 0, 0.04)];
-  const tyres = [];
-  wheels(tyres, [-1.45, 1.45], 0.8);
-  const lamps = {
-    head: [[2.44, 0.68, -0.62], [2.44, 0.68, 0.62]],
-    tail: [[-2.44, 0.78, -0.65], [-2.44, 0.78, 0.65]],
-    marker: [],
+// A sedan: a long early-eighties four-door, 5.08 m over its bumpers.
+// lit: false parks it, its lamps' lenses dark.
+export function sedan(paintIndex = 0, { lit = true } = {}) {
+  const materials = {
+    body: sedanPaint(paintIndex % PAINTS.length), chrome, glass, trim, rubber, hub: hubMaterial(), lens,
+    head: lit ? headMat : parkedHead, tail: lit ? tailMat : parkedTail,
   };
-  const lampFaces = [
-    [headMat, lamps.head.map(([x, y, z]) => box(0.04, 0.16, 0.42, x, y, z))],
-    [tailMat, lamps.tail.map(([x, y, z]) => box(0.04, 0.14, 0.36, x, y, z))],
-  ];
-  const model = assemble([[paint(PAINTS[paintIndex % PAINTS.length]), body], [glass, cab], [trim, dark], [rubber, tyres], ...lampFaces]);
-  return { model, lamps, length: 4.9, kind: 'car' };
+  const model = new Group();
+  for (const [slot, geometry] of sedanGeometry()) {
+    const mesh = new Mesh(geometry, materials[slot]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    model.add(mesh);
+  }
+  const lamps = { head: SEDAN.lamps.head.map((p) => [...p]), tail: SEDAN.lamps.tail.map((p) => [...p]), marker: [] };
+  return { model, lamps, length: SEDAN.length, kind: 'car' };
 }
 
 // A pickup: a cab and a bed, higher.

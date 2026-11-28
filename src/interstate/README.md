@@ -126,6 +126,8 @@ drive.js       the car: steering, the box, its springs, cruise and lane keeping
 cabin.js       the inside of the car: the dash, the gauges, the wheel, the mirror, the hood
 headlights.js  its lamps, and the mirror's view
 traffic.js     the others on the road; models.js what they look like
+sedan.js       the sedan's body: a lofted early-eighties four-door, its chrome, glass, lamps and whitewalls, and its paint
+loft.js        a car's skin lofted from rounded sections; atlas.js its painted canvases; vehicle.js sweeps, wheels, draped glass, merging
 sky.js         the night sky; rain.js the rain
 sound.js       the engine, the road, the wind, the rain, the traffic; radio.js the radio; voices.js what they're made of
 ```
