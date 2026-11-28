@@ -271,6 +271,7 @@ place in that order, not at the end:
 | `render/skin.js` | skin: a hide, a horn, a wing, a crust over fire, with its pores, veins and wet | `createSkinMaterial({ hot, baked })` |
 | `render/views.ts` | the screen split between cameras, a part each, and what to change for each part as it is drawn | `game.views.show([{ camera, rect, before, after }])`, `views.show([])` |
 | `roads/index.js` | driving on the roads: the top of the road under a spot, and what it's made of | `game.roads.under(x, z, game.roads.around(x, z, r))` |
+| `roads/roads.js` | the roads, as something grown later keeps clear of | `roadsNear(roads, keep)`, with `keepClear` (`world/claims.ts`) |
 | `save/domains.js` | something that is saved | `game.save.register({ id, collect, restore, … })` |
 | `save/regions.js` | which square of the world a saved thing is filed under | `regionOf(x, z)`, `LOOSE` |
 | `save/worldSave.js` | a word to the others here, never stored | `game.save.say(ch, body, to)`, `game.save.on('message', fn)` |
