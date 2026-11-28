@@ -188,6 +188,11 @@ and the trackbed each gives back (`ALBEDO`). Change the look there; the
 vault's evenness, the floor's brightness and the colour of it all follow.
 `?mirror=0` leaves the floors mirroring only the vault.
 
+```bash
+npm run look -- metro:dupont-circle:mezzanine --ref a-photograph.jpg --lens 35   # ours beside it, measured
+npm run look -- metro:farragut-north                                             # down a platform
+```
+
 ## Bringing it in
 
 ```bash

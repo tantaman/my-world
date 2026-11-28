@@ -155,6 +155,7 @@ export class ChunkManager extends Emitter {
     this.models = models;
     this.size = CONFIG.chunkSize;
     this.chunks = new Map();
+    this.unseen = new Set(); // who says the ground can't be seen from where the eye is (hideGround)
     this.lastCx = NaN;
     this.lastCz = NaN;
     // ...and the square ahead that was last reached toward (see update()),
@@ -537,6 +538,7 @@ export class ChunkManager extends Emitter {
       ch.terrain.receiveShadow = true;
       ch.terrain.matrixAutoUpdate = false;
       ch.terrain.updateMatrix();
+      ch.terrain.visible = this.unseen.size === 0;
       this.scene.add(ch.terrain);
     } else {
       ch.terrain.geometry.dispose();
@@ -563,6 +565,22 @@ export class ChunkManager extends Emitter {
       }
     }
     this.updateWater(ch);
+  }
+
+  // The ground isn't drawn while anyone says it can't be seen from where the
+  // eye is: `by` (their name) says so (on), or takes it back. That's for
+  // somewhere shut in under the ground and not far under it, a Metro
+  // station's vault: the edges of a chunk hang down in a skirt, metres deep
+  // on one drawn coarsely far off, to hide the cracks between chunks, and a
+  // skirt would come down through the vault's crown. What grows and stands
+  // on the ground is over it, and stays.
+  hideGround(by, on) {
+    const was = this.unseen.size > 0;
+    if (on) this.unseen.add(by);
+    else this.unseen.delete(by);
+    const now = this.unseen.size > 0;
+    if (now === was) return;
+    for (const ch of this.chunks.values()) if (ch.terrain) ch.terrain.visible = !now;
   }
 
   // What water there is within r of (x, z), for the soundscape, read straight

@@ -1252,6 +1252,11 @@ export function installMetro(game: Game) {
         for (const b of built.values()) if (b.under) b.under.visible = below;
         lookIn = 0;
       }
+      // Shut in a station's vault, the ground over it isn't drawn: the vault's
+      // crown is a metre under the street, and the skirts of the ground's
+      // chunks hang further down than that, far off (world/chunks.js).
+      const vault = below ? space!.stationAt(p.x, p.z, p.y) : null;
+      chunks.hideGround('metro', !!vault && vault.sealed);
       // (how shut in it sounds is the station's to say, not the dark's)
       if (below) sound.setEnclosed(ENCLOSED);
       // underground, no daylight haze in the air, and nothing lost in the

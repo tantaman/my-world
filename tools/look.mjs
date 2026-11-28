@@ -8,6 +8,8 @@
 //   npm run look -- mount-storm-king:photo-0       from where another of its photos was
 //   npm run look -- 120,-340,0.6,0.4               anywhere: x, z, which way (world.player.camYaw), pitch (radians, + is down)
 //   npm run look -- start --pitch 0.4              where a fresh world starts you, looking down
+//   npm run look -- metro:dupont-circle            a Metro station under the street, down its platform
+//   npm run look -- metro:dupont-circle:mezzanine  the same, from its mezzanine, down the station
 //   npm run look -- mount-storm-king --pair photos     ours with and without a part (config.js, ?no=)
 //   npm run look -- mount-storm-king --no skylight     ours without it
 //
@@ -31,7 +33,11 @@
 //
 // The photographs are yours: put each in reference/hikes/ as <hike>.jpg
 // (the one the hike was imported from) or <hike>/photo-<k>.jpg, JPEG with
-// its EXIF (a phone's own export keeps it). Where there is one, the shot is
+// its EXIF (a phone's own export keeps it). A Metro station's is
+// reference/metro/<station>.jpg, or <station>-<view>.jpg; or --ref a file
+// from anywhere (a photograph of a station from its mezzanine wants --lens
+// too: there's no telling it from the picture; a compact camera's widest is
+// about 35). Where there is one, the shot is
 // set beside it and it's measured as the abduction study measured its stills
 // (see abduction/README.md on its branch): the brightness of the middle of
 // the picture (the median, and the brightest percent), and the colour of its
@@ -74,15 +80,31 @@ const SETTLE_FRAMES = Number(arg('settle') ?? 3); // drawn once everything is th
 const GAME_FOV = 55; // the game's own (render/index.ts), when there is no photo to say
 const FULL_FRAME_DIAGONAL = 43.27; // mm: what a 35 mm equivalent focal length is measured against
 
-// The place: a hike's photo, or a spot.
+// The place: a hike's photo, a spot, or a Metro station.
 const coords = /^-?[\d.]+(,-?[\d.]+){2,3}$/.test(where) ? where.split(',').map(Number) : null;
-const [hike, at = 'view'] = coords || where === 'start' ? [null] : where.split(':');
+// In a station under the street nothing is where the hiker can be asked to
+// stand and look, so the camera is put there: [m back down the platform
+// from the foot of its escalators, m in towards the tracks from the
+// platform's middle, m over its floor], where it is and what it looks at.
+const METRO_VIEWS = {
+  platform: { at: [30, -1.2, 1.62], to: [90, -3.5, 2.6] },
+  mezzanine: { at: [-9.6, 4.6, 7.1], to: [60, 7.5, 0.5] },
+};
+const metro = where.startsWith('metro:') ? { station: where.split(':')[1], view: where.split(':')[2] || 'platform' } : null;
+if (metro && !METRO_VIEWS[metro.view]) {
+  console.error(`metro:<station>[:${Object.keys(METRO_VIEWS).join('|')}]`);
+  process.exit(2);
+}
+const [hike, at = 'view'] = coords || metro || where === 'start' ? [null] : where.split(':');
 const name =
-  (coords ? `at-${where.replace(/,/g, '_')}` : hike ? `${hike}${at === 'view' ? '' : `-${at}`}` : where) +
+  (coords ? `at-${where.replace(/,/g, '_')}` : metro ? `metro-${metro.station}${metro.view === 'platform' ? '' : `-${metro.view}`}` : hike ? `${hike}${at === 'view' ? '' : `-${at}`}` : where) +
   (arg('ref') ? `.${arg('ref').split('/').pop().replace(/\.[a-z]+$/i, '')}` : '');
 
 // The photograph, if there is one, and what its EXIF says.
-const refFile = arg('ref') || (hike && join(ROOT, 'reference', 'hikes', at === 'view' ? `${hike}.jpg` : `${hike}/${at}.jpg`));
+const refFile =
+  arg('ref') ||
+  (hike && join(ROOT, 'reference', 'hikes', at === 'view' ? `${hike}.jpg` : `${hike}/${at}.jpg`)) ||
+  (metro && join(ROOT, 'reference', 'metro', `${metro.station}${metro.view === 'platform' ? '' : `-${metro.view}`}.jpg`));
 const ref = refFile && existsSync(refFile) ? readFileSync(refFile) : null;
 let exif = null;
 if (ref) {
@@ -147,10 +169,20 @@ async function shoot(no) {
   await page.goto(`${server.url}?${query}`);
   await page.waitForFunction(() => document.getElementById('loader')?.classList.contains('gone') && window.world, null, { timeout: 300000 });
   const view = await page.evaluate(
-    async ({ hike, at, coords, time, pitch, fov, bearing, sun, clouds, shift }) => {
+    async ({ hike, at, coords, time, pitch, fov, bearing, sun, clouds, shift, metro }) => {
       const w = window.world;
       const frame = () => new Promise((r) => requestAnimationFrame(r));
       if (hike) await w.hikes.go(hike, at);
+      // a Metro station: onto its platform, and the camera where the view says
+      let stood = null;
+      if (metro) {
+        await w.metro.down(metro.station);
+        const foot = w.metro.exits().find((e) => e.station === metro.station);
+        if (!foot) throw new Error(`no such station under the street: ${metro.station}`);
+        const [fx, fz] = [Math.sin(foot.yaw), Math.cos(foot.yaw)];
+        const place = ([back, inward, up]) => [foot.x - fx * back - fz * inward, foot.y + up, foot.z - fz * back + fx * inward];
+        stood = { at: place(metro.at), to: place(metro.to) };
+      }
       if (shift) {
         const [dx, dz] = shift.split(',').map(Number);
         const P = w.player.pos;
@@ -189,14 +221,27 @@ async function shoot(no) {
         name: 'look',
         phase: 'world',
         update() {
+          if (stood) {
+            cam.position.set(...stood.at);
+            cam.up.set(0, 1, 0);
+            cam.lookAt(...stood.to);
+            cam.updateMatrixWorld();
+          }
           cam.fov = fov;
           cam.updateProjectionMatrix();
         },
       });
       while (!w.game.chunks.isFullyLoaded()) await frame();
+      // (the eye has to have got used to the dark down there, as it has
+      // after a second of play: world/sky.js, open; and a station is stood up
+      // a little each frame, once it's been looked round for what there is
+      // to stand up: all of it, from end to end)
+      for (let i = 0; metro && (i < 5 || (i < 200 && w.sky.open > 0.03)); i++) await frame();
+      while (metro && w.metro.stats().waiting.some((k) => k.startsWith('level:') || k.startsWith('vault:'))) await frame();
+      if (stood) return { x: stood.at[0], y: stood.at[1], z: stood.at[2], yaw: w.player.camYaw, pitch: w.player.camPitch, hours: w.sky.hours };
       return { x: w.player.pos.x, y: w.player.pos.y, z: w.player.pos.z, yaw: w.player.camYaw, pitch: w.player.camPitch, hours: w.sky.hours };
     },
-    { hike, at, coords, time: arg('time'), pitch: arg('pitch'), fov: FOV, bearing: arg('bearing'), sun: arg('sun'), clouds: arg('clouds'), shift: arg('at') },
+    { hike, at, coords, time: arg('time'), pitch: arg('pitch'), fov: FOV, bearing: arg('bearing'), sun: arg('sun'), clouds: arg('clouds'), shift: arg('at'), metro: metro && { ...metro, ...METRO_VIEWS[metro.view] } },
   );
   // everything fetched (the photographs of surfaces among it), then the eye
   // let straight to where it would settle, and a few frames drawn
