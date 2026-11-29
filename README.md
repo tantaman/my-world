@@ -224,6 +224,7 @@ place in that order, not at the end:
 | `game/commands.js` | keys of its own for somewhere that isn't the forest, where the forest's do nothing | `commands.add({ …, mode })`, `commands.mode = …` |
 | `game/game.ts` | something done every frame | `game.addSystem({ name, phase, update })` |
 | `game/game.ts` | something that must be here before the hiker is set down where they were left | `game.beforeArrival(look.ready())` |
+| `game/game.ts` | something to do once the world round the hiker has come in, before it's shown (the shaders for the first picture compiled) | `game.beforeShown(() => promise)` |
 | `game/game.ts` | something the features after this one look about on as they install (the real Earth round the start and the hikes), fetched first | return its promise from the install function |
 | `game/settings.js` | a remembered preference | `game.settings.get / set` |
 | `hell/index.ts` | the voice the poem is read aloud in, for somewhere else out of the same book | `game.hell.reader` (`core/reader.ts`) |
@@ -270,6 +271,7 @@ place in that order, not at the end:
 | `render/skin.js` | skin: a hide, a horn, a wing, a crust over fire, with its pores, veins and wet | `createSkinMaterial({ hot, baked })` |
 | `render/views.ts` | the screen split between cameras, a part each, and what to change for each part as it is drawn | `game.views.show([{ camera, rect, before, after }])`, `views.show([])` |
 | `roads/index.js` | driving on the roads: the top of the road under a spot, and what it's made of | `game.roads.under(x, z, game.roads.around(x, z, r))` |
+| `roads/roads.js` | the roads, as something grown later keeps clear of | `roadsNear(roads, keep)`, with `keepClear` (`world/claims.ts`) |
 | `save/domains.js` | something that is saved | `game.save.register({ id, collect, restore, … })` |
 | `save/regions.js` | which square of the world a saved thing is filed under | `regionOf(x, z)`, `LOOSE` |
 | `save/worldSave.js` | a word to the others here, never stored | `game.save.say(ch, body, to)`, `game.save.on('message', fn)` |

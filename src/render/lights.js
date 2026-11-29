@@ -19,6 +19,9 @@
 //   flicker    a number: it wavers as a fire does, different for each number
 //   shadow     false: never give it the light that casts shadows (a glow
 //              that is everywhere at once, which would cast nonsense)
+//   lit        false: the air glows round it, but it's given none of the
+//              pool's lights (what lights it is a feature's own lights, as
+//              a motel's lamps are, in a place of its own)
 //
 // Those that come and go by the hundred (every tomb on a plain has a fire in
 // it) are better handed over by a function (addSource) that gives only
@@ -130,15 +133,16 @@ export class Lights {
 
     // The shadow goes to the one that most deserves it and may have it.
     const n = this.pool.length;
+    const lit = got.some((g) => g.src.lit === false) ? got.filter((g) => g.src.lit !== false) : got;
     const shadowed = [];
-    for (let i = 0; i < got.length && shadowed.length < this.shadows; i++) {
-      const g = got[i];
+    for (let i = 0; i < lit.length && shadowed.length < this.shadows; i++) {
+      const g = lit[i];
       if (g.src.shadow === false || g.d2 > (g.src.range * SHADOW_FAR) ** 2 || i >= n) continue;
       shadowed.push(g);
     }
     // the rest of the pool, in order of their claims
-    const rest = got.filter((g) => !shadowed.includes(g)).slice(0, n - shadowed.length);
-    const cut = got.length > n ? got[n].claim : 0;
+    const rest = lit.filter((g) => !shadowed.includes(g)).slice(0, n - shadowed.length);
+    const cut = lit.length > n ? lit[n].claim : 0;
     const fade = (g) => (cut > 0 ? Math.min(1, (g.claim / cut - 1) / FADE) : 1);
     let k = 0;
     for (let i = 0; i < n; i++) {

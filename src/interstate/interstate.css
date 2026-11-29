@@ -1,0 +1,11 @@
+/* While you're on the road, the forest's HUD makes way: no tools, no
+   hints about walking, no crosshair, no coordinates in the corner. */
+body.on-interstate #hotbar,
+body.on-interstate #inv,
+body.on-interstate #hint,
+body.on-interstate #prompt,
+body.on-interstate #crosshair,
+body.on-interstate #progress,
+body.on-interstate #coords,
+body.on-interstate #track,
+body.on-interstate #corner { display: none !important; }
