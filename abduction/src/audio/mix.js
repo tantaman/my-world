@@ -103,13 +103,22 @@ function build(ctx, start, destination) {
   return limit;
 }
 
+// Before Play, behind the title card: the context the take will play in (a
+// browser keeps it suspended until a click resumes it) and, unless
+// `recorded` (an AudioBuffer) is to be played, every buffer of ours at its
+// rate, so that Play has nothing left to make (about 0.2 s of script).
+export function prepareMix({ recorded = null } = {}) {
+  const ctx = new AudioContext();
+  if (!recorded) prepare(ctx.sampleRate);
+  return ctx;
+}
+
 // The page's sound, started from the title card's click. `recorded` (an
 // AudioBuffer, or a promise of one or of null) is played instead of ours,
 // from its first sample at t = 0: the original's own, on the private page
-// (original.js). The context is made before it is waited for, while the
-// click still counts.
-export async function createMix({ recorded = null } = {}) {
-  const ctx = new AudioContext();
+// (original.js). `ctx` is prepareMix()'s, or else one is made here, before
+// anything is waited for, while the click still counts.
+export async function createMix({ recorded = null, ctx = new AudioContext() } = {}) {
   await ctx.resume();
   const take = await recorded;
   if (!take) prepare(ctx.sampleRate);

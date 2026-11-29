@@ -202,6 +202,22 @@ smaller overdraw with TRAA instead of multisampling, the glow at half size.
 Whether the original runs at 60 on a desktop card through WebGPU is still to
 be measured (`bench.mjs --gpu` on such a machine).
 
+**The first visit** was the slow one. Three.js writes each shader the first
+time something is drawn with it, and the browser compiles it for the card,
+one after another, then keeps it on disk. So on a first visit the take's
+first frame came about 9 s after Play, with the sound already going, and the
+car and the saucer each froze the picture (up to 5.7 s) as they came into
+view; a second visit was smooth. Now Play waits while the take is rehearsed
+behind the title card (`src/rehearsal.js`): every half second of it and each
+still is asked for, with nothing drawn, and its 120 pipelines are compiled
+side by side. Measured headless on the M5 Pro through WebGPU, Play is ready
+about 4 s after the page opens with no shader cached by the browser or by
+macOS (22 s with them compiled in turn), about 3 s with them cached; either
+way the first frame comes within 80 ms of Play, and no frame of the take
+takes over 100 ms. Our sound's buffers are made behind the card too. The dev
+server keeps a cache of its own (`vite.config.js`): sharing the game's, it
+rebundled after the game had run, and once reloaded the page mid-take.
+
 **What matched easily:** the wet ground's streaks and mirror, the lens once
 measured, the overlay, the beam as a solved chord, the glitch.
 
@@ -251,6 +267,7 @@ Brightness of the middle of the frame, ours against the original's (0 to
 - `index.html`: the stage, the title card, the overlay's root.
 - `vite.config.js`: the page's own build; `public/` holds the fetched textures.
 - `src/main.js`: renderer, the loop, the camera's placing, still and capture modes.
+- `src/rehearsal.js`: the take rehearsed behind the title card, so that its shaders are compiled before Play.
 - `src/params.js`: the only reader of the URL.
 - `src/timeline.js`: the clock and every event's time; lightning envelopes; the interference's strength.
 - `src/stills.js`: the 19 stills' names and times, shared with the tools.

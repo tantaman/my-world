@@ -14,11 +14,15 @@ import { createScatterLights, fogUniforms } from './weather/fog.js';
 import { buildWorld } from './world.js';
 import { texturesReady } from './materials/textures.js';
 import { PUBLIC } from './words.js';
+import { REHEARSAL, createRehearsal } from './rehearsal.js';
 
 const started = performance.now();
 const stage = document.getElementById('stage');
 const title = document.getElementById('title');
 const statsEl = document.getElementById('stats');
+// The title card's line under Play: what the page is getting ready, until it is.
+const status = document.getElementById('status');
+const say = (text) => { status.textContent = text; };
 
 const renderer = new WebGPURenderer({ antialias: false, trackTimestamp: params.stats, forceWebGL: params.webgl });
 await renderer.init();
@@ -37,7 +41,7 @@ scene.add(camera);
 const scatterLights = createScatterLights();
 const world = await buildWorld({ scene, camera, renderer, scatterLights, params, has });
 // Nothing is drawn half-dressed: every photo texture asked for while building has come.
-await texturesReady();
+await texturesReady((done, total) => say(`LOADING ${done}/${total}`));
 
 const post = createPipeline(renderer, scene, camera, {
   raw: params.raw, scatterLights, fogDensity: fogUniforms.density, has,
@@ -71,6 +75,11 @@ function resize() {
 
 const clock = createClock(params.t);
 let audio = null;
+// The size the take is to be drawn at (the title card's "lighter" makes it smaller).
+let playScale = params.scale;
+// Resolves when the sound can start the moment Play is pressed.
+let soundReady = Promise.resolve();
+const playButtons = [document.getElementById('play'), document.getElementById('play-light')];
 if (params.t != null || params.mute) {
   title.remove();
   if (params.t == null) clock.start(null);
@@ -82,20 +91,23 @@ if (params.t != null || params.mute) {
   const recorded = import.meta.env.MODE !== 'publish' && !params.ours
     ? import('./audio/original.js').then((m) => m.loadOriginal())
     : null;
+  // The sound's code is fetched now too, and the sound made ready to start
+  // (audio/mix.js, prepareMix), for the same reason.
+  const mixing = import('./audio/mix.js');
+  const prepared = Promise.all([mixing, recorded]).then(([m, take]) => m.prepareMix({ recorded: take }));
+  soundReady = prepared.catch((err) => console.warn('the sound could not be made ready before Play:', err));
   let starting = false;
   const play = async (scale) => {
     if (starting) return;
     starting = true;
-    renderScale = scale;
-    title.remove();
-    if (!params.mute) {
-      const { createMix } = await import('./audio/mix.js');
-      audio = await createMix({ recorded });
-      clock.start(audio.ctx, audio.startTime);
-    } else clock.start(null);
+    renderScale = playScale = scale;
+    // (The title card stays up until the take's first frame is drawn.)
+    const { createMix } = await mixing;
+    audio = await createMix({ recorded, ctx: await prepared.catch(() => undefined) });
+    clock.start(audio.ctx, audio.startTime);
   };
-  document.getElementById('play').addEventListener('click', () => play(params.scale));
-  document.getElementById('play-light').addEventListener('click', () => play(params.scale * 0.6));
+  playButtons[0].addEventListener('click', () => play(params.scale));
+  playButtons[1].addEventListener('click', () => play(params.scale * 0.6));
 }
 // At the end, a way to watch it again.
 const again = document.getElementById('again');
@@ -133,16 +145,39 @@ function placeCamera(t) {
   camera.updateMatrixWorld();
 }
 
-// While the title card is up nothing is drawn; the materials compile behind it.
+// While the title card is up, the take is not shown: it is rehearsed behind
+// the card (rehearsal.js), and Play waits for that and for the sound.
 const waiting = () => params.t == null && !params.capture && !clock.running;
+let rehearsal = null;
+let rehearsed = false;
 if (waiting()) {
+  // The sky's light is drawn into its cube once, on the first update: that is
+  // done now, before the rehearsal starts leaving out of the picture whatever
+  // has not been compiled yet (light/environment.js).
   placeCamera(0);
   world.update(0);
-  renderer.compileAsync(scene, camera).catch(() => {});
+  rehearsal = createRehearsal({
+    renderer,
+    draw(t, small) {
+      renderScale = small ? playScale * REHEARSAL.scale : playScale;
+      frame(t);
+    },
+    onProgress: (p) => say(`GETTING THE PICTURE READY ${Math.floor(p * 100)}%`),
+  });
+  Promise.all([rehearsal.ready, soundReady]).then(() => {
+    console.info(`ready to play ${(performance.now() - started).toFixed(0)} ms after start`);
+    rehearsal = null;
+    rehearsed = true;
+    // (?free starts where the camera's path starts, not where the rehearsal left it.)
+    freeSeeded = false;
+    // (Hidden, not removed, so the card does not shift under the pointer.)
+    status.style.visibility = 'hidden';
+    for (const b of playButtons) b.disabled = false;
+  });
 }
 
-// One frame of the take at time t.
-function draw(t) {
+// The picture at time t: the scene and everything after it, not the overlay.
+function frame(t) {
   renderer.info.reset();
   resize();
   placeCamera(t);
@@ -152,6 +187,11 @@ function draw(t) {
   const black = params.raw ? 0 : ramp(t, T.glitch[0] + 0.1, T.black);
   post.update(t, { emi: params.raw ? 0 : emi(t), glitch: t >= T.glitch[0] && t < LENGTH ? Math.max(g, 0.001) : 0, black });
   post.render();
+}
+
+// One frame of the take at time t, with the overlay.
+function draw(t) {
+  frame(t);
   if (hud) {
     const levels = audio ? audio.levels() : [0.25 + 0.05 * Math.sin(t * 7), 0.22 + 0.05 * Math.sin(t * 5.3)];
     const hudFade = t > T.black ? 1 - ramp(t, LENGTH - 0.2, LENGTH) : 1;
@@ -192,12 +232,22 @@ if (params.capture) {
   window.__ready = true;
 } else {
   renderer.setAnimationLoop(() => {
+    if (rehearsal?.step()) return;
     if (waiting()) return;
     const t = clock.now();
+    const programs = renderer.info.memory.programs;
     draw(t);
+    // A shader written during the take is a stall in it: the rehearsal missed it.
+    if (rehearsed && renderer.info.memory.programs > programs) {
+      console.warn(`t ${t.toFixed(2)}: ${renderer.info.memory.programs - programs} shaders made during the take (rehearsal.js missed them)`);
+    }
     if (params.t == null && t >= LENGTH && again.hidden) again.hidden = false;
     frames++;
-    if (frames === 1) console.info(`first frame drawn ${(performance.now() - started).toFixed(0)} ms after start`);
+    if (frames === 1) {
+      // The title card goes as the picture comes, so there is no black between.
+      title.remove();
+      console.info(`first frame drawn ${(performance.now() - started).toFixed(0)} ms after start`);
+    }
     if (params.stats) stats(t);
     if ((params.still || params.shot) && frames === STILL_FRAMES) {
       window.__ready = true;
