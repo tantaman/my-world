@@ -44,6 +44,7 @@
 import * as THREE from 'three';
 import type { Game } from '../game/game.ts';
 import { lazy } from '../core/lazy.ts';
+import { CONFIG } from '../config.js';
 import { Card } from '../core/card.js';
 import { toWorld, onPlan } from '../world/frame.js';
 import { candidates, pickSite, clearOf, REACH, NAME, FRONT } from './site.js';
@@ -202,7 +203,13 @@ export function installInterstate(game: Game) {
       const [m] = await Promise.all([visitLook.ready(), soundLook.ready()]);
       const nights = Object.keys(m.WEATHERS);
       const weather = night ?? WEATHER_ORDER[record.visits % WEATHER_ORDER.length];
-      visit = await m.openInterstate({ seed: gen.seed, kind, at, weather: nights.includes(weather) ? weather : 'clear', lights: game.lights, renderer: pipeline.renderer });
+      visit = await m.openInterstate({
+        seed: gen.seed, kind, at, weather: nights.includes(weather) ? weather : 'clear', lights: game.lights, renderer: pipeline.renderer,
+        // (as much of a motel's look as the picture's settings ask for)
+        lampShadows: CONFIG.lightShadows > 0,
+        doorLamps: CONFIG.lights > 3 ? 8 : 4,
+        puddleMirror: CONFIG.mirror >= 28 ? 0.5 : CONFIG.mirror > 0 ? 0.3 : 0,
+      });
       hold = player.rides.take({ by: 'interstate', what: `the car on ${NAME}`, aboard, lost: () => void leave(false) });
       wasVisible = player.character.root.visible;
       player.character.root.visible = false;

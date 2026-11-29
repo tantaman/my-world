@@ -24,6 +24,8 @@ import { createTrees } from './trees.js';
 import { createOverpasses } from './overpass.js';
 import { createFarLights } from './farlights.js';
 import { createMotels } from './motel.js';
+import { createMotelLights, createReflections } from './lamps.js';
+import { createPuddleMirror, PUDDLE_UNIFORMS } from './puddles.js';
 import { createDrive, CAR } from './drive.js';
 import { createCabin } from './cabin.js';
 import { createHeadlights, createMirror, CABIN_LAYER } from './headlights.js';
@@ -55,23 +57,32 @@ export const VIEW = {
   nearCar: 3.2,           // m from the driver's door: near enough to get in
   moon: 0.62,
 };
+// How near a motel (m, to its lot's middle) its reflections are taken, its
+// puddles mirror, and the road's reflections come back.
+const MOTEL_NEAR = { reflect: 260, puddles: 180, leave: 500 };
+const START_MIN = 600;    // m: the nearest the start of the road you can be set down
 const FOG = 0.0021;       // per metre: the forest's air, which the pipeline's haze is counted in
 const DIM = 1.15;         // optical depth at the sight distance
 const D2R = Math.PI / 180;
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
+const _size = new THREE.Vector2();
 const _f = {};
 const _p = {};
 
 /**
- * @param {{ seed: number, kind?: 'interstate' | 'back', at?: number | null, weather?: string, lights: any, renderer: any, shadows?: boolean, traffic?: boolean }} o
+ * @param {{ seed: number, kind?: 'interstate' | 'back', at?: number | null, weather?: string, lights: any, renderer: any, shadows?: boolean, lampShadows?: boolean, doorLamps?: number, puddleMirror?: number, traffic?: boolean }} o
+ *   shadows: the headlights'; lampShadows: a motel's lot lamps'; doorLamps: how many
+ *   of its door lamps are real lights at once; puddleMirror: the puddles' mirror image's
+ *   size against the picture's (0: none)
  */
-export async function openInterstate({ seed, kind = 'interstate', at = null, weather = 'clear', lights, renderer, shadows = true, traffic: wantTraffic = true }) {
+export async function openInterstate({ seed, kind = 'interstate', at = null, weather = 'clear', lights, renderer, shadows = true, lampShadows = true, doorLamps = 8, puddleMirror = 0.5, traffic: wantTraffic = true }) {
   await signFonts();
   const route = new Route(seed, kind);
   // Where you come onto it: some way before a motel, the first time.
-  const start = at ?? Math.max(1200, (route.motelSite(9000) ?? 9000) - 3200);
+  // (the road begins at s = 0, and isn't grown behind that)
+  const start = at !== null && Number.isFinite(at) ? Math.max(START_MIN, at) : Math.max(1200, (route.motelSite(9000) ?? 9000) - 3200);
   const W = WEATHERS[weather] ?? WEATHERS.clear;
   WEATHER_UNIFORMS.uWet.value = W.wet;
 
@@ -99,7 +110,7 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
   stream.add(createOverpasses({ route }));
   stream.add(createFarLights({ route }));
   // The motels: and what of them stands, for walking round, and their lights.
-  const motels = new Map();   // stretch → { motel, lights, group }
+  const motels = new Map();   // stretch → { motel, lights, lamps, group }
   const motelPart = createMotels({ route });
   stream.add({
     name: 'motels',
@@ -152,6 +163,13 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
         scatterLights: { add: (p, colour, strength) => glows.push({ x: p.x, y: p.y, z: p.z, color: [colour.r, colour.g, colour.b], power: strength * 0.25, range: 30, shadow: false }) },
       })
     : null;
+  // The motels' own lamps, what reflects them, the puddles that mirror them.
+  const motelLights = createMotelLights({ scene, shadows: lampShadows, points: doorLamps });
+  const reflections = createReflections({ renderer, scene });
+  const puddles = createPuddleMirror({ renderer, scale: puddleMirror });
+  const lampList = [];
+  let near = null;            // the motel nearest the eye, if one is near: { motel, group, d }
+
   // What gives light, for the game's lights to choose from: the motels', and the traffic's.
   lights.addSource(scene, (eye, out) => {
     for (const { lights: ls, group } of motels.values()) {
@@ -325,6 +343,7 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
     weather: W,
     headlights,
     motels,
+    motelLights,
     traffic,
     get kind() { return route.kind; },
     get s() { return you.inCar ? car.s : you.s; },
@@ -381,9 +400,25 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
       glows.length = 0;
       traffic?.update(clock, dt, camera);
       trees.update(you.inCar ? car.s : you.s);
-      // the motels: each lot's stretch, and its flickering letter
+      // the motels: each lot's stretch, its lamps, its flickering letter
+      camera.getWorldPosition(_v);
+      lampList.length = 0;
+      near = null;
       for (const [k, m] of motels) {
         m.group = groupOf(k);
+        if (m.group) {
+          for (const l of m.lamps) {
+            l.x = m.group.position.x + l.lx;
+            l.y = l.ly;
+            l.z = m.group.position.z + l.lz;
+            lampList.push(l);
+          }
+          if (m.motel) {
+            const c = _w.copy(m.motel.centre).applyMatrix4(m.motel.frame.matrix).add(m.group.position);
+            const d = Math.hypot(c.x - _v.x, c.z - _v.z);
+            if (!near || d < near.d) near = { motel: m.motel, group: m.group, d, at: c.clone() };
+          }
+        }
         const fl = m.motel?.flick;
         if (fl && clock > fl.next) {
           fl.state = !fl.state;
@@ -392,11 +427,19 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
           fl.next = clock + (fl.state ? 0.05 + Math.random() * 0.25 : 0.3 + Math.random() * 6);
         }
       }
-      camera.getWorldPosition(_v);
+      motelLights.update(_v, lampList);
+      // what shiny things reflect: the motel you're at, or the road
+      if (near && near.d < MOTEL_NEAR.reflect) {
+        if (reflections.take(near.at, near.motel.site)) motelLights.reshadow();
+      } else if (!near || near.d > MOTEL_NEAR.leave) {
+        reflections.take(_w.copy(_v), 'road');
+      }
+      PUDDLE_UNIFORMS.uRain.value = W.rain;
+      PUDDLE_UNIFORMS.uTime.value = clock;
       sky.update(clock, _v);
       moonLight.target.position.copy(_v);
       moonLight.position.copy(_v).addScaledVector(sky.moonDir, 100);
-      rain?.update(clock, dt, _v, car.v, you.inCar);
+      rain?.update(clock, dt, _v, car.v, you.inCar, motelLights.lights, renderer.getDrawingBufferSize(_size).y);
       lamp += dt;
       const blink = !!signal && Math.floor(lamp * 1.6) % 2 === 0;
       cabin.update(car, { left: signal === 'left' && blink, right: signal === 'right' && blink, high: headlights.state.high }, api.radioText ?? '');
@@ -412,6 +455,9 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
         camera.updateProjectionMatrix();
       }
       if (you.inCar && you.view === 'cabin') mirror.draw(renderer, scene);
+      // the lot's puddles: the scene again, from under the lot
+      if (puddleMirror > 0 && near && near.d < MOTEL_NEAR.puddles) puddles.draw(scene, camera, near.motel.level + 0.045);
+      else puddles.off();
       const kept = {
         zen: SKY.uZenith.value.clone(), hor: SKY.uHorizon.value.clone(), col: SKY.uSunColor.value.clone(), sun: SKY.uSunDir.value.clone(),
         night: SKY.uNight.value, haze: pipeline.haze, fogFar: pipeline.fogFar, fogFloor: pipeline.fogFloor, fogThin: pipeline.fogThin,
@@ -448,6 +494,8 @@ export async function openInterstate({ seed, kind = 'interstate', at = null, wea
     },
     // Put everything away.
     close() {
+      reflections.dispose();
+      puddles.dispose();
       scene.traverse((o) => {
         if (o.isMesh && !o.userData.shared) o.geometry?.dispose();
       });

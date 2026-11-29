@@ -65,7 +65,7 @@ export function buildRamp(site, ground) {
   back.rotation.y = Math.PI;
   group.add(back);
   // The car, across the back of the slab, nose toward -x.
-  const car = sedan(1).model;
+  const car = sedan(1, { lit: false }).model;
   car.position.set(CAR_AT.x, site.top, CAR_AT.z);
   car.rotation.y = Math.PI;
   group.add(car);

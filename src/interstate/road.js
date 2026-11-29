@@ -191,7 +191,8 @@ export class Route {
   // grade, the median's half width, and the bank (rise over run toward the
   // right; negative in a right-hand curve, which tilts down to the right).
   frame(s, out = {}) {
-    this.ensure(s + STEP);
+    // (before the road's start, it's where it starts: grown at least that far)
+    this.ensure(Math.max(s, 0) + STEP);
     const a = this.a;
     const f = Math.max(0, s / STEP);
     const i = Math.min(this.n - 2, Math.floor(f));

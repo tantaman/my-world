@@ -19,16 +19,23 @@ just watch: it keeps its lane, slows for curves and for what's ahead, and
 passes a slow truck when the left lane is clear. Steer and you have the
 wheel; brake and it lets go; **C** gives it back.
 
-Every few miles there's a **motel** by an exit: its sign tall by the road,
-the name on a lit board, MOTEL in red neon (one letter never quite holding),
-VACANCY in green. Take the off-ramp (cruise lets go as you leave the lanes)
-and pull into the lot: a row of rooms under a mansard roof, a covered
-walkway past their numbered doors, some curtains lit, a television's blue
-behind one; the office with its window lit, ice and soda machines humming,
-a payphone; sodium lamps orange over the lot, a few cars nosed in to the
-rooms. Stop, press **F** to get out, and walk round it. **F** by the car's
-door gets you back in, and the on-ramp beyond the lot takes you back onto
-the interstate.
+Every few miles there's a **motel** by an exit, the kind in *Identity*,
+*Kalifornia* and *The Way of the Gun*: its sign tall by the road, the name
+on a lit board, MOTEL in red neon (one letter never quite holding), VACANCY
+in green, an arrow pointing in. Take the off-ramp (cruise lets go as you
+leave the lanes) and pull into the lot: an L of painted block rooms under a
+shingled mansard, a covered walk past their numbered steel doors with a
+lantern by each, curtains drawn with a lamp on behind some and a
+television's blue behind one, an air conditioner under every window; the
+office with its window lit and the keys on the wall behind the counter;
+ice and soda machines, a payphone, a dumpster, a chair outside a door;
+sodium lamps orange over the lot on their poles, their shadows long, a few
+cars nosed in to the rooms, sometimes a rig asleep at the front of the lot;
+woods close behind. The lot is old asphalt, patched and cracked, oil where
+cars have stood, and it holds the rain: on a wet night the motel stands
+upside down in its puddles. Stop, press **F** to get out, and walk round it.
+**F** by the car's door gets you back in, and the on-ramp beyond the lot
+takes you back onto the interstate.
 
 **N** takes you onto the **old road** instead (and back): two lanes and a
 double yellow line through the back country, curves you take at 40 with
@@ -95,8 +102,20 @@ and the ground is drawn from it, a 256 m stretch at a time as you go
 (`origin.js`), since the road outruns a float. The hiker waits in the woods
 meanwhile, out of sight; the road is drawn through the game's pipeline in
 the forest's place, with a night sky and air lent for the frame, and the
-motels' lamps and the traffic's are the game's lights (`render/lights.js`),
-so the air glows round them.
+motels' lamps and the traffic's are the game's light sources
+(`render/lights.js`), so the air glows round them.
+
+A motel is drawn the way the abduction study draws its petrol station (its
+own README says how that was set against the film it remakes): one
+weathered material for what it's built of, a photographed surface (paint,
+concrete, shingle) under the code's colour, streaked, dirtied up the foot
+of the walls, damp (`weathered.js`); a lot whose wet sells it, the lamps'
+own highlights on damp asphalt and a true mirror image in the puddles, the
+scene drawn again from under the lot (`puddles.js`); lights of its own,
+since a motel has more lamps than the game's pool has lights: shadowed
+spots for the lot's lamps, points for the doors, given each frame to the
+lamps nearest the eye (`lamps.js`); and a cube of the place, taken once
+when you come to it, for the cars' paint and the glass to reflect.
 
 ## Files
 
@@ -121,7 +140,11 @@ roadside.js    reflectors, delineators, guardrail, mileposts, signs, telephone p
 trees.js       oaks and maples, white pines, red cedars at the edge of the woods
 overpass.js    the bridges, and the county roads over them
 farlights.js   farm lights and radio masts out in the dark
-motel.js       the motels: the lot, the rooms, the office, the machines, the lamps, the sign
+motel.js       the motels: their lot, the L of rooms, the office, the lamps, the cars, the sign
+motelKit.js    what a motel is put together from: doors, windows, lanterns, machines, its materials
+weathered.js   painted block, concrete, shingle: photographs under the code's colours, weathered
+puddles.js     the lots' asphalt and the water standing on it; the scene drawn again for the puddles
+lamps.js       the motels' own lights, and the reflections taken at each
 drive.js       the car: steering, the box, its springs, cruise and lane keeping
 cabin.js       the inside of the car: the dash, the gauges, the wheel, the mirror, the hood
 headlights.js  its lamps, and the mirror's view

@@ -239,6 +239,21 @@ export function createTrees({ route, has }) {
         }
       }
     }
+    // Woods close behind a motel, as there always seem to be.
+    const site = route.motelSite(s0 + CHUNK / 2);
+    if (site !== null) {
+      const m = route.motelShapeOf(site);
+      const from = Math.max(s0, site - m.lot.half - 25);
+      const to = Math.min(s0 + CHUNK, site + m.lot.half + 25);
+      for (let s = from; s < to; s += TREES.spacing * 0.8) {
+        for (let b = 0; b < 36; b += TREES.spacing) {
+          if (r() > 0.72) continue;
+          const sj = s + (r() - 0.5) * 4;
+          route.frame(sj, f);
+          put(pick(sj, 1, b + 3), sj, f.hm + route.lanesW + m.lot.far + 13 + b + (r() - 0.5) * 3, 0.8 + r() * 0.5);
+        }
+      }
+    }
     const meshes = [];
     kinds.forEach((parts, i) => {
       const list = placed[i];

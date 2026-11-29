@@ -120,7 +120,8 @@ export function createSky({ seed, moon }) {
         float maria = fbm(local * 2.2 + vec3(5.0, 1.0, 2.0)) * 0.25 + 0.75;
         vec3 moonFace = vec3(1.0, 0.97, 0.9) * ${S.moonDisc.toFixed(1)} * disc * lit * maria * smoothstep(0.0, 0.05, uMoon);
         vec3 clear = base + towns + moonAir + starfield + moonFace;
-        vec3 c = mix(clear, cloudLit + moonFace * 0.002, cover);
+        // (through thin cloud the moon's disc shows faintly; through overcast, not at all)
+        vec3 c = mix(clear, cloudLit + moonFace * 0.002 * (1.0 - smoothstep(0.7, 0.95, uCloud)), cover);
         c = mix(c, uHaze + towns * 0.5, smoothstep(0.08, 0.0, up));
         gl_FragColor = vec4(c, 1.0);
       }`,

@@ -103,6 +103,17 @@ test('both roads are smooth and finite, never tighter than their own curves, the
   assert.equal(SECTION, ROADS.interstate.section);
 });
 
+test('before its start, a road is where it starts (and nothing about it is NaN)', () => {
+  for (const kind of Object.keys(ROADS)) {
+    const r = new Route(20261119, kind);
+    const f = r.frame(-50, {});
+    for (const k of ['x', 'y', 'z', 'theta', 'hm']) assert.ok(Number.isFinite(f[k]), `${kind}: ${k}`);
+    assert.ok(Number.isFinite(r.height(-50, 3, f)), `${kind}: the ground`);
+    const s0 = r.frame(0, {});
+    assert.ok(Math.abs(f.x - s0.x) < 1e-6 && Math.abs(f.z - s0.z) < 1e-6, `${kind}: where it starts`);
+  }
+});
+
 test('locate finds a point again', () => {
   const r = new Route(11);
   const f = {};
