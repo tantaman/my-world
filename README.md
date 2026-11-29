@@ -210,6 +210,7 @@ place in that order, not at the end:
 | `build/obstacles.js` | a thing tools must work round | `game.builder.obstacles.addSource(fn)`, with `{ grown: true }` if all of it is grown from the seed |
 | `build/obstacles.js` | whether something has been built on what you grew | `game.builder.obstacles.built(x, z, R)` |
 | `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()`, or `createBuildingMaterial({ photos: { brick, stone, pavers, asphalt, concrete } })` to photograph them |
+| `cars/dealers.js` | the car dealerships' lots, as something grown later keeps clear of (and waits to have found) | `lotsOver(dealers)`, with `keepClear` |
 | `caves/sites.js` | the mouths of caves, as something grown later keeps clear of | `caveMouths(caves, clear)`, with `keepClear` |
 | `core/card.js` | a place out of a book: its name and lines over the picture as you come into it, read aloud where it's given a reader, and the dark on the way | `new Card({ id, book, reader })`, `card.show({ title, who, lines, canto })` → ms up, `await card.darken(on)` |
 | `core/lazy.ts` | code that isn't needed until you get there (what a place looks like), fetched then and once | `const look = lazy(() => import('./look.js'))`, `look.want()` → the module or null, `await look.ready()` |
@@ -270,6 +271,7 @@ place in that order, not at the end:
 | `render/shades.js` | the dead, by the hundred: standing, sitting, lying, walking in files without end; and fires | `shade(pose, color, thin)`, `createShadeMaterial({ glow })`, `createFlameMaterial()` |
 | `render/skin.js` | skin: a hide, a horn, a wing, a crust over fire, with its pores, veins and wet | `createSkinMaterial({ hot, baked })` |
 | `render/views.ts` | the screen split between cameras, a part each, and what to change for each part as it is drawn | `game.views.show([{ camera, rect, before, after }])`, `views.show([])` |
+| `roads/clear.js` | everything the roads keep clear of, as something grown after them keeps clear of too | `thereFirst(game.roads.there)`, with `keepClear` |
 | `roads/index.js` | driving on the roads: the top of the road under a spot, and what it's made of | `game.roads.under(x, z, game.roads.around(x, z, r))` |
 | `roads/roads.js` | the roads, as something grown later keeps clear of | `roadsNear(roads, keep)`, with `keepClear` (`world/claims.ts`) |
 | `save/domains.js` | something that is saved | `game.save.register({ id, collect, restore, … })` |
