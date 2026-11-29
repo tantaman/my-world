@@ -34,7 +34,11 @@
     .card .row { display: flex; gap: 0.8em; flex-wrap: wrap; justify-content: center; }
     .card button { font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--rule);
       padding: 0.3em 1.2em; letter-spacing: 0.06em; cursor: pointer; }
-    .card button:hover { border-color: var(--ink); }
+    .card button:hover:enabled { border-color: var(--ink); }
+    /* Until the picture is ready (src/rehearsal.js): Play is there, but not yet. */
+    .card button:disabled { color: var(--rule); cursor: progress; }
+    .card button:disabled .rec::before { opacity: 0.4; }
+    .card .status { min-height: 1.35em; letter-spacing: 0.06em; }
     .card button:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
     .card .rec::before { content: ''; display: inline-block; width: 0.5em; height: 0.5em; border-radius: 50%;
       background: var(--rec); margin-right: 0.45em; vertical-align: 0.1em; }
@@ -55,9 +59,10 @@
         72 seconds of bodycam at a petrol station in the rain, drawn live in your browser. A study of how its look is
         reached and what it costs.</p>
       <div class="row">
-        <button id="play" type="button"><span class="rec"></span>PLAY, SOUND ON</button>
-        <button id="play-light" type="button">LIGHTER (SLOWER MACHINES)</button>
+        <button id="play" type="button" disabled><span class="rec"></span>PLAY, SOUND ON</button>
+        <button id="play-light" type="button" disabled>LIGHTER (SLOWER MACHINES)</button>
       </div>
+      <p id="status" class="status" role="status">LOADING…</p>
       <p class="code">The code, and how it was made:
         <a href="https://github.com/tantaman/my-world/pull/105" target="_blank" rel="noopener">github.com/tantaman/my-world/pull/105</a></p>
     </div>

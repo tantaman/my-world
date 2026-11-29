@@ -21,6 +21,9 @@ import { TextureLoader, SRGBColorSpace, NoColorSpace, RepeatWrapping, ClampToEdg
 const loader = new TextureLoader();
 const cache = new Map();
 const pending = [];
+// How many of them have loaded or given up, and who wants to know.
+let settled = 0;
+let onSettled = null;
 
 // Anisotropic filtering, for floors and ceilings seen at a grazing angle.
 const ANISOTROPY = 8;
@@ -35,7 +38,7 @@ function load(url, srgb) {
     const check = () => (t.image && (t.image.width || t.image.naturalWidth) ? done() : setTimeout(check, 30));
     check();
     setTimeout(done, 15000);
-  }));
+  }).then(() => { settled++; onSettled?.(settled, pending.length); }));
   return t;
 }
 
@@ -66,6 +69,9 @@ export function skyPanorama(id) {
 }
 
 // Resolves when every texture asked for so far has loaded (or given up).
-export function texturesReady() {
+// onProgress(settled, total), if given, hears of each as it does.
+export function texturesReady(onProgress = null) {
+  onSettled = onProgress;
+  onProgress?.(settled, pending.length);
   return Promise.all(pending);
 }
