@@ -18,7 +18,7 @@
 // puffs come out in a test as in the game.
 
 import * as THREE from 'three';
-import { SKY } from '../render/uniforms.js';
+import { SHARED, SKY } from '../render/uniforms.js';
 
 export const VARIANTS = 8;
 const COLS = 4; // puffs across the atlas
@@ -241,7 +241,7 @@ uniform vec3 uSunColor;
 uniform vec3 uZenith;
 uniform vec3 uHorizon;
 uniform float uNight;
-uniform float uPuffs;
+uniform float uAlphaCut;
 varying vec2 vCorner;
 varying vec4 vSprite;
 varying vec2 vTint;
@@ -286,7 +286,7 @@ void main() {
   float lit = pow(clamp((dot(n, L) + 0.32) / 1.32, 0.0, 1.0), 1.35);
   // looking into the sun through it: the thin edge glows, the thick heart goes dark
   float fs = smoothstep(0.05, 0.95, -L.z);
-  float edge = pow(1.0 - n.z, 1.6) * (1.0 - cover * 0.55);
+  float edge = pow(max(1.0 - n.z, 0.0), 1.6) * (1.0 - cover * 0.55);
   float heart = fs * smoothstep(0.35, 1.0, cover) * n.z;
   // the sky and the ground's bounce light what the sun doesn't
   vec3 sky = mix(uHorizon * 0.9, uZenith * 1.05, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
@@ -299,8 +299,9 @@ void main() {
   col += uSunColor * vec3(1.0, 0.62, 0.38) * edge * fs * sunUp * 1.5;
   // a light the firebox throws up through the exhaust, under it
   col += vec3(1.0, 0.42, 0.1) * vTint.y * (0.55 + 0.45 * (1.0 - n.y)) * (1.0 - 0.5 * lit);
-  // aerial perspective: far steam is in the haze as the land is
-  col = mix(col, uHorizon, 1.0 - exp(-vDist * 0.00045));
+  // (the haze is the picture's, worked from the depth this card writes)
+  col = max(col, vec3(0.0));
+  if (alpha < uAlphaCut) discard;
   gl_FragColor = vec4(col, alpha);
 }
 `;
@@ -314,12 +315,14 @@ export function puffMaterial(atlas) {
       uZenith: SKY.uZenith,
       uHorizon: SKY.uHorizon,
       uNight: SKY.uNight,
-      uPuffs: { value: VARIANTS },
+      uAlphaCut: SHARED.uAlphaCut,
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
-    transparent: true,
-    depthWrite: false,
+    // drawn as the forest's leaves are: cut out, or, where the picture is
+    // multisampled, its alpha is the coverage, and it writes the depth the
+    // fog and the outlines read (so it isn't hazed as the sky behind it)
+    alphaToCoverage: true,
     fog: false,
   });
 }
