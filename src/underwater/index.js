@@ -140,6 +140,8 @@ export function installUnderwater(game) {
   }
 
   game.provide('underwater', {
+    // nothing grows where clear(x, z) says so (weed.js keepClear)
+    keepClear: (clear) => weed.keepClear(clear),
     find,
     spawn,
     fish: () => fishes.list(),

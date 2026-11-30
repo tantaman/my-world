@@ -52,6 +52,12 @@ export const DIVE = {
   },
 };
 
+export const SHIP_DEPTH = 11; // m of water a sea wreck needs to be the wooden ship: her masts reach 18 m, lying on her side
+
+// How far (m) from a spot's middle nothing grows on the bed: the weed and kelp
+// that grow everywhere keep off it, so it can be seen.
+export const clearRadius = (spot) => (spot.kind === 'wreck' && spot.salt && spot.depth >= SHIP_DEPTH ? 20 : 14);
+
 const SALT = 0x4d1e;
 const wrap = (k, n) => ((k % n) + n) % n;
 

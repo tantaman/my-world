@@ -60,6 +60,11 @@ patches (green in a lake, brown in the sea), each piece set at the height of
 the bed under it so it sits on a slope. It's built, one a frame, as you come
 within 300 m, and taken down past 380 m.
 
+Nothing grows round one: the pondweed, seagrass and kelp that grow all over the
+bed keep 14 m clear of a spot (20 m of the ship), so it can be seen. And over
+each there's a faint cold light, so it can be made out in the gloom: a pool
+light ([render/lights.js](../render/lights.js)), 5 cd, 26 m range, 5 m over the bed.
+
 From the console:
 
 ```js
