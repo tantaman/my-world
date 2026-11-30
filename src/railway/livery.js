@@ -46,7 +46,7 @@ if (kind != S_GLASS) {
 
 const COAT = /* glsl */ `
 #ifdef USE_CLEARCOAT
-  material.clearcoat = clamp(trainCoat, 0.0, 1.0) * 0.8;
+  material.clearcoat = clamp(trainCoat, 0.0, 1.0) * 0.55;
   material.clearcoatRoughness = max(material.clearcoatRoughness, 0.0525 + 0.3 * trainDirt);
 #endif`;
 

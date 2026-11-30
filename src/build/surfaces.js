@@ -34,6 +34,15 @@
 //             Its grain runs along the street from its end, and across it from
 //             its middle; with wear, it's going back to grass
 //   pavers    brick laid flat underfoot, in courses: a city's brick sidewalk
+//   carpet    a Wilton: a wandering vine in gold with a small flower in each
+//             loop, over a deep ground, pile you can see at arm's length
+//   velvet    pile, with the light caught on its edge where it turns away
+//   inlay     marquetry, a picture drawn on an atlas (railway/paint.js): its
+//             grain numbers are where on the atlas the face is, 0..1
+//   art       a print, a clock face, lace: the same, on another atlas, and
+//             where it is clear it isn't there
+//   varnish   polished mahogany: a long figure and a fine grain under a
+//             hard gloss (the saloon's panelling, the tables' tops)
 //
 // A material can also be given photographs of real surfaces (render/photos.ts)
 // for some of these, which then take the place of the code's fine pattern
@@ -56,6 +65,8 @@
 //   tin       corrugated iron: its own ribs, which take the place of the code's
 //             (rust is still the code's)
 //   earth     packed earth and gravel, laid from above
+//   mahogany  varnish: polished mahogany
+//   velvet    velvet
 //
 // Each sets how the surface stands up and down (bumped into its normal), how
 // rough and how metallic it is, and what it does to the vertex colour. As
@@ -98,6 +109,11 @@ export const SURF = {
   masonry: 17,
   earth: 18,
   pavers: 19,
+  carpet: 20,
+  velvet: 21,
+  varnish: 22,
+  inlay: 23,
+  art: 24,
 };
 // The kinds of front a facade is, as its wear (0..1): a row house's, brick,
 // its windows tall and narrow; an older office's or a government building's,
@@ -132,6 +148,9 @@ const PHOTO_LOOK = {
   shingle: { sat: 0.2, contrast: 1.15, bump: 0.8 },
   tin: { sat: 0.1, contrast: 1.15, bump: 1.0 },
   earth: { sat: 0.3, contrast: 1.15, bump: 0.7, twice: true },
+  // (a saloon's: its mahogany and velvet)
+  mahogany: { sat: 0.7, contrast: 1.1, bump: 0.5 },
+  velvet: { sat: 0.35, contrast: 1.05, bump: 0.35 },
 };
 // A photo with something in it the eye can follow (a crack across a street)
 // shows it coming round again every few metres, a stripe of them down the
@@ -217,13 +236,24 @@ vec3 photo_${n}(vec2 at, vec2 dx, vec2 dy, out vec2 tip) {
 // earth } (any of them), each a photo() (render/photos.ts) to lay over that
 // surface; see above. A photo laid along a piece's grain (paint, wood, shingle,
 // tin) has its own grain, its planks, courses and ribs, run along u.
-export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = false, cut = false, photos = null } = {}) {
+// indoors: out of the weather: no streaks run down its walls and no moss
+// grows on it (a car's saloon).
+// saloon: { inlay, art, carpet, carpetMetres } (textures, any of them, drawn in code:
+// railway/paint.js; the carpet repeats every carpetMetres)
+// makes it a saloon's: indoors, with the light baked into its vertices
+// (`aBake`: railway/bake.js) lit as the hour has it, the carpet and the
+// marquetry and prints from those textures.
+export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = false, cut = false, photos = null, indoors = false, saloon = null } = {}) {
+  if (saloon) indoors = true;
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side });
   const shots = Object.fromEntries(Object.entries(photos || {}).filter(([n, p]) => p && PHOTO_LOOK[n]));
   // (which, by surface: for whoever asks what it's drawn with)
   mat.userData.photos = Object.fromEntries(Object.entries(shots).map(([n, p]) => [n, p.id]));
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, SKY, { uOrigin: SHARED.uOrigin }, cut ? CUTS : {});
+    if (saloon) {
+      Object.assign(shader.uniforms, { tInlay: { value: saloon.inlay }, tArt: { value: saloon.art }, tCarpet: { value: saloon.carpet } });
+    }
     for (const [n, p] of Object.entries(shots)) {
       Object.assign(shader.uniforms, { [`tPhoto_${n}`]: { value: p.map }, [`tPhoto_${n}Arm`]: { value: p.arm }, [`tPhoto_${n}Nor`]: { value: p.normal } });
     }
@@ -245,6 +275,7 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
         `#include <common>
         attribute float aSurf;
         attribute vec2 aUV;
+        ${saloon ? 'attribute vec4 aBake; varying vec4 vBake;' : ''}
         flat varying float vSurf;
         varying vec2 vUV;
         varying vec3 vWPos;
@@ -255,6 +286,7 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
         `#include <fog_vertex>
         vSurf = aSurf;
         vUV = aUV;
+        ${saloon ? 'vBake = aBake;' : ''}
         vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vWNormal = normalize(mat3(modelMatrix) * objectNormal);`,
       );
@@ -263,6 +295,10 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
         '#include <common>',
         `#include <common>
         ${SKY_UNIFORMS_GLSL}
+        ${saloon ? `#define SALOON_ATLAS\nvarying vec4 vBake;
+        uniform sampler2D tInlay;
+        uniform sampler2D tArt;
+        ${saloon.carpet ? '#define SALOON_CARPET\nuniform sampler2D tCarpet;' : ''}` : ''}
         flat varying float vSurf;
         varying vec2 vUV;
         varying vec3 vWPos; // as drawn: see worldXZ
@@ -687,6 +723,82 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           photoBend = vec3(photoTip.x, 0.0, -photoTip.y);
           relief *= 0.35;
           #endif
+        } else if (kind == S_CARPET) {
+          // A Wilton: a vine wandering along a strip 0.5 m wide, a flower
+          // in each of its loops, a small gold lozenge between; and the
+          // pile's fuzz, which the light finds at arm's length.
+          vec2 c = uv / 0.5;
+          float wave = sin(c.x * 6.2832) * 0.17;
+          vec2 f = fract(c) - 0.5;
+          float vine = 1.0 - smoothstep(0.016, 0.03, abs(f.y - wave));
+          float vine2 = 1.0 - smoothstep(0.01, 0.02, abs(f.y + wave * 0.6 - sign(f.y) * 0.13));
+          vec2 fc = fract(vec2(c.x + 0.5, c.y)) - 0.5;
+          vec2 g = fc * vec2(1.0, 1.0) - vec2(0.0, sign(wave) * 0.0);
+          float ang = atan(g.y, g.x);
+          float rad = length(g);
+          float petals = 0.05 + 0.032 * cos(ang * 5.0);
+          float flower = 1.0 - smoothstep(petals - 0.012, petals + 0.01, rad);
+          float heart = 1.0 - smoothstep(0.014, 0.022, rad);
+          float lozenge = 1.0 - smoothstep(0.03, 0.045, abs(fc.x) + abs(fc.y - 0.5 * sign(fc.y) + 0.0));
+          float fuzz = vnoise(uv * 120.0) * shows(0.006, fw);
+          #ifdef SALOON_CARPET
+          // (drawn: a Wilton's ogee lattice and flowers, woven pile in it)
+          // (lifted: a dark wine takes little of the light a car has)
+          col = texture(tCarpet, uv / ${(saloon?.carpetMetres ?? 0.64).toFixed(3)}).rgb * diffuseColor.rgb * 2.4;
+          relief = fuzz * 0.0012;
+          rough = 1.0;
+          #else
+          vec3 gold = vec3(0.62, 0.4, 0.12);
+          vec3 red = vec3(0.45, 0.07, 0.08);
+          col *= 0.86 + 0.28 * fuzz;
+          #ifdef PHOTO_CARPET
+          col *= photo_carpet(uv, pudx, pudy, photoTip);
+          photoBend = pT * photoTip.x + pB * photoTip.y;
+          #endif
+          col = mix(col, gold * (0.85 + 0.3 * fuzz), max(vine, vine2 * 0.7) * shows(0.02, fw));
+          col = mix(col, red, flower * 0.9 * shows(0.03, fw));
+          col = mix(col, gold, heart * shows(0.03, fw));
+          relief = fuzz * 0.0012;
+          rough = 1.0;
+          #endif
+        #ifdef SALOON_ATLAS
+        } else if (kind == S_INLAY) {
+          // marquetry, laid in the wood: its own colours, lacquered
+          col = texture(tInlay, uv).rgb * diffuseColor.rgb;
+          rough = 0.28;
+        } else if (kind == S_ART) {
+          // a print, a dial, lace: where it is clear, it isn't there
+          vec4 art = texture(tArt, uv);
+          if (art.a < 0.5) discard;
+          col = art.rgb * diffuseColor.rgb;
+          rough = 0.55;
+        #endif
+        } else if (kind == S_VELVET) {
+          // pile: a fine fuzz, and a nap that catches the light unevenly
+          float fuzz = vnoise(uv * 140.0) * shows(0.005, fw);
+          float nap = vnoise(uv * 9.0 + 4.0);
+          col *= (0.78 + 0.3 * fuzz) * (0.9 + 0.2 * nap);
+          #ifdef PHOTO_VELVET
+          col *= photo_velvet(uv, pudx, pudy, photoTip);
+          photoBend = pT * photoTip.x + pB * photoTip.y;
+          #endif
+          relief = fuzz * 0.0008;
+          rough = 1.0;
+        } else if (kind == S_VARNISH) {
+          // polished mahogany: a long ribbon figure, a fine grain, a pore
+          // now and then; the varnish over it is hard and glossy
+          vec2 g = uv + vec2(0.0, vnoise(uv * vec2(0.7, 4.0)) * 0.05);
+          float figure = streak(vec2(g.x, g.y * 11.0 + vnoise(g * vec2(1.2, 3.0)) * 2.4), 0.7);
+          float grain = streak(vec2(g.x, g.y * 85.0 + vnoise(g * vec2(0.8, 6.0)) * 6.0), 0.35) * shows(0.007, fw);
+          float pore = step(0.93, hash12(floor(vec2(uv.x * 320.0, uv.y * 90.0)))) * shows(0.004, fw);
+          #ifdef PHOTO_MAHOGANY
+          col *= photo_mahogany(uv, pudx, pudy, photoTip);
+          photoBend = pT * photoTip.x + pB * photoTip.y;
+          #else
+          col *= (0.6 + 0.62 * figure) * (0.9 + 0.2 * grain) * (1.0 - 0.3 * pore);
+          #endif
+          relief = grain * 0.0003;
+          rough = 0.2 + 0.12 * grain;
         } else if (kind == S_CLOTH) {
           vec2 w = fract(uv * 220.0);
           float weave = (step(0.5, w.x) == step(0.5, w.y) ? 1.0 : 0.6) * shows(0.0045, fw);
@@ -699,7 +811,7 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
         // Weather: wherever it isn't glass or metal, streaks down the walls
         // where the rain runs, and moss and lichen on what faces the sky.
         // Asphalt uses the wear field to locate lane paint along a block.
-        if (kind != S_GLASS && kind != S_TIN && kind != S_IRON && kind != S_STEEL && kind != S_ASPHALT) {
+        if (${indoors ? 'false' : 'true'} && kind != S_GLASS && kind != S_TIN && kind != S_IRON && kind != S_STEEL && kind != S_ASPHALT) {
           vec2 wp = worldXZ(vWPos);
           float up = wn.y;
           if (abs(up) < 0.6) {
@@ -718,6 +830,22 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           }
         }
         diffuseColor.rgb = col;`,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+        ${saloon ? `{
+          // The saloon's light, as it was baked (railway/bake.js): the
+          // hemisphere's fill is mostly shut out, and what's left of it
+          // comes in through the windows (more of it the more of them a
+          // point sees), shut out by occlusion; the lamps are lit all day and
+          // brighter as it gets dark.
+          vec3 sky = (uHorizon * 0.55 + uZenith * 0.45) * (1.0 - 0.75 * uNight);
+          reflectedLight.indirectDiffuse *= 0.16 * vBake.x;
+          reflectedLight.indirectDiffuse += diffuseColor.rgb * sky * (vBake.y + vBake.w) * vBake.x * 1.15;
+          reflectedLight.directDiffuse *= mix(1.0, vBake.x, 0.6);
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.42) * vBake.z * (0.4 + 0.9 * uNight) * 0.45;
+        }` : ''}`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
@@ -767,6 +895,12 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           float F = 0.04 + 0.96 * pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 5.0);
           vec3 env = R.y > 0.0 ? skyGradient(R) : mix(uHorizon * 0.35, vec3(0.03, 0.035, 0.025), smoothstep(0.0, -0.3, R.y));
           outgoingLight += env * diffuseColor.rgb * (0.15 + 0.55 * (1.0 - wear)) * (0.35 + 0.65 * F);
+        } else if (kind == S_VELVET) {
+          // Velvet: the light caught on the pile where it turns away from you
+          vec3 N = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+          vec3 V = normalize(cameraPosition - vWPos);
+          float rim = pow(1.0 - clamp(dot(V, N), 0.0, 1.0), 2.5);
+          outgoingLight += diffuseColor.rgb * rim * 0.9 + vec3(0.1, 0.02, 0.02) * rim * dot(diffuseColor.rgb, vec3(1.0));
         }
         #include <opaque_fragment>`,
       );
@@ -777,6 +911,6 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
     }
   };
   const photoKey = Object.entries(shots).map(([n, p]) => `${n}:${p.id}@${p.metres}`).join(',');
-  mat.customProgramCacheKey = () => (roadGrade ? 'road-grade-v2' : 'building-v9') + (cut ? '-cut' : '') + (photoKey ? `-photos(${photoKey})` : '');
+  mat.customProgramCacheKey = () => (roadGrade ? 'road-grade-v2' : 'building-v11') + (saloon ? `-saloon${saloon.carpet ? 'C' : ''}` : indoors ? '-indoors' : '') + (cut ? '-cut' : '') + (photoKey ? `-photos(${photoKey})` : '');
   return mat;
 }

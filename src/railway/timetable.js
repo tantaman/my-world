@@ -27,12 +27,12 @@ export const ACCEL = 0.42; // m/s², pulling away and drawing up
 export const DWELL = 24; // s standing at each station
 
 // What a train is made of, front to back: an engine, its tender and two
-// open cars to ride in. len: over the couplers (m); between cars, GAP.
+// saloon cars to ride in. len: over the couplers (m); between cars, GAP.
 export const CONSIST = [
   { kind: 'engine', len: 8.4 },
   { kind: 'tender', len: 4.6 },
-  { kind: 'coach', len: 8.6 },
-  { kind: 'coach', len: 8.6 },
+  { kind: 'coach', len: 10 },
+  { kind: 'coach', len: 10 },
 ];
 export const GAP = 0.45;
 export const TRAIN_LEN = CONSIST.reduce((sum, c) => sum + c.len, 0) + GAP * (CONSIST.length - 1);
@@ -110,7 +110,14 @@ export class Timetable {
     return k;
   }
 
-  where(j, t, out = {}) {
+  /**
+   * @typedef {{ s: number, v: number, at: number, next: number, leaves: number, due: number }} Where
+   * @param {number} j
+   * @param {number} t
+   * @param {Where} [out]
+   * @returns {Where}
+   */
+  where(j, t, out = { s: 0, v: 0, at: 0, next: 0, leaves: 0, due: 0 }) {
     const c = this._clock(j, t);
     const k = this._leg(c);
     const leg = this.legs[k];
@@ -136,9 +143,14 @@ export class Timetable {
   }
 
   // The next train to stand at station k after time t.
+  /**
+   * @param {number} k
+   * @param {number} t
+   * @returns {{ train: number, wait: number, leaves: number }}
+   */
   due(k, t) {
     const at = this.legs[k].start;
-    let best = null;
+    let best = /** @type {{ train: number, wait: number, leaves: number } | null} */ (null);
     for (let j = 0; j < this.trains; j++) {
       const c = this._clock(j, t);
       const into = c - at;
@@ -146,6 +158,6 @@ export class Timetable {
       const wait = here ? 0 : mod(at - c, this.period);
       if (!best || wait < best.wait) best = { train: j, wait, leaves: here ? DWELL - into : wait + DWELL };
     }
-    return best;
+    return /** @type {{ train: number, wait: number, leaves: number }} */ (best);
   }
 }

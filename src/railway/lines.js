@@ -174,7 +174,12 @@ export class Lines {
   // gen: the WorldGen; start: where people first arrive, kept clear;
   // keepClear: sources of what else to keep clear of (clearOfPlaces, clearOfCaves)
   // keepOff(x0, z0, x1, z1): is any of that square somewhere no line may be?
-  constructor(gen, { start = gen.findSpawn(0, 0), keepClear = [], keepOff = () => false } = {}) {
+  /**
+   * @typedef {(x0: number, z0: number, x1: number, z1: number) => boolean} Keep
+   * @param {any} gen
+   * @param {{ start?: any, keepClear?: Keep[], keepOff?: Keep }} [options]
+   */
+  constructor(gen, { start = gen.findSpawn(0, 0), keepClear = /** @type {Keep[]} */ ([]), keepOff = () => false } = {}) {
     this.gen = gen;
     this.start = start;
     this.keepClear = keepClear;
