@@ -36,7 +36,7 @@ import * as THREE from 'three';
 import { Lines, CELL, clearOfPlaces, clearOfCaves, pointAt, nearest, samplesNear, ahead, PLATFORM, PLATFORM_EDGE, PLATFORM_W } from './lines.js';
 import { Timetable, TRAIN_LEN } from './timetable.js';
 import { buildPiece, buildStation, pieceCount, pieceRange, footprint, PIECE } from './track.js';
-import { Train, Smoke, COACHES, SEATS, CAR_BOX } from './trains.js';
+import { Train, Smoke, COACHES, SEATS, CAR_BOX, dusk } from './trains.js';
 import { trainSounds } from './sound.js';
 import { railLayer, STATION_GLYPH } from './onMap.js';
 import { StationPanel } from './panel.js';
@@ -44,7 +44,7 @@ import * as pictures from './pictures.js';
 import { onPlan, planDiscs, toWorld } from '../world/frame.js';
 import { VEG_STRIDE } from '../world/flora.js';
 import { SEAT_HIPS } from '../player/character.js';
-import { SHARED } from '../render/uniforms.js';
+import { SHARED, SKY } from '../render/uniforms.js';
 import { formatDistance } from '../core/format.js';
 import { createBuildingMaterial } from '../build/surfaces.js';
 import { GridNearest } from '../core/nearest.js';
@@ -720,6 +720,7 @@ export function installRailway(game) {
       }
       list.sort((a, b) => a.d - b.d);
       heard.heard = list.slice(0, HEARD);
+      dusk(SKY.uNight.value);
       smoke.update(dt, SHARED.uWind.value);
       seatRiders();
 
@@ -751,6 +752,14 @@ export function installRailway(game) {
     const pulling = working && w.v < 9;
     const up = working ? 2.2 + Math.random() * 0.8 : 0.9 + Math.random() * 0.4;
     smoke.puff(stack, _p.dx * w.v * 0.55, up, _p.dz * w.v * 0.55, working ? (pulling ? 1.5 : 1.1) : 0.55, working ? 0.6 : 0.1);
+    // sparks off the fire, more of them in the dark where they show
+    if (working && Math.random() < 0.35 + 0.65 * SKY.uNight.value) {
+      for (let k = 0; k < 1 + (Math.random() < 0.5 ? 1 : 0); k++) smoke.ember(stack, _p.dx * w.v * 0.6, 2.5 + Math.random() * 2.5, _p.dz * w.v * 0.6);
+    }
+    // pulling away, the cylinder cocks blow white steam either side
+    if (working && w.v < 3.5) {
+      for (const side of [-1, 1]) smoke.puff(e.train.cocks(side, _v), _p.dx * w.v * 0.7 + side * 0.7, 0.35, _p.dz * w.v * 0.7, 0.7, 0);
+    }
   }
 
   // What the act key would do here, said in place of the tool's prompt.
