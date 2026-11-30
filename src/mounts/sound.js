@@ -3,6 +3,7 @@
 //
 //   whinny    a horse's neigh: a high quavering cry falling away, then a blow
 //   nicker    a low, soft rumble, close by: what a horse says to a friend
+//   chime     a unicorn's call: a few high, clear bell notes, far off and soft
 //   plunge    something heavy sliding into the water
 //   eagle     a golden eagle's cry: thin, high yelps, a long way off
 //   wingbeat  one great downstroke of an eagle's wings
@@ -25,6 +26,19 @@ defineCall('nicker', 8, ({ t, voice }) => {
   for (let i = 0; i < 4; i++) {
     const at = t + i * 0.09;
     voice('sawtooth', at, [[0, 120], [0.08, 100]], [[0.01, 0.18], [0.09, 0]], { filter: [['lowpass', 380]] });
+  }
+});
+
+defineCall('chime', 130, ({ t, voice }) => {
+  // a rising, ringing figure of three or four bells, each with its overtone
+  const root = rand(880, 990);
+  const steps = [1, 1.26, 1.5, 2];
+  const n = 3 + Math.floor(rand(0, 2));
+  for (let i = 0; i < n; i++) {
+    const at = t + i * rand(0.26, 0.34);
+    const f = root * steps[i];
+    voice('sine', at, [[0, f]], [[0.01, 0.07], [0.9, 0.03], [1.6, 0]], { filter: [['highpass', 500]] });
+    voice('sine', at, [[0, f * 2.76]], [[0.005, 0.03], [0.5, 0]]);
   }
 });
 

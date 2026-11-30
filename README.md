@@ -30,9 +30,9 @@ tent left pitched by a cold fire ring, a stone well, a dock with a rowboat
 tied up, or a canoe turned over on a river bank. Each has a name and is on
 the map, so you can go and find it. See [Old places](src/landmarks/README.md).
 
-And somewhere out there are three animals you can **ride**: a wild horse in
-a meadow, an old snapping turtle in a lake, and a golden eagle big enough to
-carry you on a high summit. You don't start with one. Word comes of where to
+And somewhere out there are four animals you can **ride**: a wild horse in
+a meadow, an old snapping turtle in a lake, a golden eagle big enough to
+carry you on a high summit, and, far off in a still glade, a unicorn. You don't start with one. Word comes of where to
 look; find one, win it over, and it's yours. See [Mounts](src/mounts/README.md).
 
 Over time we'll also add hand-made **structures**: places to keep thoughts and

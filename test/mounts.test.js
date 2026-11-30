@@ -19,10 +19,10 @@ for (const land of LANDS) for (const seed of SEEDS) {
     const gen = growWorld(seed, [], land);
     const start = gen.findSpawn(0, 0);
     const h = findHaunts(gen, start);
-    assert.deepEqual(Object.keys(h).sort(), [...KINDS].sort(), 'a horse, a turtle and an eagle');
+    assert.deepEqual(Object.keys(h).sort(), [...KINDS].sort(), 'a horse, a turtle, an eagle and a unicorn');
 
     // the horse: out in the open, on dry ground, within a long walk
-    const { horse, turtle, eagle } = h;
+    const { horse, turtle, eagle, unicorn } = h;
     assert.ok(gen.forest(horse.x, horse.z) < 0.2, 'the horse lives in a meadow');
     gen.height(horse.x, horse.z);
     assert.ok(gen.water.edge > 10, 'on dry ground');
@@ -41,6 +41,17 @@ for (const land of LANDS) for (const seed of SEEDS) {
     const top = gen.height(eagle.x, eagle.z);
     for (let a = 0; a < 6.28; a += 0.8) assert.ok(gen.height(eagle.x + Math.cos(a) * 30, eagle.z + Math.sin(a) * 30) < top + 0.5, 'the eagle is on a summit');
     assert.ok(dist(eagle, start) > dh, 'further off than the horse');
+
+    // the unicorn: a glade with the forest thick round it, dry, a long way off, and not the horse's meadow
+    assert.ok(gen.forest(unicorn.x, unicorn.z) < 0.6, 'the unicorn lives in an opening');
+    let round = 0;
+    for (let a = 0; a < 6.28; a += 0.785) round += gen.forest(unicorn.x + Math.cos(a) * 50, unicorn.z + Math.sin(a) * 50);
+    assert.ok(round / 8 > gen.forest(unicorn.x, unicorn.z), 'thicker all round it than where it stands');
+    gen.height(unicorn.x, unicorn.z);
+    assert.ok(gen.water.edge > 10, 'on dry ground');
+    const du = dist(unicorn, start);
+    assert.ok(du >= RANGE.unicorn[0] && du <= RANGE.unicorn[1], `a long way off (${du.toFixed(0)} m)`);
+    assert.ok(dist(unicorn, horse) >= 100, "and not in the horse's meadow");
 
     // the same seed, the same places
     const again = findHaunts(growWorld(seed, [], land), start);
@@ -82,6 +93,7 @@ test('word comes of the nearest first, then signs, then a sighting', () => {
     horse: { kind: 'horse', x: 200, z: 0, r: 20, d: 200 },
     turtle: { kind: 'turtle', x: 0, z: 400, r: 20, d: 400 },
     eagle: { kind: 'eagle', x: -700, z: 0, r: 4, d: 700 },
+    unicorn: { kind: 'unicorn', x: 0, z: -900, r: 14, d: 900 },
   };
   const hints = new Hints({ haunts, seed: 7, start: { x: 0, z: 0 } });
   const home = { x: 0, z: 0 };
@@ -103,6 +115,8 @@ test('word comes of the nearest first, then signs, then a sighting', () => {
   // and the last in its own time
   assert.deepEqual(hints.update(EVERY - 1, home, never), []);
   assert.deepEqual(hints.update(2, home, never), [{ kind: 'eagle', stage: STAGE.RUMOUR }]);
+  // (and the unicorn, furthest off, last)
+  assert.deepEqual(hints.update(EVERY + 1, home, never), [{ kind: 'unicorn', stage: STAGE.RUMOUR }]);
   // what was known comes back from a save
   const again = new Hints({ haunts, seed: 7, start: { x: 0, z: 0 } });
   again.load(hints.save());
@@ -147,7 +161,11 @@ test('each mount carries you its own way', () => {
   const { horse, turtle, eagle } = MOUNTS;
   assert.ok(horse.carrier.run > turtle.carrier.run * 5, 'a horse is the fast one on land');
   assert.ok(turtle.carrier.swim > horse.carrier.swim * 2, 'a turtle is the fast one in water');
-  assert.ok(eagle.carrier.fly && !horse.carrier.fly && !turtle.carrier.fly, 'and only the eagle flies');
+  assert.ok(eagle.carrier.fly && !horse.carrier.fly && !turtle.carrier.fly && !MOUNTS.unicorn.carrier.fly, 'and only the eagle flies');
+  const { unicorn } = MOUNTS;
+  assert.equal(unicorn.like, 'horse', 'a unicorn goes about as a horse does');
+  assert.ok(unicorn.carrier.run > horse.carrier.run && unicorn.carrier.jump > horse.carrier.jump, 'only faster, and leaps higher');
+  assert.ok(unicorn.taming.calm > horse.taming.calm && unicorn.taming.notice > horse.taming.notice, 'and shyer: slower to win over');
   for (const m of Object.values(MOUNTS)) {
     for (const k of ['walk', 'run', 'swim', 'depth', 'radius', 'height', 'eye', 'back', 'agility', 'turn', 'push']) assert.ok(Number.isFinite(m.carrier[k]), `${m.name}.${k}`);
     assert.ok(m.taming.reach < m.taming.wary && m.taming.wary < m.taming.notice, `${m.name}: reach < wary < notice`);

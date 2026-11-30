@@ -42,6 +42,26 @@ export const HORSE = `
   ................
 `;
 
+// A unicorn's head: white, with a golden horn.
+export const UNICORN = `
+  .........y......
+  ........yY......
+  .......yY.ll....
+  .......Y.lllv...
+  ......ll#llvvv..
+  .....lllllllvvv.
+  ....lllllllllvvv
+  ...llllllllllLvv
+  ..lllllllL.lllLv
+  .lllllL...llllLv
+  .lLllL....llllll
+  ..lll.....llllll
+  ..........llllll
+  ..........llllll
+  ................
+  ................
+`;
+
 // A turtle, from above.
 export const TURTLE = `
   ................
