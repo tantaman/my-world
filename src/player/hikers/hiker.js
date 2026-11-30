@@ -92,8 +92,6 @@ const LOOK = {
       len: 0.0055, thin: 0.6, flow: new THREE.Vector3(0, -0.8, -0.6), colour: HAIR_COLOR,
     },
     brows: { inner: 0.009, span: 0.044, drop: 0.002, arch: 0.006, tail: 0.004, half: [0.0055, 0.0022], len: 0.0035, colour: HAIR_COLOR },
-    // the beard thins out into the cheeks, a shadow of stubble past its edge, not a line
-    stubble: { colour: new THREE.Color(0x4a3426), amount: 0.55 },
     deepest: BEARD_CHIN,
   },
 };
