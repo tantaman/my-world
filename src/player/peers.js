@@ -8,6 +8,11 @@
 // Who they are (one of hikers.js, by id) comes with it, so someone playing as
 // Oliver is seen as Oliver, and if they change, they're seen to.
 //
+// A feature can place someone itself (`peer.pose = { x, y, z, yaw, speed }`,
+// and null to let go): someone walking about a moving train is where they are
+// in the train, which the world's position, a few times a second and late,
+// can't say. They are put there as it is, and walk at `speed`.
+//
 // Only where they are in plan is sent, not how high. Where that matters —
 // over a cave, in it or on the hill above — they are kept on whichever they
 // were on, so someone who walks in through the mouth is seen on its floor.
@@ -90,6 +95,18 @@ export class Peers extends Emitter {
         this.remove(p.id);
         continue;
       }
+      if (p.pose) {
+        const s = p.pose;
+        p.pos.set(s.x, s.y, s.z);
+        p.to.set(s.x, 0, s.z);
+        p.yaw = p.yawTo = s.yaw;
+        p.speed += (s.speed - p.speed) * Math.min(1, dt * 8);
+        p.character.root.position.copy(p.pos);
+        p.character.root.rotation.y = p.yaw;
+        p.character.update(dt, p.speed, true, 0, 0);
+        p.flag.position.set(p.pos.x, p.pos.y + TOP * p.character.size + FLAG, p.pos.z);
+        continue;
+      }
       const k = 1 - Math.exp(-EASE * dt);
       const was = p.pos.x;
       const wasZ = p.pos.z;
@@ -120,7 +137,7 @@ export class Peers extends Emitter {
     );
     flag.castShadow = false;
     this.scene.add(flag);
-    return { id, name: '', colour: colour || '#d9b45a', character, flag, pos, to: pos.clone(), yaw: 0, yawTo: 0, speed: 0, heard: performance.now() };
+    return { id, name: '', colour: colour || '#d9b45a', character, flag, pos, to: pos.clone(), yaw: 0, yawTo: 0, speed: 0, pose: null, heard: performance.now() };
   }
 }
 

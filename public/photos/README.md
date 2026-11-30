@@ -19,6 +19,7 @@ This list is written by the same tool.
 | `concrete_wall_008` | Concrete Wall 008 | Dario Barresi, Charlotte Baglioni | 2.71 × 2.71 m | https://polyhaven.com/a/concrete_wall_008 |
 | `coral_stone_wall` | Coral Stone Wall | Dimitrios Savva | 2 × 2 m | https://polyhaven.com/a/coral_stone_wall |
 | `corrugated_iron_02` | Corrugated Iron 02 | Jenelle van Heerden, Sergej Majboroda | 2.7 × 2.7 m | https://polyhaven.com/a/corrugated_iron_02 |
+| `dark_wood` | Dark Wood | Dario Barresi, Dimitrios Savva, Rico Cilliers | 2 × 2 m | https://polyhaven.com/a/dark_wood |
 | `forest_leaves_02` | Forest Leaves 02 | Rob Tuytel | 3.001 × 3.001 m | https://polyhaven.com/a/forest_leaves_02 |
 | `forrest_ground_03` | Forest Ground 03 | Rob Tuytel | 2 × 2 m | https://polyhaven.com/a/forrest_ground_03 |
 | `grey_roof_01` | Grey Roof 01 | Rob Tuytel | 8 × 8 m | https://polyhaven.com/a/grey_roof_01 |
@@ -27,6 +28,7 @@ This list is written by the same tool.
 | `rocky_trail` | Rocky Trail | Amal Kumar | 2 × 2 m | https://polyhaven.com/a/rocky_trail |
 | `rust_coarse_01` | Rust Coarse 01 | Dimitrios Savva, Rico Cilliers | 2.2 × 2.2 m | https://polyhaven.com/a/rust_coarse_01 |
 | `thatch_roof_angled` | Thatch Roof Angled | Rob Tuytel, Dimitrios Savva | 0.54 × 0.54 m | https://polyhaven.com/a/thatch_roof_angled |
+| `velour_velvet` | Velour Velvet | colormass, Rico Cilliers | 0.284 × 0.273 m | https://polyhaven.com/a/velour_velvet |
 | `weathered_plank_siding` | Weathered Plank Siding | Dimitrios Savva | 1.57 × 1.57 m | https://polyhaven.com/a/weathered_plank_siding |
 | `weathered_planks` | Weathered Planks | Dario Barresi, Dimitrios Savva | 2 × 2 m | https://polyhaven.com/a/weathered_planks |
 | `wood_planks_grey` | Wood Planks Grey | Rob Tuytel | 1.5 × 1.5 m | https://polyhaven.com/a/wood_planks_grey |

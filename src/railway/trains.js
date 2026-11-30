@@ -42,64 +42,22 @@ import { pointAt, ahead } from './lines.js';
 import { CONSIST, GAP } from './timetable.js';
 import { GAUGE } from './track.js';
 import { box, beam } from '../build/faces.js';
+import { COL, lin } from './palette.js';
+import { cyl, lined, roundel, wheel, truck, mesh, shining, buffer, quad, TRUCK_R } from './parts.js';
+import { coach } from './coach.js';
+import { LAMP, BEAM, BEAM_LEN, BEAM_WIDE, dusk } from './lamps.js';
+export { dusk };
+import { COACH, SEATS, seatOf } from './dims.js';
 
-const lin = (hex) => new THREE.Color(hex);
-const COL = {
-  green: lin(0x1c5c38), // Brunswick green: dark, and the clearcoat does the rest
-  greenDeep: lin(0x113b24),
-  smokebox: lin(0x1b1b1a),
-  gold: lin(0xe0b040), // gold leaf: the lining
-  brass: lin(0xd6a94a),
-  copper: lin(0xc4682e),
-  crimson: lin(0x8f1629), // crimson lake: the cars, the buffer beams, the driving wheels
-  crimsonDeep: lin(0x560d1a),
-  cream: lin(0xe8dcb4),
-  roof: lin(0x55575d), // weathered roof paint
-  frame: lin(0x1f1d1b),
-  steel: lin(0xa6a49c),
-  tire: lin(0x4a4844),
-  wood: lin(0x7a5a3a),
-  woodEnd: lin(0xb08a5a),
-  panel: lin(0xb98a52), // the cars' inside walls
-  velvet: lin(0x8c1f2e), // the benches' cushions
-  bench: lin(0x8a6a48),
-  floor: lin(0x5e4a36),
-  glass: lin(0xffe2a0),
-};
 const DRIVER_R = 0.52; // m, the driving wheels' radius
 const DRIVERS = [-0.85, 0.3, 1.45]; // m along the engine from its middle
 const BOGIE = { z: [2.3, 3.1], r: 0.3 }; // the leading bogie's two axles
-const TRUCK_R = 0.3; // m, the cars' and the tender's wheels
 const CRANK = 0.24; // m from an axle to its crank pin
 const MAIN_ROD = 1.65; // m from the middle driver's pin to the crosshead
 const AXLE_Y = DRIVER_R; // the drivers' axles stand this high over the rail
-// The benches of a car: rows along it, a seat either side of the aisle.
-export const ROWS = [-2.75, -1.65, -0.55, 0.55, 1.65, 2.75];
-const SEAT_X = 0.6;
-const SEAT_TOP = 1.42; // m over the rail
-export const SEATS = ROWS.length * 2;
+export { SEATS };
 const STACK = { z: 3.0, y: 3.6 }; // the top of the smokestack, on the engine
 const COCKS = { z: 2.5, y: 0.7, x: 1.1 }; // where a cylinder's steam leaves it
-const COACH_HALF = 4.1; // m, half a car's body
-const WINDOWS = [1.55, 2.55]; // m over the rail: the sill and the top of the cars' windows
-
-// What gives its own light, not needing any: seen the same by day and night,
-// it is only dimmer by day (dusk()).
-const LAMP = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, side: THREE.DoubleSide });
-// The headlamp's beam, a few cones in one another, added to what's behind.
-const BEAM = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-const BEAM_LEN = 17; // m
-const BEAM_WIDE = 3.4; // m across at the far end, as half
-
-// How dark it is, 0 by day .. 1 in the dead of night: the lamps shine up as
-// it falls, and the beam comes out of the dusk.
-export function dusk(night) {
-  const k = Math.min(1, Math.max(0, night));
-  LAMP.color.setScalar(0.42 + 0.58 * k);
-  BEAM.opacity = 0.07 + 0.3 * k;
-  BEAM.visible = BEAM.opacity > 0.075;
-}
-dusk(0);
 
 const _a = { x: 0, y: 0, z: 0, dx: 0, dz: 0, grade: 0 };
 const _b = { x: 0, y: 0, z: 0, dx: 0, dz: 0, grade: 0 };
@@ -109,114 +67,8 @@ const _q = new THREE.Quaternion();
 const _e = new THREE.Euler();
 const _s = new THREE.Vector3(1, 1, 1);
 const _c = new THREE.Color();
-
-// ── Parts ────────────────────────────────────────────────────────────────────
-const colorOf = (color) => (typeof color === 'function' ? color : (p, n, out) => out.copy(color));
-
-// A cylinder `len` long along an axis ('x', 'y' or 'z'), radius r0 at its
-// start end and r1 at the other. `open`: without its ends.
-function cyl(m, x, y, z, r0, r1, len, axis, color, segs = 10, open = false) {
-  const g = new THREE.CylinderGeometry(r1, r0, len, segs, 1, open);
-  _e.set(axis === 'z' ? Math.PI / 2 : 0, 0, axis === 'x' ? -Math.PI / 2 : 0);
-  _m.compose(_v.set(x, y, z), _q.setFromEuler(_e), _s);
-  m.add(g, _m, colorOf(color));
-}
-
-// A flat ring (a wheel's rim) in the plane across x, at x, facing outward.
-function ring(m, x, r0, r1, color, segs = 20) {
-  const g = new THREE.RingGeometry(r0, r1, segs);
-  _m.compose(_v.set(x, 0, 0), _q.setFromEuler(_e.set(0, x > 0 ? Math.PI / 2 : -Math.PI / 2, 0)), _s);
-  m.add(g, _m, colorOf(color));
-}
-
-// A set of gold lines round a rectangle on an upright face, `x` from the
-// middle, between heights y0 and y1 and lengths z0 and z1.
-function lined(m, x, y0, y1, z0, z1, color = COL.gold, t = 0.024) {
-  const cy = (y0 + y1) / 2;
-  const cz = (z0 + z1) / 2;
-  const hy = (y1 - y0) / 2;
-  const hz = (z1 - z0) / 2;
-  box(m, x, y0, cz, 0.012, t / 2, hz, 0, color);
-  box(m, x, y1, cz, 0.012, t / 2, hz, 0, color);
-  box(m, x, cy, z0, 0.012, hy, t / 2, 0, color);
-  box(m, x, cy, z1, 0.012, hy, t / 2, 0, color);
-}
-
-// A badge on a side: gold, with a ring of the livery's colour in it and a gold
-// boss, facing out from x.
-function roundel(m, x, y, z, r, color) {
-  const out = Math.sign(x) * 0.01;
-  cyl(m, x, y, z, r, r, 0.03, 'x', COL.gold, 18);
-  cyl(m, x + out, y, z, r * 0.8, r * 0.8, 0.03, 'x', color, 18);
-  cyl(m, x + out * 2, y, z, r * 0.52, r * 0.52, 0.03, 'x', COL.gold, 18);
-  cyl(m, x + out * 3, y, z, r * 0.24, r * 0.24, 0.03, 'x', color, 14);
-}
-
-// A wheel in the x = 0 plane, centred on the origin: a steel tyre, a painted
-// rim and spokes, a brass hub, and, if it's a driver, a weight on the side
-// away from its crank pin (so you can see it turn).
-function wheel(m, r, x, { counter = true, spokes = 10 } = {}) {
-  const side = Math.sign(x) || 1;
-  const surf = m.surf;
-  m.surf = SURF.steel;
-  cyl(m, x, 0, 0, r, r, 0.1, 'x', COL.tire, 18, true);
-  for (const s of [-1, 1]) {
-    ring(m, x + s * 0.05, r * 0.8, r, (p, n, out) => out.copy(Math.hypot(p.x, p.y) > r * 0.9 ? COL.tire : COL.steel), 18);
-  }
-  m.surf = SURF.paint;
-  for (let k = 0; k < spokes; k++) {
-    const a = ((k + 0.5) / spokes) * Math.PI * 2;
-    beam(m, [x, Math.sin(a) * r * 0.2, Math.cos(a) * r * 0.2], [x, Math.sin(a) * r * 0.82, Math.cos(a) * r * 0.82], 0.05, 0.07, COL.crimson, [1, 0, 0]);
-  }
-  ring(m, x + side * 0.03, r * 0.7, r * 0.8, COL.crimson, 18);
-  if (counter) box(m, x, -r * 0.55, 0, 0.045, r * 0.2, r * 0.32, 0, COL.crimsonDeep);
-  m.surf = SURF.steel;
-  cyl(m, x, 0, 0, r * 0.2, r * 0.2, 0.14, 'x', COL.crimsonDeep, 12);
-  cyl(m, x + side * 0.07, 0, 0, r * 0.13, r * 0.13, 0.1, 'x', COL.brass, 10);
-  m.surf = surf;
-}
-
-// A truck under a car: a side frame each side and two pairs of wheels. Its
-// wheels turn with it, so it is a mesh of its own (and so are its wheels).
-function truck(material) {
-  const g = new THREE.Group();
-  const m = new Mesher();
-  for (const sx of [-1, 1]) box(m, sx * (GAUGE / 2 + 0.16), TRUCK_R, 0, 0.06, 0.12, 1.0, 0, COL.frame);
-  box(m, 0, TRUCK_R + 0.17, 0, 0.9, 0.08, 0.22, 0, COL.frame);
-  g.add(mesh(m, material));
-  const wheels = [];
-  for (const z of [-0.65, 0.65]) {
-    const w = new Mesher();
-    for (const sx of [-1, 1]) wheel(w, TRUCK_R, (sx * GAUGE) / 2, { counter: false, spokes: 8 });
-    cyl(w, 0, 0, 0, 0.05, 0.05, GAUGE, 'x', COL.frame, 6);
-    const wm = mesh(w, material);
-    wm.position.set(0, TRUCK_R, z);
-    g.add(wm);
-    wheels.push({ mesh: wm, r: TRUCK_R });
-  }
-  return { group: g, wheels };
-}
-
-function mesh(m, material) {
-  const out = new THREE.Mesh(m.build(), material);
-  out.castShadow = true;
-  out.receiveShadow = true;
-  return out;
-}
-
-// What shines (made of faces, in a Mesher of its own), drawn with `material`.
-function shining(m, material) {
-  const out = new THREE.Mesh(m.build(), material);
-  out.castShadow = false;
-  out.receiveShadow = false;
-  return out;
-}
-
-// A buffer: a steel stock and a round head.
-function buffer(m, x, y, z, dir) {
-  cyl(m, x, y, z, 0.06, 0.06, 0.34, 'z', COL.frame, 8);
-  cyl(m, x, y, z + dir * 0.19, 0.13, 0.13, 0.05, 'z', COL.steel, 12);
-}
+const _seat = { x: 0, y: 0, z: 0, yaw: 0 };
+const _pt = { x: 0, y: 0, z: 0 };
 
 // The headlamp's beam: three cones in one another, bright at the lamp and
 // gone at the far end, along +z from (x, y, z).
@@ -450,121 +302,7 @@ function tender(material) {
   return { group: g, wheels, trucks, pivot: 1.35 };
 }
 
-function coach(material, glow, { last = false } = {}) {
-  const g = new THREE.Group();
-  const m = new Mesher();
-  const lit = new Mesher();
-  const half = COACH_HALF;
-  const [sill, head] = WINDOWS;
-  const run = half - 0.6; // the length of a side's panels, from its middle
-  m.surf = SURF.iron;
-  // the underframe and floor, the buffers and the couplings
-  box(m, 0, 0.8, 0, 1.05, 0.12, half, 0, COL.frame);
-  box(m, 0, 0.94, 0, 1.08, 0.03, half + 0.05, 0, COL.floor);
-  for (const sz of [-1, 1]) {
-    for (const sx of [-1, 1]) buffer(m, sx * 0.7, 0.86, sz * (half + 0.03), sz);
-    box(m, 0, 0.84, sz * (half + 0.1), 0.06, 0.04, 0.16, 0, COL.frame);
-  }
-  m.surf = SURF.paint;
-  for (const sx of [-1, 1]) {
-    // the skirt, the waist, the lining, the window frame and its posts
-    box(m, sx * 1.07, 0.76, 0, 0.03, 0.13, run, 0, COL.crimsonDeep);
-    box(m, sx * 1.07, 1.25, 0, 0.03, 0.3, run, 0, COL.crimson);
-    box(m, sx * 1.07, 1.58, 0, 0.04, 0.035, run, 0, COL.crimson);
-    box(m, sx * 1.095, 1.58, 0, 0.012, 0.012, run, 0, COL.gold);
-    lined(m, sx * 1.092, 1.02, 1.48, -run + 0.3, run - 0.3);
-    box(m, sx * 1.095, 0.9, 0, 0.012, 0.012, run, 0, COL.gold);
-    box(m, sx * 1.07, head + 0.12, 0, 0.04, 0.12, run, 0, COL.crimson); // the cornice
-    box(m, sx * 1.095, head + 0.01, 0, 0.012, 0.014, run, 0, COL.gold);
-    box(m, sx * 1.095, head + 0.24, 0, 0.012, 0.014, run, 0, COL.gold);
-    for (let z = -run; z <= run + 1e-6; z += (2 * run) / 7) {
-      box(m, sx * 1.07, (sill + head) / 2, z, 0.04, (head - sill) / 2, 0.05, 0, COL.crimson);
-      box(m, sx * 1.1, (sill + head) / 2, z, 0.012, (head - sill) / 2 - 0.02, 0.012, 0, COL.gold);
-    }
-    // the badge on the waist, and the walls inside, in wood
-    roundel(m, sx * 1.095, 1.25, 0, 0.2, COL.crimsonDeep);
-    m.surf = SURF.wood;
-    box(m, sx * 1.035, 1.22, 0, 0.012, 0.28, run, 0, COL.panel);
-    m.surf = SURF.paint;
-  }
-  // ends: a post each side the doorway, a lintel across, brass rails, the steps
-  for (const sz of [-1, 1]) {
-    const z = sz * (half - 0.05);
-    for (const sx of [-1, 1]) {
-      box(m, sx * 0.8, (0.95 + head + 0.24) / 2, z, 0.06, (head + 0.24 - 0.95) / 2, 0.035, 0, COL.crimson);
-      box(m, sx * 0.8, 1.58, z + sz * 0.037, 0.05, 0.012, 0.004, 0, COL.gold);
-      box(m, sx * 0.93, 1.25, z, 0.14, 0.3, 0.035, 0, COL.crimson);
-      m.surf = SURF.iron;
-      box(m, sx * 1.0, 0.7, sz * (half - 0.3), 0.12, 0.03, 0.12, 0, COL.frame); // steps
-      m.surf = SURF.paint;
-    }
-    box(m, 0, head + 0.13, z, 0.86, 0.12, 0.035, 0, COL.crimson);
-    box(m, 0, head + 0.01, z + sz * 0.037, 0.86, 0.012, 0.004, 0, COL.gold);
-    m.surf = SURF.steel;
-    for (const sx of [-1, 1]) beam(m, [sx * 0.62, 1.45, z + sz * 0.06], [sx * 0.62, 2.3, z + sz * 0.06], 0.03, 0.03, COL.brass);
-    beam(m, [-0.62, 1.45, z + sz * 0.06], [0.62, 1.45, z + sz * 0.06], 0.03, 0.03, COL.brass);
-    m.surf = SURF.paint;
-  }
-  // the roof: a deck stepped up to a clerestory, pale, with its ventilators and a gutter
-  const deck = head + 0.3;
-  box(m, 0, deck + 0.03, 0, 1.13, 0.035, half + 0.22, 0, COL.roof);
-  box(m, 0, deck + 0.09, 0, 0.92, 0.035, half + 0.2, 0, COL.roof);
-  box(m, 0, deck + 0.145, 0, 0.62, 0.03, half + 0.18, 0, COL.roof);
-  box(m, 0, deck + 0.185, 0, 0.3, 0.025, half + 0.16, 0, COL.roof);
-  for (const sx of [-1, 1]) {
-    box(m, sx * 1.13, deck, 0, 0.012, 0.03, half + 0.22, 0, COL.gold);
-    box(m, sx * 0.62, deck + 0.195, 0, 0.012, 0.045, half - 0.5, 0, COL.crimson); // the clerestory's side
-  }
-  m.surf = SURF.iron;
-  for (const z of [-2.4, 0, 2.4]) cyl(m, 0, deck + 0.28, z, 0.11, 0.11, 0.16, 'y', COL.frame, 8);
-  // the underside of the roof, pale and warm, and a lamp at each of the seats' rows
-  m.surf = SURF.paint;
-  box(m, 0, head + 0.255, 0, 1.0, 0.012, half, 0, COL.cream);
-  const ceiling = lin(0x5a4426);
-  quad(lit, [-0.98, head + 0.239, -half], [0.98, head + 0.239, -half], [0.98, head + 0.239, half], [-0.98, head + 0.239, half], [ceiling, ceiling, ceiling, ceiling]);
-  m.surf = SURF.steel;
-  for (const z of [-2.2, 0, 2.2]) {
-    cyl(m, 0, head + 0.21, z, 0.07, 0.07, 0.05, 'y', COL.brass, 8);
-    // a pool of lamplight on the ceiling, brightest under the lamp
-    const y = head + 0.237;
-    const hot = lin(0xffc470);
-    const edge = lin(0x5a4426);
-    for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      quad(lit, [0, y, z], [sx * 0.55, y, z], [sx * 0.55, y, z + sz * 0.55], [0, y, z + sz * 0.55], [hot, edge, edge, edge]);
-    }
-    box(lit, 0, head + 0.17, z, 0.07, 0.06, 0.07, 0, lin(0xffd890));
-  }
-  // benches facing forward, each side of the aisle, the seats in velvet
-  m.surf = SURF.wood;
-  for (const z of ROWS) {
-    for (const sx of [-1, 1]) {
-      const x = sx * SEAT_X;
-      box(m, x, SEAT_TOP - 0.03, z, 0.38, 0.03, 0.2, 0, COL.bench);
-      box(m, x, SEAT_TOP, z, 0.35, 0.03, 0.18, 0, COL.velvet);
-      box(m, x, SEAT_TOP + 0.26, z - 0.22, 0.38, 0.2, 0.025, 0, COL.bench);
-      box(m, x, SEAT_TOP + 0.26, z - 0.2, 0.33, 0.16, 0.015, 0, COL.velvet);
-      box(m, x, (SEAT_TOP + 0.95) / 2, z - 0.05, 0.36, (SEAT_TOP - 0.95) / 2, 0.03, 0, COL.frame);
-    }
-  }
-  // a red lamp on the tail of the last car
-  if (last) {
-    for (const sx of [-1, 1]) box(lit, sx * 0.7, 1.35, -half - 0.1, 0.07, 0.07, 0.02, 0, lin(0xff2a18));
-  }
-  g.add(mesh(m, material));
-  g.add(shining(lit, LAMP));
-  const trucks = [];
-  const wheels = [];
-  for (const z of [-3.0, 3.0]) {
-    const t = truck(material);
-    t.group.position.z = z;
-    g.add(t.group);
-    trucks.push({ group: t.group, z });
-    wheels.push(...t.wheels);
-  }
-  return { group: g, wheels, trucks, pivot: 3.0 };
-}
-
-const MAKE = { engine, tender, coach };
+const MAKE = { engine, tender, coach: (material, glow, opts) => coach(material, LAMP, opts) };
 
 // ── A train ──────────────────────────────────────────────────────────────────
 export class Train {
@@ -581,6 +319,7 @@ export class Train {
       this.cars.push(car);
       back += c.len + GAP;
     });
+    this.detailed = false; // whether the insides of its cars are drawn
     this.s = null; // where its front was last placed
     this.turned = 0; // how far its wheels have rolled (m)
     this.v = 0;
@@ -630,13 +369,64 @@ export class Train {
   // the cars): the hips, and the way they face.
   seat(car, k, out) {
     const c = this.cars[car];
-    const row = ROWS[Math.floor(k / 2)];
-    _v.set(k % 2 ? SEAT_X : -SEAT_X, SEAT_TOP + 0.06, row).applyMatrix4(c.group.matrixWorld);
+    const p = seatOf(k, _seat);
+    _v.set(p.x, p.y, p.z).applyMatrix4(c.group.matrixWorld);
     out.x = _v.x;
     out.y = _v.y;
     out.z = _v.z;
-    out.yaw = c.group.rotation.y;
+    out.yaw = c.group.rotation.y + p.yaw;
     return out;
+  }
+
+  // Where (x, y, z) in car `car`'s own frame is in the world.
+  point(car, x, y, z, out = { x: 0, y: 0, z: 0 }) {
+    _v.set(x, y, z).applyMatrix4(this.cars[car].group.matrixWorld);
+    out.x = _v.x;
+    out.y = _v.y;
+    out.z = _v.z;
+    return out;
+  }
+
+  // Where car `car` is, flat: out.x, z its middle, yaw the way it faces, and y
+  // the rail's height `along` m from its middle.
+  frame(car, along, out = { x: 0, y: 0, z: 0, yaw: 0 }) {
+    const g = this.cars[car].group;
+    out.x = g.position.x;
+    out.z = g.position.z;
+    out.yaw = g.rotation.y;
+    out.y = this.point(car, 0, 0, along, _pt).y;
+    return out;
+  }
+
+  // Furnish the cars: their inside (saloon.js: `inside` is what build() gave),
+  // drawn where the camera is near enough to see it.
+  fit(inside) {
+    for (const car of this.cars) {
+      if (car.kind !== 'coach' || car.inside) continue;
+      const lit = new THREE.Mesh(inside.lit, LAMP);
+      lit.castShadow = false;
+      lit.receiveShadow = false;
+      const room = new THREE.Mesh(inside.geometry, inside.material);
+      room.castShadow = false;
+      room.receiveShadow = true;
+      car.inside = [room, lit];
+      car.group.add(room, lit);
+      room.visible = lit.visible = this.detailed;
+    }
+  }
+
+  // Draw the insides of the cars (or not): they are only seen up close.
+  detail(on) {
+    if (on === this.detailed) return;
+    this.detailed = on;
+    for (const car of this.cars) if (car.inside) for (const o of car.inside) o.visible = on;
+  }
+
+  // Open (or shut) the doors of car `car` on one side (-1 or 1), or both (0).
+  doors(car, side, open) {
+    const c = this.cars[car];
+    if (!c.leaves) return;
+    for (const s of [-1, 1]) if (!side || side === s) c.leaves[s].visible = !open;
   }
 
   // The top of the smokestack, in the world.
@@ -660,25 +450,12 @@ export class Train {
   }
 }
 
-// A flat face of the Mesher's own, for what shines (corners in order round it).
-function quad(m, a, b, c, d, color) {
-  const nx = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]);
-  const ny = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]);
-  const nz = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
-  const l = Math.hypot(nx, ny, nz) || 1;
-  const i = m.vertex(a[0], a[1], a[2], nx / l, ny / l, nz / l, color[0]);
-  m.vertex(b[0], b[1], b[2], nx / l, ny / l, nz / l, color[1]);
-  m.vertex(c[0], c[1], c[2], nx / l, ny / l, nz / l, color[2]);
-  m.vertex(d[0], d[1], d[2], nx / l, ny / l, nz / l, color[3]);
-  m.idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
-}
-
 // Which car index is which kind: the cars you can ride in.
 export const COACHES = CONSIST.map((c, i) => (c.kind === 'coach' ? i : -1)).filter((i) => i >= 0);
 
 // How much room a car takes: half its width (m), and how high it stands
 // over the rail, for keeping people out of it.
-export const CAR_BOX = { half: 1.15, top: 3.4 };
+export const CAR_BOX = { half: COACH.half + 0.1, top: 4.2 };
 
 // ── Smoke and embers ─────────────────────────────────────────────────────────
 const PUFFS = 240;
@@ -743,6 +520,7 @@ export class Smoke {
 
   // wind: how hard it's blowing (the shared wind's strength, about 0..2);
   // eye: where the camera is, to draw the puffs back to front.
+  /** @param {number} dt @param {number} [wind] @param {{ x: number, y: number, z: number } | null} [eye] */
   update(dt, wind = 1, eye = null) {
     this.atlas.bake(); // a puff of cloud a frame, until there are all of them
     const out = [];
