@@ -65,6 +65,8 @@
 //   tin       corrugated iron: its own ribs, which take the place of the code's
 //             (rust is still the code's)
 //   earth     packed earth and gravel, laid from above
+//   bark      a log's bark (the photo's up along the log)
+//   timber    sawn and hewn wood, laid along the piece
 //   mahogany  varnish: polished mahogany
 //   velvet    velvet
 //
@@ -86,7 +88,7 @@ import { CONFIG } from '../config.js';
 import { NOISE_GLSL, WORLD_GLSL, WORLD_NOISE_GLSL, SKY_GLSL, SKY_UNIFORMS_GLSL } from '../render/glsl.js';
 import { SHARED, SKY } from '../render/uniforms.js';
 import { CUTS, CUT_GLSL } from '../world/cuts.js';
-import { PHOTO_GLSL } from '../render/photos.ts';
+import { PHOTO_GLSL, photo, photosOn } from '../render/photos.ts';
 
 export const SURF = {
   plain: 0,
@@ -148,6 +150,9 @@ const PHOTO_LOOK = {
   shingle: { sat: 0.2, contrast: 1.15, bump: 0.8 },
   tin: { sat: 0.1, contrast: 1.15, bump: 1.0 },
   earth: { sat: 0.3, contrast: 1.15, bump: 0.7, twice: true },
+  // (a cabin's logs and sawn timber)
+  bark: { sat: 0.25, contrast: 1.2, bump: 0.8 },
+  timber: { sat: 0.15, contrast: 1.1, bump: 0.5 },
   // (a saloon's: its mahogany and velvet)
   mahogany: { sat: 0.7, contrast: 1.1, bump: 0.5 },
   velvet: { sat: 0.35, contrast: 1.05, bump: 0.35 },
@@ -210,25 +215,29 @@ function photoGlsl(photos) {
   vec2 uv2 = R * uv * ${k.toFixed(6)} + vec2(0.37, 0.61);
   vec2 dx2 = R * dx * ${k.toFixed(6)}, dy2 = R * dy * ${k.toFixed(6)};
   float w = smoothstep(0.3, 0.7, wnoise(at, ${(1 / TWICE.patch).toFixed(4)}, vec2(${n.length}.3)));
-  shade = mix(shade, photoShade(tPhoto_${n}, tPhoto_${n}Arm, uv2, dx2, dy2, ${l.sat.toFixed(3)}), w);
-  tip = mix(tip, photoTilt(tPhoto_${n}Nor, uv2, dx2, dy2) * R, w);`
+  shade = mix(shade, photoShade(tPhoto_${n}, tPhoto_${n}Pack, uv2, dx2, dy2, ${l.sat.toFixed(3)}), w);
+  tip = mix(tip, photoTiltPacked(tPhoto_${n}Pack, uv2, dx2, dy2) * R, w);`
       : '';
     return `#define PHOTO_${n.toUpperCase()}
 uniform sampler2D tPhoto_${n};
-uniform sampler2D tPhoto_${n}Arm;
-uniform sampler2D tPhoto_${n}Nor;
+uniform sampler2D tPhoto_${n}Pack;
 vec3 photo_${n}(vec2 at, vec2 dx, vec2 dy, out vec2 tip) {
   vec2 uv = at / ${m};
   dx /= ${m};
   dy /= ${m};
-  tip = photoTilt(tPhoto_${n}Nor, uv, dx, dy);
-  vec3 shade = photoShade(tPhoto_${n}, tPhoto_${n}Arm, uv, dx, dy, ${l.sat.toFixed(3)});${again}
+  tip = photoTiltPacked(tPhoto_${n}Pack, uv, dx, dy);
+  vec3 shade = photoShade(tPhoto_${n}, tPhoto_${n}Pack, uv, dx, dy, ${l.sat.toFixed(3)});${again}
   tip *= ${l.bump.toFixed(3)};
   return pow(shade, vec3(${l.contrast.toFixed(3)}));
 }`;
   };
   return `#define PHOTOS\n${PHOTO_GLSL}\n${names.map(one).join('\n')}\n`;
 }
+
+// The photographs a cabin's logs and timber take: scans of real bark and
+// wood, fetched the first time anything built of them is drawn, not when the
+// game opens. (Each takes two of a shader's 16 texture units.)
+export const cabinPhotos = () => (photosOn() ? { bark: photo('bark_willow_02', 2.15, { lazy: true }), timber: photo('dark_wood', 2, { lazy: true }) } : null);
 
 // cut: whether it gives way, as the ground does, where the ground is cut
 // (world/cuts.js): a city's paving, over the well of a Metro entrance.
@@ -249,13 +258,15 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
   const shots = Object.fromEntries(Object.entries(photos || {}).filter(([n, p]) => p && PHOTO_LOOK[n]));
   // (which, by surface: for whoever asks what it's drawn with)
   mat.userData.photos = Object.fromEntries(Object.entries(shots).map(([n, p]) => [n, p.id]));
+  // (a photo that was asked for lazily is fetched the first time this is drawn)
+  if (Object.values(shots).length) mat.onBeforeRender = () => Object.values(shots).forEach((p) => p.want());
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, SKY, { uOrigin: SHARED.uOrigin }, cut ? CUTS : {});
     if (saloon) {
       Object.assign(shader.uniforms, { tInlay: { value: saloon.inlay }, tArt: { value: saloon.art }, tCarpet: { value: saloon.carpet } });
     }
     for (const [n, p] of Object.entries(shots)) {
-      Object.assign(shader.uniforms, { [`tPhoto_${n}`]: { value: p.map }, [`tPhoto_${n}Arm`]: { value: p.arm }, [`tPhoto_${n}Nor`]: { value: p.normal } });
+      Object.assign(shader.uniforms, { [`tPhoto_${n}`]: { value: p.map }, [`tPhoto_${n}Pack`]: { value: p.pack } });
     }
     if (roadGrade) {
       shader.uniforms.uRoadPlayer = SHARED.uPlayer;
@@ -347,6 +358,11 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
 
         if (kind == S_BARK) {
           // plates and furrows along the log, wandering, broken across
+          #ifdef PHOTO_BARK
+          // (a scan of real bark, its furrows along the log: the photo's up is along it)
+          col *= photo_bark(uv.yx, pudx.yx, pudy.yx, photoTip);
+          photoBend = pT * photoTip.y + pB * photoTip.x;
+          #else
           vec2 q = uv + vec2(0.0, vnoise(uv * vec2(1.3, 9.0)) * 0.03);
           float plates = streak(q * vec2(1.0, 18.0), 0.16);
           float fine = streak(q * vec2(1.0, 55.0) + 11.0, 0.06);
@@ -355,6 +371,7 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           float h = (plates * 0.75 + fine * 0.25 * shows(0.018, fw)) * shows(0.05, fw);
           col *= mix(1.0, mix(0.5, 1.25, h) * (1.0 - 0.45 * furrow), shows(0.05, fw));
           relief = (h - furrow * 0.6) * ${RELIEF.bark};
+          #endif
           // lichen: grey-green patches
           float li = smoothstep(0.66, 0.8, vnoise(uv * vec2(2.2, 4.0) + 31.0)) * shows(0.08, fw);
           col = mix(col, vec3(0.2, 0.23, 0.17), li * 0.55);
@@ -393,8 +410,15 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           float knotRing = hasKnot * smoothstep(0.012, 0.02, kd) * (1.0 - smoothstep(0.02, 0.04, kd)) * shows(0.03, fw);
           if (kind == S_WOOD) {
             float f = mix(0.5, figure, shows(0.03, fw)) * 0.7 + mix(0.5, grain, shows(0.007, fw)) * 0.3;
+            #ifdef PHOTO_TIMBER
+            // (a scan of real wood, laid along the piece, with its knots and weathering still the code's)
+            col *= photo_timber(uv, pudx, pudy, photoTip) * (0.85 + 0.3 * weathered) * (1.0 - 0.65 * knot) * (1.0 - 0.25 * knotRing);
+            photoBend = pT * photoTip.x + pB * photoTip.y;
+            relief = -knot * ${RELIEF.wood};
+            #else
             col *= (0.72 + 0.5 * f) * (0.85 + 0.3 * weathered) * (1.0 - 0.65 * knot) * (1.0 - 0.25 * knotRing);
             relief = (f - knot) * ${RELIEF.wood};
+            #endif
             rough = 0.78;
           } else {
             // paint: brushed along the board, a little sheen; with wear,

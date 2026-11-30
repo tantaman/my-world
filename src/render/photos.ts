@@ -39,7 +39,16 @@ export type Photo = {
   map: THREE.Texture;
   normal: THREE.Texture;
   arm: THREE.Texture;
+  // The normal and the ambient occlusion in one texture, for a shader short of
+  // texture units (a photo then takes two of its 16, not three): occlusion in
+  // red, the normal's x and y in green and blue. Made from `normal` and `arm`
+  // once both are here (until then, flat and unshaded).
+  pack: THREE.Texture;
   metres: number;
+  // Fetch it now, if it was asked for lazily (photo(id, m, { lazy: true })):
+  // the files are only fetched once something wants them, as a material
+  // does the first time it is drawn.
+  want(): void;
 };
 
 // Filtering for ground seen at a glancing angle (three.js keeps it to what
@@ -67,26 +76,111 @@ function pixel(rgba: number[], srgb: boolean): THREE.Texture {
 }
 
 let loader: THREE.TextureLoader | null = null;
-function load(url: string, srgb: boolean): THREE.Texture {
+function load(url: string, srgb: boolean, then?: () => void): THREE.Texture {
   if (typeof document === 'undefined') return pixel(srgb ? [128, 128, 128, 255] : [128, 128, 255, 255], srgb);
   loader ??= new THREE.TextureLoader();
   let done = () => {};
   pending.push(new Promise((r) => (done = r)));
-  const t = loader.load(url, () => done(), undefined, () => {
-    console.warn(`photo missing: ${url} (npm run photos)`);
-    done();
-  });
+  const t = loader.load(
+    url,
+    () => {
+      done();
+      then?.();
+    },
+    undefined,
+    () => {
+      console.warn(`photo missing: ${url} (npm run photos)`);
+      done();
+    },
+  );
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.anisotropy = ANISOTROPY;
   return t;
 }
 
-export function photo(id: string, metres: number): Photo {
+// The packed texture's stand-in until its photo is here: flat, unshaded.
+const flatPack = () => pixel([255, 128, 128, 255], false);
+
+// Pack `normal` and `arm` (both loaded) into `into`: ambient occlusion in red,
+// the normal's x and y in green and blue.
+function pack(into: THREE.Texture, normal: THREE.Texture, arm: THREE.Texture): void {
+  const n = normal.image as HTMLImageElement;
+  const a = arm.image as HTMLImageElement;
+  const w = n.width;
+  const h = n.height;
+  if (!w || !h || a.width !== w || a.height !== h) return;
+  const read = (img: HTMLImageElement) => {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(img, 0, 0);
+    return g.getImageData(0, 0, w, h).data;
+  };
+  const nd = read(n);
+  const ad = read(a);
+  const out = new Uint8Array(w * h * 4);
+  for (let i = 0; i < out.length; i += 4) {
+    out[i] = ad[i];
+    out[i + 1] = nd[i];
+    out[i + 2] = nd[i + 1];
+    out[i + 3] = 255;
+  }
+  into.image = { data: out, width: w, height: h };
+  into.dispose();
+  into.needsUpdate = true;
+}
+
+export function photo(id: string, metres: number, { lazy = false }: { lazy?: boolean } = {}): Photo {
   let p = cache.get(id);
   if (!p) {
     const dir = `${BASE}photos/${id}/`;
-    p = { id, map: load(`${dir}diff.jpg`, true), normal: load(`${dir}nor_gl.jpg`, false), arm: load(`${dir}arm.jpg`, false), metres: fitMetres(metres) };
+    // (a lazy photo has stand-ins to begin with, and its textures are made when it is wanted)
+    const standIn = typeof document !== 'undefined' && lazy;
+    const got: Photo = {
+      id,
+      map: standIn ? pixel([128, 128, 128, 255], true) : load(`${dir}diff.jpg`, true),
+      normal: standIn ? pixel([128, 128, 255, 255], false) : load(`${dir}nor_gl.jpg`, false, () => again()),
+      arm: standIn ? pixel([255, 255, 0, 255], false) : load(`${dir}arm.jpg`, false, () => again()),
+      pack: flatPack(),
+      metres: fitMetres(metres),
+      want() {},
+    };
+    got.pack.wrapS = got.pack.wrapT = THREE.RepeatWrapping;
+    got.pack.generateMipmaps = true;
+    got.pack.minFilter = THREE.LinearMipmapLinearFilter;
+    got.pack.anisotropy = ANISOTROPY;
+    // (both normal and arm are in: pack them)
+    let here = 0;
+    function again() {
+      if (++here === 2) pack(got.pack, got.normal, got.arm);
+    }
+    if (standIn) {
+      let wanted = false;
+      got.want = () => {
+        if (wanted) return;
+        wanted = true;
+        // the real textures take the stand-ins' places, their images and all
+        const take = (into: THREE.Texture, url: string, srgb: boolean, then?: () => void) => {
+          const real = load(url, srgb, () => {
+            into.image = real.image;
+            into.dispose();
+            into.needsUpdate = true;
+            then?.();
+          });
+          into.wrapS = into.wrapT = THREE.RepeatWrapping;
+          into.colorSpace = real.colorSpace;
+          into.anisotropy = ANISOTROPY;
+          into.generateMipmaps = true;
+          into.minFilter = THREE.LinearMipmapLinearFilter;
+        };
+        take(got.map, `${dir}diff.jpg`, true);
+        take(got.normal, `${dir}nor_gl.jpg`, false, again);
+        take(got.arm, `${dir}arm.jpg`, false, again);
+      };
+    }
+    p = got;
     cache.set(id, p);
   }
   return p;
@@ -107,6 +201,9 @@ export function photosReady(): Promise<void> {
 //                     which way the photo's normal map leans, as (along u,
 //                     along v): tip the surface's normal by it, in whatever
 //                     frame u and v run
+//   photoTiltPacked(pack, uv, dx, dy)
+//                     the same from the photo's packed texture (Photo.pack),
+//                     which photoShade also takes in place of the arm map
 //
 // dx and dy are dFdx(uv) and dFdy(uv), worked out before any branch the
 // photo is read in (a pixel's neighbours may not have taken it, and then
@@ -129,5 +226,10 @@ vec3 photoShade(sampler2D map, sampler2D arm, vec2 uv, vec2 dx, vec2 dy, float s
 }
 vec2 photoTilt(sampler2D normal, vec2 uv, vec2 dx, vec2 dy) {
   return textureGrad(normal, uv, dx, dy).xy * 2.0 - 1.0;
+}
+// ...from a photo's packed texture (Photo.pack): the normal is in green and blue
+// (photoShade reads its occlusion in red, as it does an arm map's)
+vec2 photoTiltPacked(sampler2D pack, vec2 uv, vec2 dx, vec2 dy) {
+  return textureGrad(pack, uv, dx, dy).gb * 2.0 - 1.0;
 }
 `;
