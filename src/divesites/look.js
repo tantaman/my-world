@@ -22,6 +22,7 @@ import * as THREE from 'three';
 import { mulberry32, createSimplex2, lerp, clamp } from '../noise.js';
 import { photo, photosOn, PHOTO_GLSL } from '../render/photos.ts';
 import { model, fitModel, tint } from '../render/models.ts';
+import { SHIP_DEPTH } from './sites.js';
 
 const _p = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -118,7 +119,6 @@ export const MODELS = {
   buoy: model('ocean_buoy'),
 };
 
-const SHIP_DEPTH = 11; // m of water the wooden ship needs: its masts reach 18 m, lying on her side
 
 const _bx = new THREE.Box3();
 // Set a fitted model down so the lowest of it is `bury` m under `ground`.

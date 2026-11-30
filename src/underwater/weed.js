@@ -79,6 +79,7 @@ export class Weed {
     this.seed = seed;
     this.salt = salt;
     this.tiles = new Map(); // key -> { kind: Float32Array [x, y, z, yaw, h] }
+    this.clearings = []; // (x, z) -> whether nothing grows there, or undefined if that isn't known yet
     this.shown = '';
     const mat = plantMaterial();
     this.meshes = {};
@@ -93,8 +94,19 @@ export class Weed {
     this.nPatch = createSimplex2((seed ^ 0x3eed) >>> 0);
   }
 
-  // The plants of one tile.
+  // Something stands on the bed that nothing is to grow on or round (a wreck):
+  // `clear(x, z)` says whether the spot is kept clear, or undefined if that
+  // isn't known yet, and the tile waits until it is. Asked as a tile is grown,
+  // so it must already be right for every place within reach of the camera.
+  keepClear(clear) {
+    this.clearings.push(clear);
+  }
+
+  // The plants of one tile, or null if a clearing can't yet say what it keeps clear.
   _grow(tx, tz) {
+    for (const clear of this.clearings) {
+      for (const [cx, cz] of [[tx, tz], [tx + 1, tz], [tx, tz + 1], [tx + 1, tz + 1]]) if (clear(cx * TILE, cz * TILE) === undefined) return null;
+    }
     const rng = mulberry32(hash2i(tx, tz, (this.seed ^ 0x77ee) >>> 0));
     const out = {};
     for (const [kind, p] of Object.entries(PLANTS)) {
@@ -108,6 +120,7 @@ export class Weed {
         if (!this.meshes[kind]) continue;
         const bed = smoothstep(1 - p.patch[1] - 0.15, 1 - p.patch[1] + 0.15, this.nPatch(x / p.patch[0] + (p.sea ? 31 : 0), z / p.patch[0]) * 0.5 + 0.5);
         if (r1 > bed) continue;
+        if (this.clearings.some((clear) => clear(x, z))) continue;
         if (!this.chunks.waterAt(x, z, _w)) continue;
         const sea = this.salt(_w);
         if (sea !== p.sea || _w.depth < p.depth[0] || _w.depth > p.depth[1]) continue;
@@ -145,7 +158,12 @@ export class Weed {
             missing = true;
             continue;
           }
-          this.tiles.set(key, this._grow(tx, tz));
+          const plants = this._grow(tx, tz);
+          if (!plants) {
+            missing = true;
+            continue;
+          }
+          this.tiles.set(key, plants);
           grown++;
         }
         want.push(key);

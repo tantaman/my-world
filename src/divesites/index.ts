@@ -17,7 +17,7 @@
 
 import type { Game } from '../game/game.ts';
 import * as THREE from 'three';
-import { DiveSites, DIVE, NOTES } from './sites.js';
+import { DiveSites, DIVE, NOTES, clearRadius } from './sites.js';
 import { lazy } from '../core/lazy.ts';
 import { isNotYet } from '../core/notYet.ts';
 import { GridNearest } from '../core/nearest.js';
@@ -35,13 +35,16 @@ const KNOWN = 1600; // m round you whose squares are looked over, for the map an
 const RETRY = 1.5; // s before a square whose land hadn't come is looked at again
 const ARRIVE = 24; // m from a spot (across), under the water, that you've dived it
 const BOB = 0.05; // m the buoy rides up and down
+// A faint light over each spot, so it can be made out in the gloom: cold, as
+// what's left of daylight is at depth. Pool light (render/lights.js).
+const GLOW = { color: [0.45, 0.7, 0.85], power: 5, range: 26, decay: 1.6, height: 5 }; // candela, m, m above the bed
 // A diver-down flag.
 const GLYPH = ['#......', '###....', '#####..', '####...', '#......', '#......', '#......'];
 
 // The features this uses, so it is installed after them (game/features.js).
 export const after = ['render', 'ui', 'world', 'player', 'build', 'map', 'underwater'];
 export function installDivesites(game: Game) {
-  const { scene, gen, chunks, landforms, player, builder, map, hud, save } = game;
+  const { scene, gen, chunks, landforms, player, builder, map, hud, save, lights, underwater } = game;
   const sites = new DiveSites(gen, { keepOff: (x0: number, z0: number, x1: number, z1: number) => !!landforms.reaches(x0, z0, x1, z1) });
   const ground = (x: number, z: number) => gen.height(x, z) + (chunks.heightOffset ? chunks.heightOffset(x, z) : 0);
 
@@ -69,6 +72,16 @@ export function installDivesites(game: Game) {
     }
   }
 
+  // ── Nothing grows on it ───────────────────────────────────────────────────
+  // The weed and kelp that grow everywhere on the bed keep off a spot, so it
+  // can be seen. A square not looked over yet is asked for, and the weed waits.
+  underwater.keepClear((x: number, z: number) => {
+    const [i, j] = DiveSites.square(x, z);
+    const s = known(i, j);
+    if (s === undefined) return undefined;
+    return !!s && Math.hypot(x - s.x, z - s.z) < clearRadius(s);
+  });
+
   // ── Standing them up and taking them down ─────────────────────────────────
   // What they're made of comes when the first is about to be stood up.
   const look = lazy(() => import('./look.js'));
@@ -91,11 +104,13 @@ export function installDivesites(game: Game) {
     built.object.position.set(s.x, s.bed, s.z);
     built.buoy.object.position.copy(buoyAt(s));
     scene.add(built.object, built.buoy.object);
-    shown.set(s.id, { spot: s, ...built });
+    const light = lights.add(scene, { x: s.x, y: s.bed + GLOW.height, z: s.z, color: GLOW.color, power: GLOW.power, range: GLOW.range, decay: GLOW.decay, shadow: false });
+    shown.set(s.id, { spot: s, light, ...built });
     return true;
   }
   function hide(e: any) {
     scene.remove(e.object, e.buoy.object);
+    lights.remove(e.light);
     look.loaded?.disposeSpot(e);
     shown.delete(e.spot.id);
   }
