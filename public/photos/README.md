@@ -10,6 +10,7 @@ This list is written by the same tool.
 | `asphalt_02` | Asphalt 02 | Rob Tuytel | 3 × 3 m | https://polyhaven.com/a/asphalt_02 |
 | `bark_brown_01` | Bark Brown 01 | Rob Tuytel | 1 × 1 m | https://polyhaven.com/a/bark_brown_01 |
 | `bark_brown_02` | Bark Brown 02 | Rob Tuytel | 1 × 1 m | https://polyhaven.com/a/bark_brown_02 |
+| `bark_willow_02` | Bark Willow 02 | Charlotte Baglioni | 2.15 × 2.15 m | https://polyhaven.com/a/bark_willow_02 |
 | `brick_pavement_04` | Brick Pavement 04 | Charlotte Baglioni | 2 × 2 m | https://polyhaven.com/a/brick_pavement_04 |
 | `brick_wall_006` | Brick Wall 006 | Jan Burghardt | 3 × 3 m | https://polyhaven.com/a/brick_wall_006 |
 | `brown_leather` | Brown Leather | Rob Tuytel | 0.4 × 0.4 m | https://polyhaven.com/a/brown_leather |

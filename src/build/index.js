@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { CONFIG } from '../config.js';
 import { growRect } from '../core/geom.js';
 import { createVegetationMaterial, createVegetationDepthMaterial } from '../world/materials.js';
-import { createBuildingMaterial } from './surfaces.js';
+import { createBuildingMaterial, cabinPhotos } from './surfaces.js';
 import { TREE_KINDS } from '../world/flora.js';
 import { Builder } from './builder.js';
 import { TerrainEdits, terrainSave } from './terrainEdits.js';
@@ -38,7 +38,7 @@ export const after = ['render', 'ui', 'world', 'player', 'audio'];
 export function installBuild(game) {
   const { scene, camera, gen, chunks, grass, solids, player, input, hud, sound, commands, save } = game;
 
-  const wood = createBuildingMaterial(); // what each piece is made of, drawn (surfaces.js)
+  const wood = createBuildingMaterial({ photos: cabinPhotos() }); // what each piece is made of, drawn (surfaces.js)
   const materials = { wood, still: createVegetationMaterial({ sway: false }), stillShadow: createVegetationDepthMaterial({ sway: false }) };
 
   // ── What has been changed about the world ─────────────────────────────────
