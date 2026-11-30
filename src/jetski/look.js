@@ -93,14 +93,16 @@ export function buildRental({ site, ground }) {
   for (let z = DOCK.from, n = 0; z < len; z += 0.3, n++) {
     const z1 = Math.min(len, z + 0.27);
     const c = PAL.plank[n % 3];
-    // (the planks run across the dock, a gap between each; the dock's landward end is a ramp up from the bank)
-    const y = z < 0 ? Math.max(g(0, z) + 0.05, top - (top - (g(0, DOCK.from) + 0.05)) * ((0 - z) / (0 - DOCK.from))) : top;
-    const y1 = z1 < 0 ? Math.max(g(0, z1) + 0.05, top - (top - (g(0, DOCK.from) + 0.05)) * ((0 - z1) / (0 - DOCK.from))) : top;
-    k.quad([-hw, y, z], [hw, y, z], [hw, y1, z1], [-hw, y1, z1], [0, 1, 0], c);
     if (z >= 0) {
-      k.quad([hw, y, z], [hw, y - 0.07, z], [hw, y - 0.07, z1], [hw, y, z1], [1, 0, 0], c.clone().multiplyScalar(0.8));
-      k.quad([-hw, y, z1], [-hw, y - 0.07, z1], [-hw, y - 0.07, z], [-hw, y, z], [-1, 0, 0], c.clone().multiplyScalar(0.8));
+      // (a board across the dock: a box, so every face is wound to face out)
+      k.box(-hw, top - 0.07, z, hw, top, z1, c, 'y-');
+      continue;
     }
+    // the landward end is a ramp up from the bank, its boards sloping (wound anticlockwise from above)
+    const up = (zz) => Math.max(g(0, zz) + 0.05, top - (top - (g(0, DOCK.from) + 0.05)) * ((0 - zz) / (0 - DOCK.from)));
+    const y = up(z);
+    const y1 = up(z1);
+    k.quad([-hw, y, z], [-hw, y1, z1], [hw, y1, z1], [hw, y, z], [0, 1, 0], c);
   }
   // the posts, down into the bed, and a rail of line along the open side
   for (let z = 0; z <= len + 0.01; z += POST_EVERY) {
