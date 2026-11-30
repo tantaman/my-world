@@ -22,6 +22,7 @@
     "dc": "node --max-old-space-size=8000 tools/dc.mjs",
     "metro": "node tools/metro.mjs",
     "photos": "node tools/photos.mjs",
+    "models": "node tools/models.mjs",
     "look": "node tools/look.mjs",
     "earth": "node --max-old-space-size=8000 tools/earth.mjs",
     "typecheck": "tsc --noEmit",

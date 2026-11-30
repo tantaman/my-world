@@ -117,7 +117,7 @@ for (const [kind, salt] of [['wreck', false], ['timber', false], ['pilings', fal
     assert.ok(box.max.x - box.min.x < 40 && box.max.z - box.min.z < 40, 'under 40 m across');
     assert.ok(box.min.y > -3, `nothing far under the bed (${box.min.y.toFixed(1)})`);
     // and the buoy over it is made too
-    assert.ok(built.buoy.object.geometry.attributes.position.count > 30);
+    assert.ok(built.buoy.object.children[0].geometry.attributes.position.count > 30);
     disposeSpot(built);
   });
 }

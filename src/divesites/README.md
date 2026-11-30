@@ -46,7 +46,15 @@ square any of which is within reach of a real place brought in from a photo
 is pinned in `test/golden/divesites-*.json`: a spot's id is in your save once
 you've dived it or are tracking it.
 
-A spot changes nothing the seed grows. It's made in code (`look.js`): every
+A spot changes nothing the seed grows. Where code can't make a thing look
+real it's a scanned CC0 model from Poly Haven (`public/models/`, fetched by
+`npm run models`: [src/render/models.ts](../render/models.ts)): a wooden
+merchantman for the sea wreck (on her side, sails gone, in 11 m of water or
+more), cannon, casks, crates, jars, a marble bust, rock outcrops, tree stumps,
+and a navigation buoy under the dive flag. About 28 MB, fetched a spot at a
+time as you come near (a spot waits up to 8 s for them, then is built from the
+code's own stand-ins, which are also what the tests see). The rest is made in
+code (`look.js`): every
 piece coloured in its vertices with silt on what faces up and growth in
 patches (green in a lake, brown in the sea), each piece set at the height of
 the bed under it so it sits on a slope. It's built, one a frame, as you come
@@ -65,5 +73,5 @@ world.divesites.sites.cell(i, j)  // the spot in a square, or null
 ```
 index.ts    plugs it into the game: the spots on the map, stood up as you come near, the buoys, your dives saved
 sites.js    where the spots are, grown from the seed, and what each is
-look.js     what each is made of, and the buoy (fetched when the first is stood up)
+look.js     what each is made of: code-made pieces dressed in photographs, and the models; and the buoy (fetched when the first is stood up)
 ```

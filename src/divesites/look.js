@@ -21,6 +21,7 @@
 import * as THREE from 'three';
 import { mulberry32, createSimplex2, lerp, clamp } from '../noise.js';
 import { photo, photosOn, PHOTO_GLSL } from '../render/photos.ts';
+import { model, fitModel, tint } from '../render/models.ts';
 
 const _p = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -96,6 +97,61 @@ class Soup {
     }
     return out;
   }
+}
+
+// ── Models ───────────────────────────────────────────────────────────────────
+// Real things, where code can't make them look real (render/models.ts). Each
+// is fetched when first wanted; until then, and in Node, the code's own
+// stand-in is what is built. A spot's builder says which it uses (`needs`),
+// so that the game can have them all in hand before it stands the spot up.
+export const MODELS = {
+  ship: model('dutch_ship_medium'), // a wooden merchantman, 69 k triangles, 8.7 MB
+  cannon: model('cannon_01'),
+  barrel: model('barrel_03'),
+  barrelOld: model('Barrel_01'),
+  crate: model('wooden_crate_01'),
+  pot: model('ceramic_pot'),
+  vase: model('antique_ceramic_vase_01'),
+  rock: model('rock_09'), // a mossy outcrop
+  stump: model('tree_stump_01'),
+  bust: model('marble_bust_01'),
+  buoy: model('ocean_buoy'),
+};
+
+const SHIP_DEPTH = 11; // m of water the wooden ship needs: its masts reach 18 m, lying on her side
+
+const _bx = new THREE.Box3();
+// Set a fitted model down so the lowest of it is `bury` m under `ground`.
+function settle(obj, ground, bury = 0.05) {
+  obj.updateMatrixWorld(true);
+  _bx.setFromObject(obj);
+  obj.position.y += ground - _bx.min.y - bury;
+}
+// A model, fitted to `fit` ({ length } or { height }), tinted the colour of
+// the water it lies in, turned, and set on the bed at (x, z): or false if it
+// isn't here (the stand-in is built instead).
+function put(parts, handle, fit, x, z, rel, { turn = [0, 0, 0], colour = 0x8a9070, bury = 0.05, hide } = {}) {
+  const scene = handle.want();
+  if (!scene) return false;
+  const f = fitModel(scene, fit);
+  tint(f, colour, hide);
+  f.rotation.set(turn[0], turn[1], turn[2], 'YXZ');
+  f.position.set(x, 0, z);
+  settle(f, rel(x, z), bury);
+  parts.add(f);
+  return true;
+}
+
+// The models a spot is built from (so the game can have them in hand before
+// it stands the spot up: until it has, the stand-ins in code would be built).
+export function needs(spot) {
+  const list = [MODELS.buoy];
+  if (spot.kind === 'wreck') list.push(...(spot.salt && spot.depth >= SHIP_DEPTH ? [MODELS.ship, MODELS.cannon, MODELS.barrelOld, MODELS.crate, MODELS.pot] : [MODELS.barrel, MODELS.crate]));
+  if (spot.kind === 'timber') list.push(MODELS.stump);
+  if (spot.kind === 'pilings') list.push(MODELS.barrel, MODELS.barrelOld, MODELS.crate);
+  if (spot.kind === 'reef') list.push(MODELS.rock);
+  if (spot.kind === 'ruins') list.push(MODELS.pot, MODELS.vase, MODELS.bust);
+  return list;
 }
 
 // ── Colour ───────────────────────────────────────────────────────────────────
@@ -195,8 +251,23 @@ function hullGeometry({ len, beam, depth, bow, stern, plank }) {
 }
 
 // ── The wreck ────────────────────────────────────────────────────────────────
-function wreck(spot, rng, rel, soup) {
+// A wooden merchantman on her side: sails gone, masts lying nearly flat, ribs
+// of the hull furred with growth; cannon, casks and cargo about her.
+function shipWreck(spot, rng, rel, parts) {
+  const ship = fitModel(MODELS.ship.want(), { length: 26 });
+  tint(ship, 0x8f8a6a, (m) => /sails/.test(m.name));
+  ship.rotation.z = (rng() < 0.5 ? -1 : 1) * lerp(0.95, 1.25, rng());
+  settle(ship, Math.min(rel(0, -9), rel(0, 0), rel(0, 9)), 0.8);
+  parts.add(ship);
+  for (const [x, z] of [[4.5, 3], [-5, -2]]) put(parts, MODELS.cannon, { length: 2.3 }, x, z, rel, { turn: [0, rng() * 6, (rng() - 0.5) * 0.3], colour: 0x8a8a78 });
+  for (let i = 0; i < 3; i++) put(parts, MODELS.barrelOld, { height: 0.88 }, (rng() - 0.5) * 12, (rng() - 0.5) * 8 - 7, rel, { turn: [rng() < 0.5 ? 0 : Math.PI / 2, rng() * 6, 0], colour: 0x5e6650 });
+  for (let i = 0; i < 2; i++) put(parts, MODELS.crate, { length: 0.9 }, (rng() - 0.5) * 10, 7 + rng() * 3, rel, { turn: [0, rng() * 6, (rng() - 0.5) * 0.4], colour: 0x5e6650 });
+  for (let i = 0; i < 3; i++) put(parts, MODELS.pot, { length: 0.6 }, 5 + (rng() - 0.5) * 6, -5 + (rng() - 0.5) * 4, rel, { turn: [0, rng() * 6, rng() < 0.5 ? Math.PI / 2 : 0], colour: 0x9aa088 });
+}
+
+function wreck(spot, rng, rel, soup, parts) {
   const salt = spot.salt;
+  if (salt && spot.depth >= SHIP_DEPTH && MODELS.ship.want()) return shipWreck(spot, rng, rel, parts);
   const S = salt
     ? { len: 26, beam: 6.4, depth: 3.1, bow: 0.5, stern: 0.25, hull: 0x6b4a34, rib: 0x5a3f2c, deck: 0x6b5a45, fit: 0x7a4d33 }
     : { len: 7.5, beam: 2.1, depth: 0.95, bow: 0.3, stern: 0.15, hull: 0x6f5b43, rib: 0x5d4a37, deck: 0x7a6a50, fit: 0x4a4a45 };
@@ -252,10 +323,13 @@ function wreck(spot, rng, rel, soup) {
     soup.add(box(1.5, 0.07, 0.4), deckC, { at: [0, 0.55, -0.1] });
   }
   soup.loose();
+  // what went down with her
+  put(parts, MODELS.barrel, { height: 0.9 }, S.beam * 0.9, 1.5, rel, { turn: [rng() < 0.5 ? 0 : Math.PI / 2, rng() * 6, 0], colour: 0x5e6650 });
+  put(parts, MODELS.crate, { length: 0.8 }, -S.beam, -2.5, rel, { turn: [0, rng() * 6, (rng() - 0.5) * 0.4], colour: 0x5e6650 });
 }
 
 // ── A drowned stand of timber ────────────────────────────────────────────────
-function timber(spot, rng, rel, soup) {
+function timber(spot, rng, rel, soup, parts) {
   const salt = false;
   soup.on('bark');
   const n = 16 + Math.floor(rng() * 8);
@@ -281,6 +355,12 @@ function timber(spot, rng, rel, soup) {
       soup.add(cyl(0.07, 0.04, 1.1, 5), color, { at: [x + Math.cos(side) * r0, y + hy, z + Math.sin(side) * r0], turn: [Math.cos(side) * 1.1, 0, -Math.sin(side) * 1.1] });
     }
   }
+  // stumps of the ones that were cut, root-balls and all
+  for (let i = 0; i < 3; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = Math.sqrt(rng()) * spread;
+    put(parts, MODELS.stump, { length: lerp(1.2, 2.2, rng()) }, Math.cos(a) * r, Math.sin(a) * r, rel, { turn: [0, rng() * 6, 0], colour: 0x8f9275, bury: 0.15 });
+  }
   // and the ones that came down
   for (let i = 0; i < 4; i++) {
     const a = rng() * Math.PI * 2;
@@ -294,7 +374,7 @@ function timber(spot, rng, rel, soup) {
 }
 
 // ── The pilings of a wharf ───────────────────────────────────────────────────
-function pilings(spot, rng, rel, soup) {
+function pilings(spot, rng, rel, soup, parts) {
   const salt = false;
   soup.on('wood');
   const rows = 2;
@@ -330,13 +410,14 @@ function pilings(spot, rng, rel, soup) {
   for (let i = 0; i < 3; i++) {
     const x = (rng() - 0.5) * 7;
     const z = (rng() - 0.5) * 12;
+    if (put(parts, i % 2 ? MODELS.barrel : MODELS.barrelOld, { height: 0.9 }, x, z, rel, { turn: [rng() < 0.5 ? 0 : Math.PI / 2, rng() * 6, 0], colour: 0x5e6650 })) continue;
     soup.add(cyl(0.34, 0.34, 0.85, 9), weathered(0x6a4a2c, salt, rng, { growth: 0.5 }), { at: [x, rel(x, z) + 0.4, z], turn: [rng() < 0.5 ? 0 : Math.PI / 2, rng() * 3, 0] });
   }
-  soup.add(box(0.9, 0.6, 0.6), wood(), { at: [1.6, rel(1.6, -1) + 0.28, -1], turn: [0, 0.5, 0.15] });
+  if (!put(parts, MODELS.crate, { length: 0.9 }, 1.6, -1, rel, { turn: [0, 0.5, 0.15], colour: 0x5e6650 })) soup.add(box(0.9, 0.6, 0.6), wood(), { at: [1.6, rel(1.6, -1) + 0.28, -1], turn: [0, 0.5, 0.15] });
 }
 
 // ── A rock reef ──────────────────────────────────────────────────────────────
-function reef(spot, rng, rel, soup) {
+function reef(spot, rng, rel, soup, parts) {
   const salt = true;
   soup.on('rock');
   const stone = () => encrusted(rng() < 0.5 ? 0x5e5a52 : 0x6a625a, rng);
@@ -362,6 +443,13 @@ function reef(spot, rng, rel, soup) {
     const z = Math.sin(a) * r;
     const rad = lerp(0.5, 1.5, rng());
     soup.add(rock(rad, rng, 0.3, 0.7), stone(), { at: [x, rel(x, z) + rad * 0.2, z] });
+  }
+  // scanned rock about the foot, in the warm colours of what grows on it
+  const warm = [0xa89c90, 0xaa9f8c, 0x9c9690, 0xa8a088];
+  for (let i = 0; i < 8; i++) {
+    const a = rng() * Math.PI * 2;
+    const r = lerp(3, 11, rng());
+    put(parts, MODELS.rock, { length: lerp(2, 5, rng()) }, Math.cos(a) * r, Math.sin(a) * r, rel, { turn: [0, rng() * 6, 0], colour: warm[i % 4], bury: 0.2 });
   }
   soup.on('plain');
   // growth: where on a pinnacle's flank it takes hold, everything the
@@ -399,7 +487,7 @@ function reef(spot, rng, rel, soup) {
 }
 
 // ── Ruins ────────────────────────────────────────────────────────────────────
-function ruins(spot, rng, rel, soup) {
+function ruins(spot, rng, rel, soup, parts) {
   const salt = true;
   soup.on('stone');
   const stone = () => weathered(rng() < 0.5 ? 0x8a8068 : 0x7a7664, salt, rng, { growth: 0.5, silt: 0.55, patch: 1.0 });
@@ -447,10 +535,16 @@ function ruins(spot, rng, rel, soup) {
     const x = 3 + (rng() - 0.5) * 6;
     const z = 4 + (rng() - 0.5) * 4;
     const tip = rng() < 0.5 ? Math.PI / 2 : (rng() - 0.5) * 0.2;
+    if (put(parts, i % 2 ? MODELS.pot : MODELS.vase, { length: 0.7 }, x, z, rel, { turn: [0, rng() * 6, tip], colour: 0x9aa088 })) continue;
     const at = [x, rel(x, z) + (tip > 1 ? 0.3 : 0.5), z];
     soup.add(cyl(0.3, 0.34, 0.55, 9), clay(), { at, turn: [0, rng() * 3, tip] });
     soup.add(cyl(0.34, 0.12, 0.55, 9), clay(), { at: [at[0] + (tip > 1 ? 0.55 : 0), at[1] + (tip > 1 ? 0 : 0.5), at[2]], turn: [0, 0, tip] });
   }
+}
+
+// ...and a bust that fell from somewhere, on its side in the silt
+function bust(spot, rng, rel, parts) {
+  put(parts, MODELS.bust, { height: 0.9 }, -2.5, 2.5, rel, { turn: [1.35, rng() * 6, 0], colour: 0xa8aa98, bury: 0.12 });
 }
 
 const BUILD = { wreck, timber, pilings, reef, ruins };
@@ -573,14 +667,16 @@ function surfaceMaterial(surface) {
 // The buoy over a spot: a float and a pole, with the diver-down flag (red,
 // with a white stripe from the hoist to the corner of the fly) on it, to be
 // seen from the shore. Built with its foot at the origin.
-function makeBuoy() {
+function makeBuoy(withFloat) {
   const soup = new Soup();
   soup.on('plain');
   const orange = colour(0xe0521b, () => 0.5, 0);
   const white = colour(0xf1ece0, () => 0.5, 0);
   const red = colour(0xc4201c, () => 0.5, 0);
-  soup.add(cyl(0.34, 0.34, 0.5, 12), orange, { at: [0, 0.05, 0] });
-  soup.add(cyl(0.34, 0.1, 0.25, 12), white, { at: [0, 0.4, 0] });
+  if (withFloat) {
+    soup.add(cyl(0.34, 0.34, 0.5, 12), orange, { at: [0, 0.05, 0] });
+    soup.add(cyl(0.34, 0.1, 0.25, 12), white, { at: [0, 0.4, 0] });
+  }
   soup.add(cyl(0.03, 0.03, 2.2, 5), white, { at: [0, 1.5, 0] });
   // the flag: two triangles, red and white, at the top of the pole
   const tri = (pts, color) => {
@@ -610,19 +706,35 @@ export function buildSpot(spot, bedAt) {
   const c = Math.cos(spot.yaw);
   const n = Math.sin(spot.yaw);
   const rel = (lx, lz) => bedAt((lx * c + lz * n) * spot.size, (-lx * n + lz * c) * spot.size) / spot.size;
-  BUILD[spot.kind](spot, rng, rel, soup);
   const object = new THREE.Group();
   const inner = new THREE.Group();
-  for (const [surface, geo] of Object.entries(soup.build())) inner.add(new THREE.Mesh(geo, surfaceMaterial(surface)));
+  BUILD[spot.kind](spot, rng, rel, soup, inner);
+  if (spot.kind === 'ruins') bust(spot, rng, rel, inner);
+  for (const [surface, geo] of Object.entries(soup.build())) {
+    const mesh = new THREE.Mesh(geo, surfaceMaterial(surface));
+    mesh.userData.own = true; // (what's made here is let go of; a model's is shared)
+    inner.add(mesh);
+  }
   inner.rotation.y = spot.yaw;
   inner.scale.setScalar(spot.size);
   object.add(inner);
-  const buoyObject = new THREE.Mesh(makeBuoy(), surfaceMaterial('plain'));
+  // the buoy: a real navigation buoy if it's here (the flag on a pole from
+  // its top), else a float made in code
+  const buoyObject = new THREE.Group();
+  const flag = new THREE.Mesh(makeBuoy(!MODELS.buoy.want()), surfaceMaterial('plain'));
+  flag.userData.own = true;
+  const real = MODELS.buoy.want();
+  if (real) {
+    const b = fitModel(real, { height: 1.7 });
+    b.position.y = -0.45; // (its foot is under the water)
+    buoyObject.add(b);
+    flag.position.y = 1.25;
+  }
+  buoyObject.add(flag);
   return { object, buoy: { object: buoyObject, y: 0 } };
 }
 
 // Let go of what a built spot holds (the shared materials stay).
 export function disposeSpot(built) {
-  built.object.traverse((o) => o.isMesh && o.geometry.dispose());
-  built.buoy.object.geometry.dispose();
+  for (const root of [built.object, built.buoy.object]) root.traverse((o) => o.isMesh && o.userData.own && o.geometry.dispose());
 }

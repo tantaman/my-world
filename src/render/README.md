@@ -1,8 +1,11 @@
 # How the look works
 
-Everything is generated in code, but for photographs of real surfaces: CC0
+Everything is generated in code, but for photographs of real surfaces (CC0
 scans of real ground, laid over the colours the code gives it as their fine
-detail (below). There are no model files.
+detail, below) and, where code can't make a thing look real, a CC0 model
+(`models.ts`: a ship, a barrel, a boulder), fetched when it's first wanted.
+Models are for the few things that need them, never for the land, the sky or
+what the code already draws well; and there is still no audio file.
 
 The picture aims to look like a photograph of a real place: light in real
 units of brightness, things the colour they really are, and a camera's (or an

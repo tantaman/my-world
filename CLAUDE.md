@@ -1,11 +1,13 @@
 # my-world
 
 An open-world forest in three.js, with building, wildlife, water and shared
-saved worlds. Everything is made in code: models, sound, the land, the sky.
-The one thing that isn't is photographs of real surfaces (CC0 scans, in
-`public/photos/`), which give the code's colours the clutter and lumps of
-real ground, bark and stone (`src/render/photos.ts`). No model or audio
-files. README.md describes the game; its "How it's put together" section is
+saved worlds. Almost everything is made in code: the land, the sky, sound,
+most models. Two things aren't, both CC0 from Poly Haven and fetched by a
+tool, never by hand: photographs of real surfaces (`public/photos/`), which
+give the code's colours the clutter and lumps of real ground, bark and stone
+(`src/render/photos.ts`); and a few 3D models (`public/models/`), for what
+code can't make look real: a ship, a barrel, a boulder (`src/render/models.ts`).
+No audio files. README.md describes the game; its "How it's put together" section is
 the architecture, and is worth reading before adding anything.
 
 ## Commands
@@ -24,6 +26,7 @@ npm run zoo          # the National Zoo on its real ground, into src/zoo/ (fetch
 npm run dc           # Washington, DC round it, into src/washington/ (fetches DC's roofs, streets, street trees)
 npm run metro        # Washington's Metro, into src/metro/ (fetches OSM's lines, DC's Metro entrances)
 npm run photos       # the photographs of surfaces that src/ asks for, into public/photos/ (fetches Poly Haven)
+npm run models       # the 3D models that src/ asks for, into public/models/ (fetches Poly Haven, CC0 only)
 npm run look -- mount-storm-king   # the game beside a hike's photo, measured (needs `npm run build`)
 ```
 
@@ -231,6 +234,27 @@ don't edit the same lines:
 - Values put into or taken out of the element record must be copies
   (`own()` in `save/regions.js` does this for domains that go through the
   registry).
+
+## Models
+
+A model is for something that has to look real and that code can't make so
+(`model('dutch_ship_medium')`, `src/render/models.ts`), and never for what a
+country's code already draws: the land, plants, water, sky. Rules:
+
+- CC0 only, from Poly Haven by default, fetched by `npm run models` at 1k and
+  committed under `public/models/<id>/` with the credits it writes. Never put
+  a model file there by hand or from another source without its licence
+  being CC0 and saying so in the commit.
+- Asked for by a literal `model('id')` call, so the tool finds it. It is
+  fetched at the first moment it's wanted (`.want()`, as `core/lazy.ts`), not
+  with the page: nothing about a model may make the first load longer.
+- Keep a code-made stand-in where it can be had: `want()` is `null` until it's
+  here, and in the tests (Node) always. Say what a model costs in its feature's
+  README (megabytes, triangles); a few tens of thousands of triangles is
+  plenty, and one model is shared by every instance (`clone(true)`).
+- Fit it to the world, don't trust it: measure its box and set its size in
+  metres (`fitModel`), and put the colour of the place on it (a tint) where it
+  stands in the sea or a lake.
 
 ## The look, against photographs
 
