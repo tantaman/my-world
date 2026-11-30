@@ -29,10 +29,17 @@ export default async function ({ page, step, key, frames, shot }) {
     assert.match(dock.prompt, /F get on the jet ski/, `the prompt offers the ski (${dock.prompt})`);
     await shot('dock');
     // and back over the shoulder at the shack
-    await page.evaluate(() => world.look(world.player.yaw + Math.PI, 0.12));
+    await page.evaluate((s) => {
+      // (the shack stands behind the bank, to the left of the dock)
+      const c = Math.cos(s.yaw);
+      const n = Math.sin(s.yaw);
+      const x = s.x - 6.2 * c - 6 * n;
+      const z = s.z + 6.2 * n - 6 * c;
+      world.look(Math.atan2(x - world.player.pos.x, z - world.player.pos.z), 0.1);
+    }, at);
     await frames(10);
     await shot('shack');
-    await page.evaluate(() => world.look(world.player.yaw + Math.PI, 0.12));
+    await page.evaluate((s) => world.look(s.yaw, 0.1), at);
     await frames(5);
     return { id: at.id, water: at.water, open: at.open };
   });
