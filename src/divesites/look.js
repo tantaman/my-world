@@ -20,6 +20,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, createSimplex2, lerp, clamp } from '../noise.js';
+import { photo, photosOn, PHOTO_GLSL } from '../render/photos.ts';
 
 const _p = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -38,12 +39,14 @@ const hex = (h) => new THREE.Color(h);
 // bed, with what is on it.
 class Soup {
   constructor() {
-    this.pos = [];
-    this.nor = [];
-    this.col = [];
-    this.idx = [];
-    this.count = 0;
+    this.layers = {}; // surface -> { pos, nor, col, idx, count }
+    this.surface = 'wood';
     this.frame = new THREE.Matrix4();
+  }
+
+  // What is added from here on is of this surface (SURFACES).
+  on(surface) {
+    this.surface = surface;
   }
 
   // geo, put at (x, y, z), turned (x, y, z radians) and scaled; color(p, n)
@@ -54,18 +57,19 @@ class Soup {
     const nor = geo.attributes.normal;
     const whole = new THREE.Matrix4().multiplyMatrices(this.frame, _m);
     const nm = new THREE.Matrix3().getNormalMatrix(whole);
-    const base = this.count;
+    const L = (this.layers[this.surface] ??= { pos: [], nor: [], col: [], idx: [], count: 0 });
+    const base = L.count;
     for (let i = 0; i < pos.count; i++) {
       _p.fromBufferAttribute(pos, i).applyMatrix4(whole);
       _n.fromBufferAttribute(nor, i).applyMatrix3(nm).normalize();
       const c = color(_p, _n);
-      this.pos.push(_p.x, _p.y, _p.z);
-      this.nor.push(_n.x, _n.y, _n.z);
-      this.col.push(c.r, c.g, c.b);
-      this.count++;
+      L.pos.push(_p.x, _p.y, _p.z);
+      L.nor.push(_n.x, _n.y, _n.z);
+      L.col.push(c.r, c.g, c.b);
+      L.count++;
     }
-    if (geo.index) for (let i = 0; i < geo.index.count; i++) this.idx.push(base + geo.index.getX(i));
-    else for (let i = 0; i < pos.count; i++) this.idx.push(base + i);
+    if (geo.index) for (let i = 0; i < geo.index.count; i++) L.idx.push(base + geo.index.getX(i));
+    else for (let i = 0; i < pos.count; i++) L.idx.push(base + i);
     geo.dispose();
   }
 
@@ -78,14 +82,19 @@ class Soup {
     this.frame.identity();
   }
 
+  // -> { surface: BufferGeometry }, one for each surface used.
   build() {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setIndex(this.idx);
-    g.computeBoundingSphere();
-    return g;
+    const out = {};
+    for (const [surface, L] of Object.entries(this.layers)) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(L.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(L.nor, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(L.col, 3));
+      g.setIndex(L.idx);
+      g.computeBoundingSphere();
+      out[surface] = g;
+    }
+    return out;
   }
 }
 
@@ -108,6 +117,21 @@ function weathered(base, salt, rng, { silt = 0.4, growth = 0.35, patch = 1.3 } =
     return _c;
   };
 }
+// Rock under the sea, crusted: coralline pink, orange and yellow sponge,
+// white tunicates, in patches, thicker on the sides than the tops.
+const CRUST = [hex(0x9a4a68), hex(0xb8742e), hex(0xbfa044), hex(0xcfcbbb)];
+function encrusted(base, rng) {
+  const rock = weathered(base, true, rng, { growth: 0.5, silt: 0.5, patch: 0.9 });
+  const off = rng() * 50;
+  return (p, n) => {
+    const c = rock(p, n);
+    const a = _g(p.x * 0.9 + off, p.z * 0.9 + p.y * 0.9);
+    const k = _g(p.x * 0.35 + off, p.y * 0.35 + p.z * 0.35 + 9) * 0.5 + 0.5;
+    const t = clamp((a - 0.05) * 2.6, 0, 1) * (1 - clamp(n.y, 0, 1) * 0.6);
+    return c.lerp(CRUST[Math.min(3, Math.floor(k * 4))], t * 0.5);
+  };
+}
+
 // One colour, with a little noise in it.
 function colour(h, rng, jitter = 0.06) {
   const b = hex(h);
@@ -122,12 +146,13 @@ const ball = (r, d = 1) => new THREE.IcosahedronGeometry(r, d);
 
 // A lumpy rock: an icosphere with its vertices pushed about by noise.
 function rock(r, rng, lumps = 0.35, stretch = 1) {
-  const g = new THREE.IcosahedronGeometry(r, 2);
+  const g = new THREE.IcosahedronGeometry(r, 4);
   const pos = g.attributes.position;
   const seed = rng() * 100;
   for (let i = 0; i < pos.count; i++) {
     _p.fromBufferAttribute(pos, i);
-    const k = 1 + lumps * _g(_p.x * 0.7 + seed, _p.z * 0.7 + _p.y * 0.5);
+    const q = 0.7 / Math.max(r, 1) * 2;
+    const k = 1 + lumps * (0.7 * _g(_p.x * q + seed, _p.z * q + _p.y * q * 0.7) + 0.3 * _g(_p.x * q * 3 + seed, _p.z * q * 3 + _p.y * q * 2));
     pos.setXYZ(i, _p.x * k, _p.y * k * stretch, _p.z * k);
   }
   g.computeVertexNormals();
@@ -188,6 +213,7 @@ function wreck(spot, rng, rel, soup) {
   const lo = Math.min(end(0), end(0.5), end(1));
   const pitch = Math.atan2(end(1) - end(0), S.len) * 0.7;
   soup.hold([0, lo - (salt ? 0.5 : 0.2), 0], [-pitch, 0, heel]);
+  soup.on(salt ? 'rust' : 'wood'); // (a coaster is steel, a launch is planked)
 
   soup.add(geo, hullC);
   soup.add(box(0.3, 0.3, S.len * 0.96), ribC, { at: [0, 0.05, 0] }); // the keel
@@ -217,8 +243,10 @@ function wreck(spot, rng, rel, soup) {
   } else {
     // a little launch: its engine and shaft, the posts of a canopy and what
     // is left of the roof, a thwart
+    soup.on('rust');
     soup.add(box(0.75, 0.55, 0.9), fitC, { at: [0, 0.4, -1.2] });
     soup.add(cyl(0.05, 0.05, 2.2, 6), fitC, { at: [0, 0.2, -2.3], turn: [Math.PI / 2 - 0.1, 0, 0] });
+    soup.on('wood');
     for (const [x, z] of [[-0.8, 0.5], [0.8, 0.5], [-0.8, 2.2], [0.8, 2.2]]) soup.add(box(0.07, 1.4, 0.07), ribC, { at: [x, 0.9, z], turn: [(rng() - 0.5) * 0.12, 0, (rng() - 0.5) * 0.12] });
     soup.add(box(1.9, 0.07, 1.9), deckC, { at: [0.1, 1.55, 1.4], turn: [0.1, 0.1, 0.25] });
     soup.add(box(1.5, 0.07, 0.4), deckC, { at: [0, 0.55, -0.1] });
@@ -229,6 +257,7 @@ function wreck(spot, rng, rel, soup) {
 // ── A drowned stand of timber ────────────────────────────────────────────────
 function timber(spot, rng, rel, soup) {
   const salt = false;
+  soup.on('bark');
   const n = 16 + Math.floor(rng() * 8);
   const spread = 9;
   const trunk = (h) => weathered(rng() < 0.5 ? 0x6d6554 : 0x7a6c58, salt, rng, { growth: 0.5, silt: 0.6, patch: 0.8 });
@@ -267,10 +296,11 @@ function timber(spot, rng, rel, soup) {
 // ── The pilings of a wharf ───────────────────────────────────────────────────
 function pilings(spot, rng, rel, soup) {
   const salt = false;
+  soup.on('wood');
   const rows = 2;
   const per = 7;
   const gap = [2.2, 3.4]; // m between posts along, and between rows
-  const wood = () => weathered(0x4a4034, salt, rng, { growth: 0.5, silt: 0.5 });
+  const wood = () => weathered(0x6a5c48, salt, rng, { growth: 0.5, silt: 0.5 });
   const posts = [];
   for (let r = 0; r < rows; r++) {
     for (let k = 0; k < per; k++) {
@@ -308,7 +338,8 @@ function pilings(spot, rng, rel, soup) {
 // ── A rock reef ──────────────────────────────────────────────────────────────
 function reef(spot, rng, rel, soup) {
   const salt = true;
-  const stone = () => weathered(rng() < 0.5 ? 0x5e5a52 : 0x6a625a, salt, rng, { growth: 0.7, silt: 0.45, patch: 0.9 });
+  soup.on('rock');
+  const stone = () => encrusted(rng() < 0.5 ? 0x5e5a52 : 0x6a625a, rng);
   const pinnacles = 3 + Math.floor(rng() * 3);
   const heights = [];
   for (let i = 0; i < pinnacles; i++) {
@@ -332,11 +363,12 @@ function reef(spot, rng, rel, soup) {
     const rad = lerp(0.5, 1.5, rng());
     soup.add(rock(rad, rng, 0.3, 0.7), stone(), { at: [x, rel(x, z) + rad * 0.2, z] });
   }
+  soup.on('plain');
   // growth: where on a pinnacle's flank it takes hold, everything the
   // water's colours have on a reef
   const palette = [0xc9c4b4, 0xa8506a, 0xb87a3c, 0xc9a94a, 0x6e4a8a, 0x9a3a3a, 0x4a8076];
   for (const p of heights) {
-    const count = 40 + Math.floor(p.h * 9);
+    const count = 6 + Math.floor(p.h * 2);
     for (let i = 0; i < count; i++) {
       const a = rng() * Math.PI * 2;
       const t = rng();
@@ -369,6 +401,7 @@ function reef(spot, rng, rel, soup) {
 // ── Ruins ────────────────────────────────────────────────────────────────────
 function ruins(spot, rng, rel, soup) {
   const salt = true;
+  soup.on('stone');
   const stone = () => weathered(rng() < 0.5 ? 0x8a8068 : 0x7a7664, salt, rng, { growth: 0.5, silt: 0.55, patch: 1.0 });
   // a colonnade: columns in a row, some standing, some broken at a drum
   const n = 6;
@@ -408,6 +441,7 @@ function ruins(spot, rng, rel, soup) {
   soup.add(box(0.9, 4.2, 0.9), stone(), { at: [5.5, rel(5.5, -4) + 2.1 - 0.2, -4] });
   soup.add(box(2.8, 0.7, 0.9), stone(), { at: [7.2, rel(7.2, -3) + 0.4, -3], turn: [0.1, 0.3, 0.25] });
   // jars, dropped from a cargo
+  soup.on('plain');
   const clay = () => weathered(0x9a5a38, salt, rng, { growth: 0.45, silt: 0.5 });
   for (let i = 0; i < 6; i++) {
     const x = 3 + (rng() - 0.5) * 6;
@@ -421,15 +455,119 @@ function ruins(spot, rng, rel, soup) {
 
 const BUILD = { wreck, timber, pilings, reef, ruins };
 
-// The material every spot shares: vertex colours, lit like everything else.
-let MATERIAL = null;
-let BUOY_MATERIAL = null;
-function materials() {
-  if (!MATERIAL) {
-    MATERIAL = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true, side: THREE.DoubleSide });
-    BUOY_MATERIAL = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, side: THREE.DoubleSide });
+// ── Surfaces ─────────────────────────────────────────────────────────────────
+// Each is a photograph of the real thing under the code's own colours
+// (render/photos.ts): the photo says where the wood is grained and checked,
+// the steel pitted, the rock cracked, the stone worn; the vertices say what
+// colour it is after years under the water. Laid from three sides by the
+// surface's normal, in the spot's own coordinates, so a merged piece needs no
+// texture coordinates.
+//   photo   a function that asks for it (id, metres one covers), or null: only the vertex colour
+//   rough   roughness, which the photo's own roughness varies about
+//   bump    how far the photo's normal map tips the light
+const SURFACES = {
+  wood: { photo: () => photo('weathered_planks', 2), rough: 0.85, bump: 1.0 }, // planks gone grey and soft
+  bark: { photo: () => photo('bark_brown_02', 1), rough: 0.9, bump: 1.2 }, // a drowned trunk's
+  rock: { photo: () => photo('rock_boulder_cracked', 1.4), rough: 0.9, bump: 1.3 },
+  rust: { photo: () => photo('rust_coarse_01', 2.2), rough: 0.8, bump: 1.0 }, // iron and steel, scaled and pitted
+  stone: { photo: () => photo('coral_stone_wall', 2), rough: 0.9, bump: 1.1 }, // cut limestone, worn and encrusted
+  plain: { photo: null, rough: 0.7, bump: 0 },
+};
+
+const VERT_HEAD = /* glsl */ `
+varying vec3 vObj;
+varying vec3 vObjN;
+varying vec3 vAxX;
+varying vec3 vAxY;
+varying vec3 vAxZ;
+`;
+const VERT_BODY = /* glsl */ `
+vObj = position;
+vObjN = normalize(objectNormal);
+vAxX = normalize(normalMatrix * vec3(1.0, 0.0, 0.0));
+vAxY = normalize(normalMatrix * vec3(0.0, 1.0, 0.0));
+vAxZ = normalize(normalMatrix * vec3(0.0, 0.0, 1.0));
+`;
+const FRAG_HEAD = /* glsl */ `
+varying vec3 vObj;
+varying vec3 vObjN;
+varying vec3 vAxX;
+varying vec3 vAxY;
+varying vec3 vAxZ;
+uniform sampler2D uPhotoMap, uPhotoArm, uPhotoNormal;
+uniform float uPhotoMetres, uPhotoAmount, uSat, uBump, uRough;
+${PHOTO_GLSL}
+float wRough;
+vec3 wTilt;
+`;
+// (the same three-sided lookup as interstate/weathered.js, without its dirt)
+const FRAG_COLOUR = /* glsl */ `
+{
+  vec3 P = vObj;
+  vec3 Ng = normalize(vObjN);
+  vec3 wt = pow(abs(Ng), vec3(4.0));
+  wt /= (wt.x + wt.y + wt.z);
+  float sx = Ng.x < 0.0 ? -1.0 : 1.0;
+  float sy = Ng.y < 0.0 ? -1.0 : 1.0;
+  float sz = Ng.z < 0.0 ? -1.0 : 1.0;
+  vec2 uvX = vec2(-P.z * sx, P.y) / uPhotoMetres;
+  vec2 uvY = vec2(P.x, -P.z * sy) / uPhotoMetres;
+  vec2 uvZ = vec2(P.x * sz, P.y) / uPhotoMetres;
+  vec2 dxX = dFdx(uvX), dyX = dFdy(uvX);
+  vec2 dxY = dFdx(uvY), dyY = dFdy(uvY);
+  vec2 dxZ = dFdx(uvZ), dyZ = dFdy(uvZ);
+  vec3 detail = vec3(1.0);
+  float armG = 0.0;
+  wTilt = vec3(0.0);
+  if (uPhotoAmount > 0.0) {
+    vec3 shade = photoShade(uPhotoMap, uPhotoArm, uvX, dxX, dyX, uSat) * wt.x
+      + photoShade(uPhotoMap, uPhotoArm, uvY, dxY, dyY, uSat) * wt.y
+      + photoShade(uPhotoMap, uPhotoArm, uvZ, dxZ, dyZ, uSat) * wt.z;
+    detail = mix(vec3(1.0), shade, uPhotoAmount);
+    float armMean = textureLod(uPhotoArm, vec2(0.5), PHOTO_MEAN_LEVEL).g;
+    armG = (textureGrad(uPhotoArm, uvX, dxX, dyX).g * wt.x + textureGrad(uPhotoArm, uvY, dxY, dyY).g * wt.y
+      + textureGrad(uPhotoArm, uvZ, dxZ, dyZ).g * wt.z - armMean) * uPhotoAmount;
+    vec2 tX = photoTilt(uPhotoNormal, uvX, dxX, dyX);
+    vec2 tY = photoTilt(uPhotoNormal, uvY, dxY, dyY);
+    vec2 tZ = photoTilt(uPhotoNormal, uvZ, dxZ, dyZ);
+    wTilt = vec3(0.0, tX.y, -tX.x * sx) * wt.x + vec3(tY.x, 0.0, -tY.y * sy) * wt.y + vec3(tZ.x * sz, tZ.y, 0.0) * wt.z;
   }
-  return { body: MATERIAL, buoy: BUOY_MATERIAL };
+  diffuseColor.rgb *= detail;
+  wRough = clamp(uRough + armG, 0.06, 1.0);
+}
+`;
+
+const MATERIALS = new Map();
+function surfaceMaterial(surface) {
+  let mat = MATERIALS.get(surface);
+  if (mat) return mat;
+  const S = SURFACES[surface];
+  const p = S.photo && photosOn() ? S.photo() : null;
+  mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: S.rough, metalness: 0, side: THREE.DoubleSide });
+  const u = {
+    uPhotoMap: { value: p?.map ?? null },
+    uPhotoArm: { value: p?.arm ?? null },
+    uPhotoNormal: { value: p?.normal ?? null },
+    uPhotoMetres: { value: p?.metres ?? 1 },
+    uPhotoAmount: { value: p ? 1 : 0 },
+    uSat: { value: 0.35 }, // (some of the photo's own hue: rust is rust, the code says how much)
+    uBump: { value: p ? S.bump : 0 },
+    uRough: { value: S.rough },
+  };
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${VERT_HEAD}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${VERT_BODY}`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${FRAG_HEAD}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_COLOUR}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = wRough;')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (wTilt.x * vAxX + wTilt.y * vAxY + wTilt.z * vAxZ) * uBump);');
+  };
+  mat.customProgramCacheKey = () => `divesites-surface-${photosOn()}`;
+  MATERIALS.set(surface, mat);
+  return mat;
 }
 
 // The buoy over a spot: a float and a pole, with the diver-down flag (red,
@@ -437,6 +575,7 @@ function materials() {
 // seen from the shore. Built with its foot at the origin.
 function makeBuoy() {
   const soup = new Soup();
+  soup.on('plain');
   const orange = colour(0xe0521b, () => 0.5, 0);
   const white = colour(0xf1ece0, () => 0.5, 0);
   const red = colour(0xc4201c, () => 0.5, 0);
@@ -457,7 +596,7 @@ function makeBuoy() {
   tri([[W, y0, 0], [W, y0 + H, 0], [0.03, y0 + H, 0]], red);
   tri([[0.03, y0 + H * 0.5, 0.001], [W, y0 + H, 0.001], [W * 0.55, y0 + H, 0.001]], white);
   tri([[0.03, y0, 0.001], [W * 0.45, y0, 0.001], [W, y0 + H, 0.001]], white);
-  return soup.build();
+  return soup.build().plain;
 }
 
 // A spot, built. rel(x, z) -> m the bed is above the spot's middle, in the
@@ -472,17 +611,13 @@ export function buildSpot(spot, bedAt) {
   const n = Math.sin(spot.yaw);
   const rel = (lx, lz) => bedAt((lx * c + lz * n) * spot.size, (-lx * n + lz * c) * spot.size) / spot.size;
   BUILD[spot.kind](spot, rng, rel, soup);
-  const mats = materials();
   const object = new THREE.Group();
-  const body = new THREE.Mesh(soup.build(), mats.body);
-  body.castShadow = false;
-  body.receiveShadow = false;
   const inner = new THREE.Group();
-  inner.add(body);
+  for (const [surface, geo] of Object.entries(soup.build())) inner.add(new THREE.Mesh(geo, surfaceMaterial(surface)));
   inner.rotation.y = spot.yaw;
   inner.scale.setScalar(spot.size);
   object.add(inner);
-  const buoyObject = new THREE.Mesh(makeBuoy(), mats.buoy);
+  const buoyObject = new THREE.Mesh(makeBuoy(), surfaceMaterial('plain'));
   return { object, buoy: { object: buoyObject, y: 0 } };
 }
 

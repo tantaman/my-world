@@ -5,6 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { growWorld, LANDS } from '../src/world/lands.js';
 import { DiveSites, DIVE, NOTES } from '../src/divesites/sites.js';
 import { buildSpot, disposeSpot } from '../src/divesites/look.js';
@@ -95,15 +96,23 @@ for (const [kind, salt] of [['wreck', false], ['timber', false], ['pilings', fal
     const spot = { id: 'dive:0:0', kind, salt, yaw: 0.7, size: 1.1, seed: 12345, x: 0, z: 0, bed: -10, level: 0, depth: 10 };
     // a bed that slopes a little, so each piece has to find it
     const built = buildSpot(spot, (dx, dz) => dx * 0.04 + dz * 0.02);
-    const geo = built.object.children[0].children[0].geometry;
-    const pos = geo.attributes.position;
-    assert.ok(pos.count > 200, `${pos.count} vertices`);
-    const col = geo.attributes.color;
-    const box = geo.boundingBox ?? (geo.computeBoundingBox(), geo.boundingBox);
-    for (let i = 0; i < pos.count; i++) {
-      assert.ok(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i)), 'a finite point');
-      assert.ok(col.getX(i) >= 0 && col.getX(i) <= 1 && col.getY(i) >= 0 && col.getY(i) <= 1 && col.getZ(i) >= 0 && col.getZ(i) <= 1, 'a colour');
+    const meshes = built.object.children[0].children;
+    assert.ok(meshes.length >= 1);
+    const box = new THREE.Box3();
+    let verts = 0;
+    for (const m of meshes) {
+      const geo = m.geometry;
+      const pos = geo.attributes.position;
+      const col = geo.attributes.color;
+      verts += pos.count;
+      for (let i = 0; i < pos.count; i++) {
+        assert.ok(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i)), 'a finite point');
+        assert.ok(col.getX(i) >= 0 && col.getX(i) <= 1 && col.getY(i) >= 0 && col.getY(i) <= 1 && col.getZ(i) >= 0 && col.getZ(i) <= 1, 'a colour');
+      }
+      geo.computeBoundingBox();
+      box.union(geo.boundingBox);
     }
+    assert.ok(verts > 200, `${verts} vertices`);
     assert.ok(box.max.y - box.min.y > 1 && box.max.y - box.min.y < 20, `${(box.max.y - box.min.y).toFixed(1)} m tall`);
     assert.ok(box.max.x - box.min.x < 40 && box.max.z - box.min.z < 40, 'under 40 m across');
     assert.ok(box.min.y > -3, `nothing far under the bed (${box.min.y.toFixed(1)})`);
