@@ -35,11 +35,11 @@ export default async function ({ page, step, key, frames, shot }) {
       const n = Math.sin(s.yaw);
       const x = s.x - 6.2 * c - 6 * n;
       const z = s.z + 6.2 * n - 6 * c;
-      world.look(Math.atan2(x - world.player.pos.x, z - world.player.pos.z), 0.1);
+      world.look(Math.atan2(x - world.player.pos.x, z - world.player.pos.z) + Math.PI, 0.1); // (the camera's yaw is the way it looks, turned round)
     }, at);
     await frames(10);
     await shot('shack');
-    await page.evaluate((s) => world.look(s.yaw, 0.1), at);
+    await page.evaluate((s) => world.look(s.yaw + Math.PI, 0.1), at);
     await frames(5);
     return { id: at.id, water: at.water, open: at.open };
   });
