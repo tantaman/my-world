@@ -38,6 +38,16 @@ hand-placed structures and where you first arrive) can't be crossed at all. A ro
 or too much bridge or water, or that wanders too far from the straight way,
 isn't there.
 
+**Spurs.** Every station (see [Railway](../railway/README.md)) and every
+airfield (see [Airports](../airports/README.md)) has a road of its own: a spur
+from the gate of the nearest town (one of the nearest three the land will
+take a road to, within about 5 km) to the front of the station house or the
+back of the apron. A spur is surveyed like any road, once every road that
+could come near it has been, and goes round them all, so it meets none but at
+its town's gate. A station or airfield with no town that near has none. The
+[transit network](../transit/README.md) is made of them: it is how you get by
+road to a train, or a plane.
+
 **Nothing about the land changes for them.** The ground isn't cut or
 filled: the road lies on it as it is, and the trees, bushes and stones in
 its way are hidden as their chunk grows, and grass doesn't grow on it.
@@ -64,6 +74,7 @@ world.roads.roads.byId('road:-2:0:e')
 index.js              plugs it into the game: surveyed round you, stood up as you come near, what's kept clear, on the map
 roads.js              where they run, grown from the seed: the survey between two towns' gates, the road's height
 clear.js              what they keep clear of: everything there before them (the dealerships keep clear of it too)
+terminals.js          where a spur comes to a station or an airfield
 pavement.js           what they look like: tarmac or gravel, the paint, banks, bridges, crossbucks, a town's gate
 onMap.js              the roads on the map
 sound.js              gravel underfoot

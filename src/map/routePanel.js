@@ -24,10 +24,41 @@ const EVERYWHERE = ''; // the chip for every list at once
 const SEARCH_REACH = 3000; // m round you a search looks at first...
 const FURTHER = 2; // ...and how many times further each 'look further'
 
+// What a leg says to do. Walking and flying are the map's own; the rest (a
+// road, a train, a ferry, a footpath) are the network's (transit/).
+function stepText(leg, flights) {
+  const { mode, to, distance, bearing } = leg;
+  const name = markLabel(to);
+  const far = formatDistance(distance);
+  switch (mode) {
+    case 'survey':
+      return 'Checking airfields for this trip…';
+    case 'flight':
+      if (to.id === flights.landing?.id) return `Stay aboard to ${name}.`;
+      return `Fly to ${name} · ${far}. Choose this airfield in Flights.`;
+    case 'road': {
+      const via = leg.passes?.length ? `, by ${leg.passes.join(', ')}` : '';
+      return `${leg.drive ? 'Drive' : 'Follow the road'} to ${name} · ${far}${via}.`;
+    }
+    case 'rail':
+      return `Ride ${leg.name || 'the line'} to ${name} · ${leg.stops} stop${leg.stops === 1 ? '' : 's'}. Get on at the platform (F).`;
+    case 'ferry':
+      return `Take the ferry to ${name} · ${far}.`;
+    case 'hike':
+      return `Walk the footpath to ${name} · ${far}.`;
+  }
+  if (distance < 8) return `You're at ${name}.`;
+  return `Head ${bearing} to ${name} · ${far} direct.`;
+}
+
 export class RoutePanel {
   constructor(map) {
     this.map = map;
     this.flights = () => ({});
+    // How to get from here to a place, as legs (routes.js): `plan(from, to, {
+    // route })`. The transit network (transit/) puts its own here; without it
+    // there is only walking and flying.
+    this.plan = null;
     this.id = null;
     this.list = EVERYWHERE; // the chip picked
     this.query = ''; // what's in the search box
@@ -294,6 +325,7 @@ export class RoutePanel {
   // A plain tracked pin keeps its direct bearing. Only route previews and
   // explicitly followed itineraries use the transport network.
   legs(p, route) {
+    if (this.plan) return this.plan(this.map.player.pos, p, { route, flights: this.flights() });
     return planRoute(this.map.player.pos, p, route ? this.flights() : undefined);
   }
 
@@ -306,15 +338,8 @@ export class RoutePanel {
     this.detail.querySelector('h4').textContent = markLabel(p);
     this.detail.querySelector('.route-note').textContent = p.note || '';
     const flights = this.flights();
-    const legs = planRoute(this.map.player.pos, p, flights);
-    const steps = legs.map(({ mode, to, distance, bearing }) => {
-      const name = markLabel(to);
-      if (mode === 'survey') return 'Checking airfields for this trip…';
-      if (mode === 'flight' && to.id === flights.landing?.id) return `Stay aboard to ${name}.`;
-      if (mode === 'flight') return `Fly to ${name} · ${formatDistance(distance)}. Choose this airfield in Flights.`;
-      if (distance < 8) return `You're at ${name}.`;
-      return `Head ${bearing} to ${name} · ${formatDistance(distance)} direct.`;
-    });
+    const legs = this.legs(p, true);
+    const steps = legs.map((l) => stepText(l, flights));
     // Keep the waypoint buttons (and keyboard focus) while the route holds.
     const key = JSON.stringify(legs.map(({ to }, i) => [to.id, steps[i]]));
     if (this.stepsKey !== key) {
@@ -326,7 +351,7 @@ export class RoutePanel {
           const b = document.createElement('button');
           b.type = 'button';
           b.dataset.airfield = to.id;
-          b.textContent = 'Locate airfield';
+          b.textContent = 'Locate';
           b.setAttribute('aria-label', `Show ${to.name} on map`);
           li.appendChild(b);
         }
@@ -340,7 +365,7 @@ export class RoutePanel {
     const p = this.map.marks.trackedMark();
     if (!p) return null;
     const { mode, to } = this.legs(p, this.map.marks.routing)[0];
-    const label = mode === 'flight' ? `Flights · ${to.name}` : markLabel(to);
+    const label = mode === 'flight' ? `Flights · ${to.name}` : mode === 'rail' ? `Train · ${to.name}` : markLabel(to);
     return { id: to.id, x: to.x, z: to.z, color: p.color, label };
   }
 

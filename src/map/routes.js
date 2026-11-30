@@ -53,8 +53,25 @@ export function drawRoute(pen, legs, color) {
   const { ctx, unit, W, H } = pen;
   ctx.save();
   ctx.lineWidth = 2 * unit;
-  for (const { from, to, mode } of legs) {
+  for (const { from, to, mode, path } of legs) {
     if (mode === 'survey') continue;
+    if (path && path.length > 1) {
+      // a way along something (a road, a line): drawn along it, solid for a
+      // train, dotted for a footpath, dashed for the rest
+      ctx.setLineDash(mode === 'rail' ? [] : mode === 'hike' ? [2 * unit, 5 * unit] : mode === 'ferry' ? [10 * unit, 4 * unit] : [6 * unit, 4 * unit]);
+      ctx.lineDashOffset = -pen.t * 20 * unit;
+      ctx.strokeStyle = color;
+      ctx.shadowColor = '#15140f';
+      ctx.shadowOffsetX = ctx.shadowOffsetY = unit;
+      ctx.beginPath();
+      path.forEach(([x, z], k) => {
+        const p = pen.toScreen(x, z);
+        if (k) ctx.lineTo(p.sx, p.sy);
+        else ctx.moveTo(p.sx, p.sy);
+      });
+      ctx.stroke();
+      continue;
+    }
     const a = pen.toScreen(from.x, from.z);
     const b = pen.toScreen(to.x, to.z);
     const dx = b.sx - a.sx, dy = b.sy - a.sy;

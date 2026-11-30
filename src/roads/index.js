@@ -25,7 +25,8 @@
 //   await world.roads.go()      onto the nearest road, looking along it
 //   world.roads.under(x, z)     the road at a spot, and the top of it
 
-import { Roads, gateOf, nearest, topAt, samplesNear, pointAt, OUT, WIDE, HALF, CELL } from './roads.js';
+import { Roads, gateOf, nearest, topAt, samplesNear, pointAt, OUT, WIDE, HALF, CELL, SPUR_MAX } from './roads.js';
+import { stationTerminal, airfieldTerminal } from './terminals.js';
 import { firstThere } from './clear.js';
 import { buildPiece, buildGate, roundTop, pieceCount, pieceRange, footprint, PIECE } from './pavement.js';
 import { roadLayer } from './onMap.js';
@@ -119,7 +120,16 @@ export function installRoads(game) {
     standing.set(road.id, yes);
     return yes;
   }
-  const near = (x0, z0, x1, z1, wait = false) => roads.within(x0, z0, x1, z1, wait).filter(stands);
+  // (the spurs to the stations and airfields too)
+  const near = (x0, z0, x1, z1, wait = false) => roads.all(x0, z0, x1, z1, wait).filter(stands);
+
+  // ── What spurs come to ────────────────────────────────────────────────────
+  // Every station and airfield known so far is somewhere a road may be
+  // wanted to (roads.js): told of them as they're found.
+  function feed(x, z, r) {
+    for (const line of railway.lines.within(x - r, z - r, x + r, z + r, false)) for (const st of line.stations) roads.addTerminal(stationTerminal(st));
+    for (const f of airports.airports.known()) roads.addTerminal(airfieldTerminal(f));
+  }
 
   // ── The towns' gates: where their roads meet ──────────────────────────────
   // A town has one once a road to it is known (and there).
@@ -251,7 +261,7 @@ export function installRoads(game) {
       const z0 = -o.sy / pen.scale;
       const x1 = (pen.W - o.sx) / pen.scale;
       const z1 = (pen.H - o.sy) / pen.scale;
-      if (x1 - x0 > MAP_MOST || z1 - z0 > MAP_MOST) return [...roads.links.values()].filter((r) => r && r.box[0] <= x1 && r.box[2] >= x0 && r.box[1] <= z1 && r.box[3] >= z0 && stands(r));
+      if (x1 - x0 > MAP_MOST || z1 - z0 > MAP_MOST) return [...roads.links.values(), ...roads.spurs.values()].filter((r) => r && r.box[0] <= x1 && r.box[2] >= x0 && r.box[1] <= z1 && r.box[3] >= z0 && stands(r));
       return near(x0, z0, x1, z1);
     }),
   );
@@ -313,6 +323,7 @@ export function installRoads(game) {
       prefetchIn -= dt;
       if (prefetchIn <= 0) {
         prefetchIn = PREFETCH_EVERY;
+        feed(at.x, at.z, REACH + SPUR_MAX);
         roads.prefetch(at.x, at.z, REACH);
       }
     },
@@ -366,6 +377,11 @@ export function installRoads(game) {
       return { id: road.id, x: _p.x, z: _p.z };
     },
     nearby,
+    // send for the roads, and the spurs to the stations and airfields, within r of a place
+    want(x, z, r = REACH) {
+      feed(x, z, r + SPUR_MAX);
+      roads.prefetch(x, z, r);
+    },
     // roads that might come within a rectangle of the world (for those that keep clear of them)
     OUT,
   });
