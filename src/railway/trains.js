@@ -36,6 +36,7 @@ import * as THREE from 'three';
 import { Mesher } from '../build/geometry.js';
 import { SURF } from '../build/surfaces.js';
 import { anchor } from '../render/origin.js';
+import { PuffAtlas, puffMaterial } from './steam.js';
 import { phash } from '../noise.js';
 import { pointAt, ahead } from './lines.js';
 import { CONSIST, GAP } from './timetable.js';
@@ -44,16 +45,16 @@ import { box, beam } from '../build/faces.js';
 
 const lin = (hex) => new THREE.Color(hex);
 const COL = {
-  green: lin(0x2b7a49), // locomotive green
-  greenDeep: lin(0x1b4f30),
+  green: lin(0x1c5c38), // Brunswick green: dark, and the clearcoat does the rest
+  greenDeep: lin(0x113b24),
   smokebox: lin(0x1b1b1a),
   gold: lin(0xe0b040), // gold leaf: the lining
   brass: lin(0xd6a94a),
   copper: lin(0xc4682e),
-  crimson: lin(0xb52a32), // the cars, the buffer beams, the driving wheels
-  crimsonDeep: lin(0x6b1519),
+  crimson: lin(0x8f1629), // crimson lake: the cars, the buffer beams, the driving wheels
+  crimsonDeep: lin(0x560d1a),
   cream: lin(0xe8dcb4),
-  roof: lin(0xc9c2ac),
+  roof: lin(0x55575d), // weathered roof paint
   frame: lin(0x1f1d1b),
   steel: lin(0xa6a49c),
   tire: lin(0x4a4844),
@@ -683,7 +684,7 @@ export const CAR_BOX = { half: 1.15, top: 3.4 };
 const PUFFS = 240;
 const PUFF_LIFE = [2.8, 4.6]; // s
 const BREEZE = [0.8, 0.45]; // m/s the smoke drifts, at an ordinary wind
-const SMOKE_GLOW = 0.55; // the puffs' own light by day, which night takes away
+const CARD = 2.6; // how many times a puff's size its card measures across: the cloud is round inside it
 const EMBERS = 90;
 const EMBER_LIFE = [0.7, 1.7]; // s
 const EMBER_FALL = 3.5; // m/s² they come down at
@@ -692,15 +693,21 @@ const _col = new THREE.Color();
 
 export class Smoke {
   constructor(scene) {
-    // smooth, round puffs, lit by the sky: shaded soft, not faceted
-    const geo = new THREE.IcosahedronGeometry(0.5, 2);
-    // (a little light of its own, warm, so it isn't the cold grey of a shadowed sky)
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: false, emissive: 0x8a7a68, emissiveIntensity: SMOKE_GLOW });
-    this.mat = mat;
-    this.mesh = new THREE.InstancedMesh(geo, mat, PUFFS);
+    // cards of cauliflower cloud, lit as a mass (steam.js): baked a puff a frame
+    this.atlas = new PuffAtlas();
+    this.material = puffMaterial(this.atlas);
+    const card = new THREE.PlaneGeometry(2, 2);
+    this.sprite = new THREE.InstancedBufferAttribute(new Float32Array(PUFFS * 4), 4);
+    this.tint = new THREE.InstancedBufferAttribute(new Float32Array(PUFFS * 2), 2);
+    this.sprite.setUsage(THREE.DynamicDrawUsage);
+    this.tint.setUsage(THREE.DynamicDrawUsage);
+    card.setAttribute('iSprite', this.sprite);
+    card.setAttribute('iTint', this.tint);
+    this.mesh = new THREE.InstancedMesh(card, this.material, PUFFS);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
-    this.mesh.receiveShadow = true;
+    this.mesh.receiveShadow = false;
+    this.mesh.renderOrder = 1;
     this.mesh.count = 0;
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(this.mesh);
@@ -718,11 +725,12 @@ export class Smoke {
 
   // A puff at p, going at (vx, vy, vz), `size` m across at its biggest;
   // grey: 0 white steam .. 1 dark wood smoke.
-  puff(p, vx, vy, vz, size, grey) {
+  // glow: how much the firebox lights it from under, 0..1.
+  puff(p, vx, vy, vz, size, grey, glow = 0) {
     if (this.list.length >= PUFFS) this.list.shift();
     const life = PUFF_LIFE[0] + Math.random() * (PUFF_LIFE[1] - PUFF_LIFE[0]);
     const j = () => (Math.random() - 0.5) * 0.5;
-    this.list.push({ x: p.x, y: p.y, z: p.z, vx: vx + j(), vy, vz: vz + j(), age: 0, life, size, grey, spin: Math.random() * 6 });
+    this.list.push({ x: p.x, y: p.y, z: p.z, vx: vx + j(), vy, vz: vz + j(), age: 0, life, size, grey, glow, spin: Math.random() * 6, turn: (Math.random() - 0.5) * 0.25, variant: Math.random() });
   }
 
   // A spark at p, thrown up at (vx, vy, vz).
@@ -734,9 +742,9 @@ export class Smoke {
   }
 
   // wind: how hard it's blowing (the shared wind's strength, about 0..2);
-  // night: 0 by day .. 1 (the puffs have no light of their own in the dark)
-  update(dt, wind = 1, night = 0) {
-    this.mat.emissiveIntensity = SMOKE_GLOW * (1 - 0.9 * night);
+  // eye: where the camera is, to draw the puffs back to front.
+  update(dt, wind = 1, eye = null) {
+    this.atlas.bake(); // a puff of cloud a frame, until there are all of them
     const out = [];
     const bx = BREEZE[0] * wind;
     const bz = BREEZE[1] * wind;
@@ -755,25 +763,35 @@ export class Smoke {
     }
     this.list = out;
     const n = Math.min(out.length, PUFFS);
+    // far ones first, so the near ones lie over them
+    const drawn = out.slice(0, n);
+    if (eye) {
+      for (const q of drawn) q.far = (q.x - eye.x) ** 2 + (q.y - eye.y) ** 2 + (q.z - eye.z) ** 2;
+      drawn.sort((a, b) => b.far - a.far);
+    }
     // measured from a spot kept near them, not from the middle of the world
     // (render/origin.js), so they don't jitter a long way out
     const at = n ? anchor(this.mesh, out[0].x, out[0].z) : this.mesh.position;
+    const baked = Math.max(1, this.atlas.baked);
     for (let i = 0; i < n; i++) {
-      const q = out[i];
+      const q = drawn[i];
       const f = q.age / q.life;
       const grow = Math.min(1, f * 4);
-      const s = q.size * (0.35 + 0.65 * grow) * (1 - f * f * f) * (0.75 + f * 1.4);
+      const size = q.size * (0.35 + 0.65 * grow) * (1 - f * f * f) * (0.75 + f * 1.4);
       _o.position.set(q.x - at.x, q.y, q.z - at.z);
-      _o.rotation.set(q.spin, q.spin * 0.7, 0);
-      _o.scale.setScalar(Math.max(0.001, s));
+      _o.rotation.set(0, 0, 0);
+      _o.scale.setScalar(Math.max(0.001, (size * CARD) / 2));
       _o.updateMatrix();
       this.mesh.setMatrixAt(i, _o.matrix);
-      const shade = 0.9 - q.grey * 0.5 + f * 0.1;
-      this.mesh.setColorAt(i, _col.setRGB(shade, shade * 0.99, shade * 0.97));
+      // opaque at once, and thinning as it ages; ragged from the middle of its life
+      const alpha = Math.min(1, q.age * 5) * (1 - f * f) * (0.88 - 0.1 * q.grey);
+      this.sprite.setXYZW(i, Math.floor(q.variant * baked), q.spin + q.turn * q.age, alpha, f * f);
+      this.tint.setXY(i, q.grey * 0.55, q.glow * Math.max(0, 1 - q.age / 0.9));
     }
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.sprite.needsUpdate = true;
+    this.tint.needsUpdate = true;
 
     // the sparks: up, drifting, falling, and going from white-hot to dark red
     const live = [];
