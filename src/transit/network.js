@@ -100,7 +100,7 @@ export class Network {
 
 // The time a ride on a line takes from one station to the next (s): drawing
 // away, running, and standing at the next.
-export const rideTime = (len) => runTime(len) + DWELL;
+export const rideTime = (len, pace) => runTime(len, pace || undefined) + DWELL;
 
 // ── A route ──────────────────────────────────────────────────────────────────
 

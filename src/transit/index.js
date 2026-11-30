@@ -33,7 +33,7 @@ export function installTransit(game) {
   let signature = '';
   function network() {
     const R = roads.roads;
-    const lines = [...railway.lines.cells.values()].filter(Boolean);
+    const lines = [...railway.lines.cells.values(), ...railway.lines.trunks.values()].filter(Boolean);
     const links = [...R.links.values(), ...R.spurs.values()].filter((r) => r && roads.stands(r));
     const fields = airports.airports.known();
     const sig = [links.length, lines.length, fields.length].join(':');

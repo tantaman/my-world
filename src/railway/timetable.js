@@ -38,15 +38,19 @@ export const GAP = 0.45;
 export const TRAIN_LEN = CONSIST.reduce((sum, c) => sum + c.len, 0) + GAP * (CONSIST.length - 1);
 
 // How long a run of `len` metres takes, from standing to standing (s).
-export function runTime(len) {
-  const d = (SPEED * SPEED) / ACCEL;
-  return len >= d ? len / SPEED + SPEED / ACCEL : 2 * Math.sqrt(len / ACCEL);
+// `p` says how fast the line's trains go: { speed, accel }, which a trunk
+// line (railway/trunks.js) has its own of.
+export const NARROW = { speed: SPEED, accel: ACCEL };
+export function runTime(len, p = NARROW) {
+  const d = (p.speed * p.speed) / p.accel;
+  return len >= d ? len / p.speed + p.speed / p.accel : 2 * Math.sqrt(len / p.accel);
 }
 
 // How far along a run of `len` m a train is `t` s after pulling away, and
 // how fast it's going. -> fills out.d, out.v
-export function runAt(len, t, out) {
-  const T = runTime(len);
+export function runAt(len, t, out, p = NARROW) {
+  const { speed: SPEED, accel: ACCEL } = p;
+  const T = runTime(len, p);
   if (t <= 0) {
     out.d = 0;
     out.v = 0;
@@ -81,6 +85,7 @@ export class Timetable {
     this.line = line;
     const L = line.length;
     this.length = L;
+    this.pace = line.pace || NARROW;
     // where the front of a train stands at each station
     this.stops = line.stations.map((st) => mod(st.s + TRAIN_LEN / 2, L));
     const n = this.stops.length;
@@ -88,7 +93,7 @@ export class Timetable {
     let t = 0;
     for (let k = 0; k < n; k++) {
       const len = ahead(this.stops[k], this.stops[(k + 1) % n], L) || L;
-      const run = runTime(len);
+      const run = runTime(len, this.pace);
       // standing at k from `start`, then running to k + 1
       this.legs.push({ start: t, len, run });
       t += DWELL + run;
@@ -131,7 +136,7 @@ export class Timetable {
       out.leaves = DWELL - into;
       out.due = 0;
     } else {
-      runAt(leg.len, into - DWELL, this._r);
+      runAt(leg.len, into - DWELL, this._r, this.pace);
       out.s = mod(this.stops[k] + this._r.d, this.length);
       out.v = this._r.v;
       out.at = -1;

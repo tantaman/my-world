@@ -13,7 +13,10 @@ a dealership.
 **What joins up.** A town's gate is where its roads meet. Every station and
 every airfield has a **spur**: a road from the nearest town's gate (one of the
 nearest few that the land will take one to; see [Roads](../roads/README.md)),
-so the one way in to a station is the road you came on. A line's stations are
+so the one way in to a station is the road you came on. The **highways** and **trunk lines** that run between the hubs of regions are part of it:
+a highway is joined to its hub town's gate by a spur from an interchange at
+each end, and a trunk line's stations by a spur like any other, so a long way
+over land is a drive to a junction, the express, and a drive on. A line's stations are
 a train apart; a flight goes between any two airfields. Places a short walk
 apart are one place to change. A route is the quickest way over all that,
 counting the wait for a train or a plane, and only used if it saves something

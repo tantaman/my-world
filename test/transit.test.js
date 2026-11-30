@@ -6,6 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Network, route, SPEED } from '../src/transit/network.js';
+import { buildNetwork } from '../src/transit/graph.js';
+import { SPEED as TRUNK_PACE } from '../src/railway/trunks.js';
 
 // Two towns 3 km apart by a road that runs straight, a station at the far
 // one, and an airfield 6 km beyond it, with another across the world.
@@ -95,4 +97,27 @@ test('a train that goes the one way only is not ridden the other', () => {
   // Last Halt to Far Halt: the line runs Far -> Last -> Birch, so by rail it is the long way round
   const r = route(world(), { x: 6200, z: 6000, name: 'Last Halt' }, { x: 3100, z: 6000, name: 'Far Halt' });
   if (r) for (const l of r.legs.filter((x) => x.mode === 'rail')) assert.ok(l.stops >= 2, 'round by Birch Halt');
+});
+
+test('a network is put together from lines, roads and airfields found, a trunk line quicker than a loop', () => {
+  // two lines of the same length with a station each end: a loop, and a trunk line
+  const line = (id, pace) => ({
+    id,
+    name: id,
+    n: 1000,
+    ds: 4,
+    length: 4000,
+    pace,
+    x: Float64Array.from({ length: 1000 }, (_, i) => i * 4),
+    z: new Float64Array(1000),
+    stations: [
+      { id: `station:${id}:0`, name: `${id} A`, s: 0, i: 0, x: 0, z: 0 },
+      { id: `station:${id}:1`, name: `${id} B`, s: 2000, i: 500, x: 2000, z: 0 },
+    ],
+  });
+  const net = buildNetwork({ lines: [line('loop', null), line('trunk', TRUNK_PACE)], fields: [] });
+  const ride = (id) => net.out.get(`station:${id}:0`).find((e) => e.mode === 'rail');
+  assert.ok(ride('loop') && ride('trunk'));
+  assert.ok(ride('trunk').time < ride('loop').time, 'quicker');
+  assert.ok(ride('loop').path.length >= 2, 'drawn along the line');
 });

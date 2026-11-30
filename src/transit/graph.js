@@ -53,13 +53,13 @@ export function buildNetwork({ roads = [], lines = [], fields = [], extra = [] }
   }
   // the trains: from each station to the next the way the line goes
   for (const line of lines) {
-    const L = (line.n - 1) * line.ds;
+    const L = line.length;
     const sts = line.stations;
     for (let k = 0; k < sts.length; k++) {
       const a = sts[k];
       const b = sts[(k + 1) % sts.length];
       const len = ahead(a.s, b.s, L) || L;
-      net.edge({ from: a.id, to: b.id, mode: 'rail', length: len, time: rideTime(len), via: line.id, name: line.name, path: railPath(line, a.i, b.i) });
+      net.edge({ from: a.id, to: b.id, mode: 'rail', length: len, time: rideTime(len, line.pace), via: line.id, name: line.name, path: railPath(line, a.i, b.i) });
     }
   }
   // the planes: from every airfield to every other

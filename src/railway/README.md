@@ -95,6 +95,21 @@ the hills and the lake country, and hardly any in the mountains. Nor is there
 one in a square any of which is within a hike's reach (`src/hikes/`): that
 land is the real place, not the forest's.
 
+**Trunk lines.** Besides the loops, a few long lines run between towns far
+apart: from the hub of a hub square of towns (see [Roads](../roads/README.md),
+the highways run between the same hubs) to the next one east or south, ten
+kilometres or more. A trunk line is double track, the trains going out on one
+side and back on the other, and round a wide balloon loop at each end, so it
+is a loop like the others and runs like them, but its trains are quicker
+(about 70 km/h), it has a pair of stations at each place along it, one
+on each track and the platforms on the outside, and its ends are named for
+the hubs it joins: *Honeydale Junction*. A station has a road to the nearest
+town like any other (see [Transit](../transit/README.md)), so the junction is
+where you change from the road to the rail. Like the rest, it is grown from
+the seed (`trunks.js`), kept clear of towns, the loops and everything else
+there first, and only there where the land will take one: gentle, no climb
+over 6 %, no bend under 50 m.
+
 **Nothing about the land changes for it.** The ground isn't cut or filled:
 the track stands on it as it is, and the trees, bushes and stones in its way
 are hidden as their chunk grows. Building goes round the track and the
@@ -143,6 +158,7 @@ world.railway.soon('station:0:-1:2')  // (to try it out) the next train there in
 ```
 index.ts              plugs it into the game: Y and the stations tab, riding and walking about, the map, what's kept clear
 lines.js              where the lines run, grown from the seed: the survey, the rail's height, stations
+trunks.js             the trunk lines: the way between two hubs, and the loop made of it
 timetable.js          where every train is, by the clock on the wall
 track.js              ballast banks, ties and rails, trestles, platforms and station houses
 trains.js             the engine and tender, a train and its cars (seats, doors, the insides fitted), the smoke and sparks
