@@ -4,6 +4,8 @@
 //
 //   HorseBody   the wildlife's four-legged skeleton and gaits (quadruped.js)
 //               with a buckskin horse's proportions: walk, trot, gallop, leap
+//   UnicornBody the same horse, white, with a silver mane and tail, a long
+//               spiralled horn, and a longer, livelier tail
 //   TurtleBody  a ridged shell on four broad paddling legs: strokes in the
 //               water, a slow rocking crawl on land
 //   EagleBody   the hawk's body and wings (birds.js), golden, and big enough
@@ -49,19 +51,24 @@ const HORSE = {
 // a hand's breadth behind the withers and above the back.
 const HORSE_SADDLE = { y: 0.42, z: HORSE.bodyLen / 2 - 0.08 };
 
-function buildHorse(seed) {
+// What colours a horse: a buckskin with black points and a dun's stripe, or
+// a unicorn, white all over with a silver-lilac mane and tail.
+const BUCKSKIN = { coat: 0xb98c56, belly: 0xcaa673, dark: 0x241b15, nose: 0x3b2d23, blaze: 0xece6da, hoof: 0x18140f, stripe: 0.55 };
+const UNICORN = { coat: 0xf3f1ec, belly: 0xe6e3ee, dark: 0xb9b3d6, nose: 0xd8bfc4, blaze: 0xf3f1ec, hoof: 0xc9bf9e, stripe: 0 };
+
+function buildHorse(seed, look = BUCKSKIN, dims = HORSE) {
   const r = new RigBuilder(seed);
-  const d = HORSE;
+  const d = dims;
   const sk = quadSkeleton(r, d);
-  const coat = lin(0xb98c56); // buckskin
-  const belly = lin(0xcaa673);
-  const dark = lin(0x241b15); // the black points: mane, tail, lower legs
-  const nose = lin(0x3b2d23);
-  const white = lin(0xece6da);
+  const coat = lin(look.coat);
+  const belly = lin(look.belly);
+  const dark = lin(look.dark); // the points: mane, tail, lower legs
+  const nose = lin(look.nose);
+  const white = lin(look.blaze);
   const fur = (p, n, w) => {
     const c = mix(belly, coat, ss(n.y, -0.8, -0.15));
     // a dun's dark stripe down the spine
-    if (n.y > 0.8 && Math.abs(w.x) < 0.05) c.lerp(dark, 0.55);
+    if (look.stripe && n.y > 0.8 && Math.abs(w.x) < 0.05) c.lerp(dark, look.stripe);
     return c;
   };
   torso(r, sk, d, { z0: -0.92, z1: 0.86, prof: [[0, 0.2, 0.27, 0.05], [0.18, 0.25, 0.31, 0.02], [0.5, 0.28, 0.33, -0.04], [0.8, 0.26, 0.35, -0.02], [1, 0.19, 0.3, 0.02]], color: fur });
@@ -69,7 +76,7 @@ function buildHorse(seed) {
     color: coat,
     hind: { upper: [0.1, 0.055], lower: [0.05, 0.042], muscle: [0.14, 0.34, 0.2], muscleY: 0.27, muscleColor: fur, lowerColor: dark },
     fore: { upper: [0.09, 0.05], lower: [0.046, 0.04], muscle: [0.11, 0.27, 0.15], muscleY: 0.25, muscleColor: fur, lowerColor: dark },
-    foot: hooves(lin(0x18140f), 0.058, 0.09),
+    foot: hooves(lin(look.hoof), 0.058, 0.09),
   });
   // a deep neck, and a black mane along its crest
   const nk = d.neck;
@@ -93,16 +100,31 @@ function buildHorse(seed) {
   // forelock
   r.part(head, ellipsoid(0.05, 0.03, 0.09, 6, 4), { matrix: at(0, 0.11, 0.02, 0.5), color: dark });
   tail(r, sk, { r0: 0.05, r1: 0.085, bush: 0.035, flat: 0.55, color: () => dark });
+  if (look === UNICORN) horn(r, head);
   return { mesh: r.build(), sk };
 }
 
+// The unicorn's horn: ivory, wound with a gold spiral, from the forehead
+// forward and up to a fine point.
+function horn(r, head) {
+  const ivory = lin(0xf4ecd6);
+  const gold = lin(0xd9b45a);
+  r.part(head, stick(0.026, 0.002, 7), {
+    matrix: along(0, 0.1, 0.1, 0, 0.38, 0.4, 1, 1),
+    color: (p) => (Math.sin(p.y * 34 + Math.atan2(p.x, p.z) * 2) > 0.25 ? gold : ivory),
+    grain: 0.04,
+  });
+  // a little tuft of pale hair where it joins the head
+  r.part(head, ellipsoid(0.04, 0.025, 0.04, 6, 4), { matrix: at(0, 0.1, 0.09), color: lin(0xb9b3d6) });
+}
+
 export class HorseBody {
-  constructor(seed = (Math.random() * 1e9) | 0) {
-    const { mesh, sk } = buildHorse(seed);
+  constructor(seed = (Math.random() * 1e9) | 0, look = BUCKSKIN, dims = HORSE) {
+    const { mesh, sk } = buildHorse(seed, look, dims);
     this.mesh = mesh;
     this.sk = sk;
     mesh.rotation.order = 'YXZ';
-    this.quad = new Quad(mesh, sk, HORSE);
+    this.quad = new Quad(mesh, sk, dims);
     this.quad.onStep = (leg) => {
       if (!this.onStep) return;
       leg.foot.getWorldPosition(_v);
@@ -428,4 +450,18 @@ export class EagleBody {
   }
 }
 
-export const BODIES = { horse: HorseBody, turtle: TurtleBody, eagle: EagleBody };
+// A longer, lighter tail and a livelier flutter than the horse's, and it
+// gallops a little faster.
+const UNICORN_DIMS = {
+  ...HORSE,
+  tail: { ...HORSE.tail, len: 1.0, swish: 0.3, runLift: 1.0, flutter: 0.24 },
+  gaitRef: { walk: 1.6, trot: 4.6, gallop: 13 },
+};
+
+export class UnicornBody extends HorseBody {
+  constructor(seed) {
+    super(seed, UNICORN, UNICORN_DIMS);
+  }
+}
+
+export const BODIES = { horse: HorseBody, turtle: TurtleBody, eagle: EagleBody, unicorn: UnicornBody };

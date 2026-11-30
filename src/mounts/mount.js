@@ -37,6 +37,7 @@ import { rand, wrapAngle as wrap } from '../core/geom.js';
 // Speeds (m/s) it goes about at on its own.
 const PACE = {
   horse: { wander: 1.4, trot: 4, come: 9.5, bolt: 10 },
+  unicorn: { wander: 1.5, trot: 4.6, come: 12, bolt: 13 },
   turtle: { swim: 1.1, crawl: 0.5, come: 5, bolt: 4.5 },
   eagle: { fly: 12, come: 14, catch: 26 },
 };
@@ -48,13 +49,13 @@ const PACE = {
 // `time` s it gives up and comes to you on the ground instead.
 const CATCH = { behind: 7, close: 10, under: 1.0, reach: 2.2, time: 45, ease: 1.0, turn: 2.5, match: 4.5 };
 // How quickly it turns (rad/s) walking and swimming.
-const TURN = { horse: 2.4, turtle: 1.2, eagle: 2.5 };
+const TURN = { horse: 2.4, unicorn: 2.8, turtle: 1.2, eagle: 2.5 };
 // The eagle circles this high (m) over its summit, this wide (m).
 const SOAR = { alt: 32, r: 26 };
 // A tame one waiting wanders no further than this (m) from where it was left,
 // doing what it does when there's nothing else to do.
 const WAIT_ROAM = 4;
-const IDLE = { horse: 'graze', turtle: 'bask', eagle: 'perch' };
+const IDLE = { horse: 'graze', unicorn: 'graze', turtle: 'bask', eagle: 'perch' };
 // Coming when called: alongside you at this distance (m)...
 const BESIDE = 2.6;
 // ...and if it gets no closer than this (m) in this many seconds, it's stuck.
@@ -65,6 +66,7 @@ export class Mount {
   constructor({ kind, def, haunt, Body }) {
     this.kind = kind;
     this.def = def;
+    this.like = def.like ?? kind; // how it goes about: a horse, a turtle, an eagle
     this.haunt = haunt;
     this.Body = Body;
     this.body = null;
@@ -83,7 +85,7 @@ export class Mount {
     this.grounded = true;
     this.swimming = false;
     this.home = { x: haunt.x, z: haunt.z, r: haunt.r };
-    this.mode = kind === 'eagle' ? 'perch' : kind === 'turtle' ? 'bask' : 'graze';
+    this.mode = IDLE[kind];
     this.t = 0;
     this.dur = rand(20, 40);
     this.goal = null; // { x, z } where it is heading
@@ -145,8 +147,8 @@ export class Mount {
     this.t += dt;
     if (!this.tame) sense(this.taming, you, this.def.taming, dt);
     else this.taming.mood = 'ignore';
-    if (this.kind === 'horse') this.#horse(dt, ctx, you);
-    else if (this.kind === 'turtle') this.#turtle(dt, ctx, you);
+    if (this.like === 'horse') this.#horse(dt, ctx, you);
+    else if (this.like === 'turtle') this.#turtle(dt, ctx, you);
     else this.#eagle(dt, ctx, you);
     if (this.body) this.pose(dt, ctx);
   }
@@ -191,7 +193,7 @@ export class Mount {
 
   // Whistled for: come to you. -> false if it can't (a turtle far from water).
   call(you, ctx) {
-    if (this.kind === 'turtle') {
+    if (this.like === 'turtle') {
       const w = ctx.waterNear(you.x, you.z);
       if (!w) return false;
       this.set('come', 60, w);
@@ -252,7 +254,7 @@ export class Mount {
   #advance(dt, ctx) {
     this.x += Math.sin(this.yaw) * this.speed * dt;
     this.z += Math.cos(this.yaw) * this.speed * dt;
-    if (this.speed > 0.05) ctx.pushOut(this, this.kind === 'turtle' ? 0.7 : 0.5);
+    if (this.speed > 0.05) ctx.pushOut(this, this.like === 'turtle' ? 0.7 : 0.5);
     const depth = this.def.carrier.depth;
     this.swimming = ctx.water(this.x, this.z) > depth;
     const y = ctx.stand(this.x, this.z, depth);
@@ -314,7 +316,7 @@ export class Mount {
 
   // ── A horse ───────────────────────────────────────────────────────────────
   #horse(dt, ctx, you) {
-    const P = PACE.horse;
+    const P = PACE[this.kind];
     const mood = this.taming.mood;
     if (!this.tame) {
       if (mood === 'bolt' && this.mode !== 'bolt') this.set('bolt', rand(4, 6), this.#away(you, rand(28, 42), this.home.r * 1.8));

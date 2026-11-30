@@ -3,6 +3,7 @@
 //   horse   out in the widest meadow within a long walk of the path's start
 //   turtle  in a lake (or failing one, a good big pond) not too far off
 //   eagle   on a high, open summit, a good way off
+//   unicorn in a still glade deep in the forest, a long way off
 //
 // and the hints that lead you there: a wide circle on the map to start with,
 // a smaller one once you are in it, and the animal itself once you've seen
@@ -17,17 +18,18 @@ import { NET, basinRadius } from '../world/drainage.js';
 
 const TAU = Math.PI * 2;
 
-export const KINDS = ['horse', 'turtle', 'eagle'];
+export const KINDS = ['horse', 'turtle', 'eagle', 'unicorn'];
 
 // How far (m) from where the path starts each one may live: [nearest, furthest].
 export const RANGE = {
   horse: [150, 450],
   turtle: [120, 900],
   eagle: [300, 900],
+  unicorn: [450, 1000],
 };
 
 // How far (m) each roams from the middle of its haunt.
-const ROAM = { horse: 28, eagle: 4 };
+const ROAM = { horse: 28, eagle: 4, unicorn: 14 };
 
 // The horse's meadow: candidates this far apart (m), judged by how open the
 // land is at the spot and in a ring this far round it (m).
@@ -41,6 +43,12 @@ const MEADOW_FALL = 3.5;
 const PAD_CLEAR = 30;
 // A pond smaller than this (m across, at its narrowest) is too small to swim in.
 const POND_MIN_R = 8;
+// The unicorn's glade: candidates this far apart (m), judged by how open the
+// land is at the spot and how thick the forest is in a ring this far round
+// it (m), then kept off the horse's meadow by this much (m).
+const GLADE_STEP = 36;
+const GLADE_RING = 50;
+const GLADE_APART = 160;
 // The eagle's summit: candidates this far apart (m), then climbed to the top.
 const SUMMIT_STEP = 36;
 const CLIMB_STEP = 5;
@@ -54,6 +62,7 @@ export function findHaunt(kind, gen, start) {
   if (kind === 'horse') h = meadow(gen, start, RANGE.horse);
   if (kind === 'turtle') h = lake(gen, start, RANGE.turtle) || lake(gen, start, [RANGE.turtle[0], RANGE.turtle[1] * 2]);
   if (kind === 'eagle') h = summit(gen, start, RANGE.eagle);
+  if (kind === 'unicorn') h = glade(gen, start, RANGE.unicorn);
   if (h) h.d = Math.hypot(h.x - start.x, h.z - start.z);
   return h;
 }
@@ -128,6 +137,39 @@ function lake(gen, start, [near, far]) {
   if (!best) return null;
   const b = best.b;
   return { kind: 'turtle', x: b.x, z: b.z, r: b.R0 * 0.7, lake: b };
+}
+
+// A small opening with dense forest all round it, dry and level: the best
+// of those, a good way off, and not in the horse's meadow.
+function glade(gen, start, range) {
+  const meadowAt = meadow(gen, start, RANGE.horse);
+  const found = [];
+  for (const p of ring(start.x, start.z, range, GLADE_STEP)) {
+    let thick = 0;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU;
+      thick += gen.forest(p.x + Math.cos(a) * GLADE_RING, p.z + Math.sin(a) * GLADE_RING);
+    }
+    found.push({ x: p.x, z: p.z, score: thick / 8 - gen.forest(p.x, p.z) * 1.2 - (p.d / range[1]) * 0.1 });
+  }
+  found.sort((a, b) => b.score - a.score);
+  const ok = (c) => {
+    if (gen.padClearance(c.x, c.z) < PAD_CLEAR) return false;
+    if (meadowAt && Math.hypot(c.x - meadowAt.x, c.z - meadowAt.z) < GLADE_APART) return false;
+    gen.height(c.x, c.z);
+    if (gen.water.edge < MEADOW_DRY) return false;
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * TAU;
+      const h = gen.height(c.x + Math.cos(a) * 10, c.z + Math.sin(a) * 10);
+      lo = Math.min(lo, h);
+      hi = Math.max(hi, h);
+    }
+    return hi - lo <= MEADOW_FALL;
+  };
+  const c = found.slice(0, 80).find(ok) || found[0];
+  return c ? { kind: 'unicorn', x: c.x, z: c.z, r: ROAM.unicorn } : null;
 }
 
 function summit(gen, start, range) {

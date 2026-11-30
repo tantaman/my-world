@@ -1,10 +1,13 @@
-// The three mounts: what they're called, how they take to being walked up
+// The four mounts: what they're called, how they take to being walked up
 // to, how they carry you (Player.carrier), and what the forest says of them
 // before you've found them.
 //
-//   horse   fast over open ground and quick to jump; swims, but slowly
-//   turtle  slow as anything on land, and fast through any water
-//   eagle   flies: space to climb, shift to stoop
+//   horse    fast over open ground and quick to jump; swims, but slowly
+//   turtle   slow as anything on land, and fast through any water
+//   eagle    flies: space to climb, shift to stoop
+//   unicorn  a horse, only faster and lighter and shyer, and harder to find:
+//            it lives in a still glade deep in the forest (`like` says it
+//            goes about, and is drawn moving, as a horse does)
 //
 // Speeds are m/s, distances m, times s.
 
@@ -99,6 +102,37 @@ export const MOUNTS = {
     howTo: 'climb up to it slowly, then hold',
     keys: '<b>space</b> take off / climb · <b>shift</b> stoop',
     colour: '#e6c454',
+  },
+  unicorn: {
+    name: 'unicorn',
+    wild: 'a unicorn',
+    like: 'horse',
+    // shy: it notices you from further off, bolts at a gentler pace than a
+    // horse would, and takes twice as long to win over
+    taming: { notice: 55, wary: 22, spook: 2.6, reach: 4.2, calm: 8 },
+    carrier: {
+      walk: 4.6,
+      run: 14,
+      swim: 2.6,
+      depth: 1.35,
+      jump: 8.8,
+      radius: 0.5,
+      height: 2.7,
+      eye: 2.55,
+      back: 2.5,
+      agility: 3.4,
+      turn: 5.5,
+      push: 0.5,
+      fly: null,
+    },
+    call: 'chime',
+    heard: 'a high bell-like call rings out through the trees',
+    rumour: 'a unicorn, white as milk, keeps to a still glade deep in the forest',
+    signs: 'a ring of flattened grass and a single silver hair on a branch: the unicorn is close',
+    seen: 'there it is: a unicorn',
+    howTo: 'walk up to it very slowly (no running), then hold',
+    keys: '<b>shift</b> gallop · <b>space</b> leap',
+    colour: '#cdd6ff',
   },
 };
 

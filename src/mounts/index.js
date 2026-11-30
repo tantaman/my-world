@@ -1,5 +1,5 @@
-// Mounts: a horse, a turtle and an eagle, living wild somewhere in every
-// world. You don't start with one. Word comes of where to look (a circle on
+// Mounts: a horse, a turtle, an eagle and a unicorn, living wild somewhere
+// in every world. You don't start with one. Word comes of where to look (a circle on
 // the map, a call from far off, signs once you're close); walk up to one
 // quietly and hold Z beside it until it trusts you; then it's yours to ride,
 // and to whistle for wherever you are.
@@ -7,7 +7,7 @@
 //   haunts.js   where each lives, grown from the seed; the circles on the map
 //   hints.js    what you know of where they are, and when you hear more
 //   taming.js   winning a wild one over
-//   kinds.js    the three of them: temperaments, how they carry you, words
+//   kinds.js    the four of them: temperaments, how they carry you, words
 //   mount.js    one mount: wild, tame or ridden
 //   bodies.js   what they look like and how they move
 //   onMap.js    how they show on the map
@@ -27,7 +27,7 @@
 // From the console:
 //   world.mounts.list()          where they are and how they're doing
 //   world.mounts.tame('horse')   skip the finding and the taming
-//   world.mounts.tameAll()       all three at once, each where it lives
+//   world.mounts.tameAll()       all four at once, each where it lives
 //                                (the map's "acquire all mounts")
 
 import * as THREE from 'three';
@@ -181,7 +181,7 @@ export function installMounts(game) {
       if (m.riding) sound.footstep('water', clamp(m.speed / 8, 0.2, 1), m.swimming ? 'swim' : 'step', _w.depth);
       return;
     }
-    if (m.kind === 'horse') sound.call('hoof', x, y, z, { size: clamp(m.speed / 7, 0.4, 1) });
+    if (m.like === 'horse') sound.call('hoof', x, y, z, { size: clamp(m.speed / 7, 0.4, 1) });
     else sound.call('thump', x, y, z, { size: 0.35 });
   };
 
@@ -210,7 +210,7 @@ export function installMounts(game) {
     player.grounded = !m.flying;
     player.character.seat(m.body.seat);
     last = m.kind;
-    if (m.kind === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
+    if (m.like === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
     hud.flash(`on your ${m.def.name} · ${m.def.keys.replace(/<\/?b>/g, '')}`, SAY);
     save.touch();
     tell();
@@ -381,7 +381,7 @@ export function installMounts(game) {
 
   const tameOnes = () => all.filter((m) => m.tame);
   // The ones that are yours are listed in your pack, with where each is.
-  const PICTURE_OF = { horse: pictures.HORSE, turtle: pictures.TURTLE, eagle: pictures.EAGLE };
+  const PICTURE_OF = { horse: pictures.HORSE, turtle: pictures.TURTLE, eagle: pictures.EAGLE, unicorn: pictures.UNICORN };
   pack.have(() => tameOnes().map((m) => ({ label: `your ${m.def.name}`, note: m.riding ? 'carrying you' : bearing(player.pos.x, player.pos.z, m.x, m.z).words, icon: PICTURE_OF[m.kind] })));
   const nearest = (list, within) => {
     let best = null;
@@ -564,11 +564,11 @@ export function installMounts(game) {
   );
 
   // An option under the lists beside the map, for skipping the looking and
-  // the winning over: all three at once, each left where it lives.
+  // the winning over: all four at once, each left where it lives.
   map.addAction({
     id: 'mounts-all',
     label: 'acquire all mounts',
-    title: 'the horse, the turtle and the eagle, without the finding and the taming',
+    title: 'the horse, the turtle, the eagle and the unicorn, without the finding and the taming',
     run: tameAll,
     enabled: () => tameOnes().length < all.length,
   });
@@ -609,7 +609,7 @@ export function installMounts(game) {
         m.yaw = t.yaw;
         m.placed = false;
         m.home = { x: t.x, z: t.z, r: 4 };
-        m.set(m.kind === 'horse' ? 'graze' : m.kind === 'turtle' ? 'bask' : 'perch', 10);
+        m.set(m.like === 'horse' ? 'graze' : m.like === 'turtle' ? 'bask' : 'perch', 10);
       }
       last = data.last;
       ridePending = data.riding && mounts[data.riding] && mounts[data.riding].tame ? data.riding : null;
@@ -656,7 +656,7 @@ export function installMounts(game) {
         const was = m.taming.mood;
         m.update(dt, ctx, youFor(m, hand && m === target));
         if (!m.tame && m.taming.mood === 'bolt' && was !== 'bolt') {
-          if (m.kind === 'horse') sound.call('snort', m.x, m.y + 1.5, m.z);
+          if (m.like === 'horse') sound.call('snort', m.x, m.y + 1.5, m.z);
           if (m.kind === 'turtle') sound.call('plunge', m.x, m.y, m.z);
           if (m.kind === 'eagle') sound.call('eagle', m.x, m.y + 1, m.z);
         }
@@ -671,7 +671,7 @@ export function installMounts(game) {
           m.arrived = false;
           if (calling && calling.kind === m.kind) {
             hud.flash(`your ${m.def.name} is here · ${input.isTouch ? '“ride”' : 'F'} to get on`, 2400);
-            if (m.kind === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
+            if (m.like === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
             calling = null;
           }
           save.touch();
@@ -712,7 +712,8 @@ export function installMounts(game) {
 
   function won(m) {
     claim(m);
-    if (m.kind === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
+    if (m.like === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
+    if (m.kind === 'unicorn') sound.call('chime', m.x, m.y + 1.5, m.z, { gain: 0.6 });
     if (m.kind === 'eagle') sound.call('eagle', m.x, m.y + 1, m.z, { gain: 0.5 });
     hud.flash(`the ${m.def.name} trusts you: it's yours · ${input.isTouch ? '“ride”' : 'F'} to get on, and Z to whistle for it from anywhere`, SAY);
     save.touch();
@@ -799,7 +800,7 @@ export function installMounts(game) {
         z: Math.round(m.z),
         dist: Math.round(Math.hypot(m.x - player.pos.x, m.z - player.pos.z)),
       })),
-    // all three at once, each left where it lives: the map's option
+    // all of them at once, each left where it lives: the map's option
     tameAll: () => {
       tameAll();
       return all.map((m) => m.kind);

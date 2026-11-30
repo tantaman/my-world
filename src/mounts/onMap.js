@@ -3,11 +3,12 @@
 // Drawn as a layer over the land (MapView.addLayer).
 
 // 7 × 7 pixel icons, like the marks' ones: a horseshoe, a turtle from above,
-// an eagle with its wings out.
+// an eagle with its wings out, a horn.
 const ICONS = {
   horse: ['..###..', '.#...#.', '#.....#', '#.....#', '#.....#', '##...##', '.#...#.'],
   turtle: ['...#...', '..###..', '#.###.#', '.#####.', '.#####.', '#.###.#', '...#...'],
   eagle: ['.......', '#.....#', '##.#.##', '.#####.', '..###..', '...#...', '..#.#..'],
+  unicorn: ['...#...', '...#...', '..##...', '..#.#..', '.#..##.', '#######', '.#...#.'],
 };
 const INK = '#15140f';
 const FONT = (d) => `${11 * d}px ui-monospace, 'SF Mono', Menlo, Consolas, monospace`;
