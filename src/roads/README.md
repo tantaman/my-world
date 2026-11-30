@@ -38,6 +38,19 @@ hand-placed structures and where you first arrive) can't be crossed at all. A ro
 or too much bridge or water, or that wanders too far from the straight way,
 isn't there.
 
+**Highways.** Between towns the roads join each to its neighbour; the long
+ways run between **hubs**: each square of six by six towns has a hub, its
+biggest town that is lived in (`towns/hubs.js`), and a hub may have a highway
+east and south to the next square's hub. A highway is a road built to a
+higher standard: orange and wider on the map, climbing no more than 6.5 %,
+bent no tighter than a car can take at speed, and where the land is in the way
+it goes over it, on a bridge up to 24 m high, and across any road or railway it
+meets on a bridge 5.6 m clear of it. Nothing runs into it from the side: it
+begins and ends at an **interchange** a little way out of the hub on the line
+to the next, with a spur from there to the hub's gate, as a station has one.
+Like the roads they are only there where the land will take one: in a few
+hub squares round the start there are six or so.
+
 **Spurs.** Every station (see [Railway](../railway/README.md)) and every
 airfield (see [Airports](../airports/README.md)) has a road of its own: a spur
 from the gate of the nearest town (one of the nearest three the land will
@@ -74,7 +87,7 @@ world.roads.roads.byId('road:-2:0:e')
 index.js              plugs it into the game: surveyed round you, stood up as you come near, what's kept clear, on the map
 roads.js              where they run, grown from the seed: the survey between two towns' gates, the road's height
 clear.js              what they keep clear of: everything there before them (the dealerships keep clear of it too)
-terminals.js          where a spur comes to a station or an airfield
+terminals.js          where a spur comes to a station or an airfield (an interchange's is made in roads.js)
 pavement.js           what they look like: tarmac or gravel, the paint, banks, bridges, crossbucks, a town's gate
 onMap.js              the roads on the map
 sound.js              gravel underfoot

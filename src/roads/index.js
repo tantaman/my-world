@@ -261,7 +261,7 @@ export function installRoads(game) {
       const z0 = -o.sy / pen.scale;
       const x1 = (pen.W - o.sx) / pen.scale;
       const z1 = (pen.H - o.sy) / pen.scale;
-      if (x1 - x0 > MAP_MOST || z1 - z0 > MAP_MOST) return [...roads.links.values(), ...roads.spurs.values()].filter((r) => r && r.box[0] <= x1 && r.box[2] >= x0 && r.box[1] <= z1 && r.box[3] >= z0 && stands(r));
+      if (x1 - x0 > MAP_MOST || z1 - z0 > MAP_MOST) return [...roads.links.values(), ...roads.spurs.values(), ...roads.highways.values()].filter((r) => r && r.box[0] <= x1 && r.box[2] >= x0 && r.box[1] <= z1 && r.box[3] >= z0 && stands(r));
       return near(x0, z0, x1, z1);
     }),
   );

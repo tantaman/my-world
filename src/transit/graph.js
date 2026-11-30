@@ -17,7 +17,7 @@ import { ahead } from '../railway/lines.js';
 
 const PATH_STEP = 10; // samples between the points a road is drawn by (about 40 m)
 
-const kindOf = (id) => (String(id).startsWith('station:') ? 'station' : String(id).startsWith('airfield:') ? 'airfield' : 'town');
+const kindOf = (id) => (String(id).startsWith('station:') ? 'station' : String(id).startsWith('airfield:') ? 'airfield' : String(id).startsWith('interchange:') ? 'interchange' : 'town');
 
 // The points of a road, [[x, z], …], for drawing it by.
 function roadPath(road) {
@@ -49,7 +49,7 @@ export function buildNetwork({ roads = [], lines = [], fields = [], extra = [] }
     // (a spur ends at the front of its station, a little way from where the
     // station itself is: a walk of its own, that linkNear finds)
     net.node(road.to, kindOf(road.to), road.toName, road.x[n], road.z[n]);
-    net.both({ from: road.from, to: road.to, mode: 'road', length: road.length, time: road.length / SPEED.road, via: 'road', path: roadPath(road), name: road.spur ? 'the spur' : 'the road' });
+    net.both({ from: road.from, to: road.to, mode: 'road', length: road.length, time: road.length / SPEED.road, via: 'road', path: roadPath(road), name: road.spur ? 'the spur' : road.highway ? 'the highway' : 'the road', fast: !!road.highway });
   }
   // the trains: from each station to the next the way the line goes
   for (const line of lines) {

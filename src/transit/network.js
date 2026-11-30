@@ -7,11 +7,13 @@
 //   a town's gate        `town:3:-2`    where its roads meet
 //   a station            `station:...`  where a line's trains stand
 //   an airfield          `airfield:...` where the plane stands
+//   an interchange       `interchange:...` where a highway begins or ends
 //   a landing            `landing:...`  where a ferry ties up
 //
 // and the edges between them are the ways there are:
 //
-//   road     a road, or the spur to a station or an airfield (either way)
+//   road     a road, a highway, or the spur to a station, an airfield or an
+//            interchange (either way)
 //   rail     the next station on a line (the way the trains go)
 //   flight   from one airfield to another
 //   ferry    across the water from one landing to another (either way)
@@ -33,6 +35,7 @@ export const SPEED = {
   walk: 3.4, // across the country, over what the land is
   road: 5.6, // on a road, which is flat and clear
   drive: 19, // in a car, on one
+  highway: 30, // ...on a highway
   hike: 2.8, // a footpath over a pass
   ferry: 5.2,
 };
@@ -202,7 +205,7 @@ export function route(net, from, to, { car = false, reach = WALK_REACH } = {}) {
       let c = e.time;
       // boarding: waiting for a train, a plane, a boat, when you weren't on it already
       if (e.mode !== 'walk' && e.mode !== 'road' && e.mode !== 'hike' && e.via !== cur.via) c += WAIT[e.mode] ?? 0;
-      if (e.mode === 'road' && car) c = e.length / SPEED.drive;
+      if (e.mode === 'road' && car) c = e.length / (e.fast ? SPEED.highway : SPEED.drive);
       const nt = t + c;
       const nk = KEY(e.to, e.via);
       if (nt < (best.get(nk) ?? Infinity)) {

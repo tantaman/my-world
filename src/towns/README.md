@@ -91,6 +91,7 @@ building's look is a function in `buildings.js`.
 ```
 index.js              plugs it into the game: towns stood up as you come near, their people and sounds, on the map
 towns.js              where they are, grown from the seed, and how each is laid out along its street
+hubs.js               which town is a region's hub, where the highways and the trunk lines run between
 kinds.js              the kinds of town and the buildings in them, in tables: names, habitat, people
 buildings.js          what each building looks like: false fronts, a saloon, cottages, a church...
 people.js             the townsfolk (../people/folk.js), stood up a few at a time: strolling, waving, watching
