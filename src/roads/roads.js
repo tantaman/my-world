@@ -121,6 +121,10 @@ export const CROSS_UP = 1.2; // m: a rail no higher than this over the ground is
 const SMOOTH = [40, 6]; // passes of smoothing the surveyed way gets, and how many more rounds if it bends too tightly
 const RAMP = [24, 0.17]; // m out of a gate (and either side of a level crossing) where a road may climb more steeply, and how steeply
 const SOFT = 4; // samples either side over which the road's height is rounded off
+export const SPUR_MAX = 5200; // m: the furthest a town's gate may be from a station or an airfield for a spur to go there
+const SPUR_TRIES = 3; // towns, nearest first, a spur is tried to
+const SPUR_LEAD = 36; // m: a spur's last straight run in to the front of what it comes to
+const SPUR_GATE_FREE = 70; // m from its town's gate within which a spur may run beside the roads there
 const SALT = 0x40ad5;
 const OFFSET = [3571, -7121];
 
@@ -242,6 +246,18 @@ export class Roads {
       },
     });
     this.links = this.search.known; // "ci:cj:dir" -> road, or null
+    // The spurs: a road from a town to a station or an airfield (see
+    // growSpur), found a terminal at a time. Terminals are what the features
+    // that have them tell us of (addTerminal): id -> { id, kind, name, site,
+    // x, z, ax, az }.
+    this.terminals = new Map();
+    this.spurSearch = new Searches({
+      grow: (id) => this._growSpur(id),
+      found: (id, road) => {
+        if (road) for (const fn of this.listeners) fn(road);
+      },
+    });
+    this.spurs = this.spurSearch.known; // terminal id -> road, or null
   }
 
   // Links asked about and not yet surveyed.
@@ -251,12 +267,85 @@ export class Roads {
 
   // A survey may wait for what it keeps clear of (not when one's wanted outright).
   get patient() {
-    return this.search.patient;
+    return this.search.patient && this.spurSearch.patient;
   }
 
   // fn(road) whenever a road has been surveyed (and is there).
   onRoad(fn) {
     this.listeners.push(fn);
+  }
+
+  // ── Spurs ──────────────────────────────────────────────────────────────────
+  // A station or an airfield is somewhere to be got to: it has a spur, a road
+  // from the nearest town's gate (one of the nearest few, the first that the
+  // land will take) to the front of the station house, or the back of the
+  // apron. Like any road it is grown from the seed alone: it waits for every
+  // road that could come near it to be surveyed first, and goes round them.
+  addTerminal(t) {
+    if (!this.terminals.has(t.id)) this.terminals.set(t.id, t);
+  }
+
+  // The spur to a terminal: surveyed now if it hasn't been, or null (no town
+  // near enough, or no way over the land).
+  spur(id) {
+    return this.terminals.has(id) ? this.spurSearch.get(id) : null;
+  }
+
+  // ...or undefined if it hasn't been surveyed yet, and then it's queued.
+  peekSpur(id) {
+    return this.terminals.has(id) ? this.spurSearch.peek(id) : null;
+  }
+
+  // The spurs from the terminals known so far that could come within a
+  // rectangle of the world; those not yet surveyed are left out (and queued)
+  // unless wait.
+  spursWithin(x0, z0, x1, z1, wait = false) {
+    const out = [];
+    for (const t of this.terminals.values()) {
+      if (t.x < x0 - SPUR_MAX || t.x > x1 + SPUR_MAX || t.z < z0 - SPUR_MAX || t.z > z1 + SPUR_MAX) continue;
+      const road = wait ? this.spur(t.id) : this.peekSpur(t.id);
+      if (road && road.box[0] <= x1 && road.box[2] >= x0 && road.box[1] <= z1 && road.box[3] >= z0) out.push(road);
+    }
+    return out;
+  }
+
+  // The roads between towns and the spurs, in a rectangle of the world.
+  all(x0, z0, x1, z1, wait = true) {
+    return [...this.within(x0, z0, x1, z1, wait), ...this.spursWithin(x0, z0, x1, z1, wait)];
+  }
+
+  *_growSpur(id) {
+    const gen = this.gen;
+    const t = this.terminals.get(id);
+    if (!t) return null;
+    // the towns round it, nearest gate first
+    const R = Math.ceil(SPUR_MAX / CELL);
+    const ci = Math.floor(t.x / CELL);
+    const cj = Math.floor(t.z / CELL);
+    const near = [];
+    for (let j = cj - R; j <= cj + R; j++) {
+      for (let i = ci - R; i <= ci + R; i++) {
+        const T = yield* this._town(i, j);
+        if (!T) continue;
+        const g = gateOf(gen, T);
+        const d = Math.hypot(g.x - t.x, g.z - t.z);
+        if (d <= SPUR_MAX) near.push({ T, g, d });
+      }
+    }
+    near.sort((p, q) => p.d - q.d || (p.T.id < q.T.id ? -1 : 1));
+    for (const { T, g } of near.slice(0, SPUR_TRIES)) {
+      const road = yield* this._survey({ ...g, site: T }, { ...t, lead: SPUR_LEAD }, {
+        id: `spur:${id}`,
+        spur: true,
+        from: T.id,
+        to: id,
+        fromName: T.name,
+        toName: t.name,
+        surface: lived(T) ? 'paved' : 'gravel',
+      }, true);
+      if (road) return road;
+    }
+    return null;
   }
 
   // The road from square (ci, cj) the way `dir` ('e', 's'), or null.
@@ -322,15 +411,25 @@ export class Roads {
     }
     want.sort((a, b) => a[0] - b[0]);
     for (const [, k] of want) this.queue.add(k);
+    const spurs = [];
+    for (const t of this.terminals.values()) {
+      const d = Math.hypot(t.x - x, t.z - z);
+      if (d < r + SPUR_MAX && !this.spurs.has(t.id)) spurs.push([d, t.id]);
+    }
+    spurs.sort((a, b) => a[0] - b[0]);
+    for (const [, id] of spurs) this.spurSearch.queue.add(id);
   }
 
   // Survey queued links for up to `ms` milliseconds. -> how many are left.
   pump(ms) {
-    return this.search.pump(ms);
+    const left = this.search.pump(ms);
+    return left + this.spurSearch.pump(Math.max(1, ms / 2));
   }
 
   // The road with this id, or null.
   byId(id) {
+    const sp = /^spur:(.+)$/.exec(String(id));
+    if (sp) return this.spur(sp[1]);
     const m = /^road:(-?\d+):(-?\d+):([es])$/.exec(String(id));
     return m ? this.link(Number(m[1]), Number(m[2]), m[3]) : null;
   }
@@ -393,10 +492,40 @@ export class Roads {
     const gA = gateOf(gen, A);
     const gB = gateOf(gen, B);
     yield;
-    const x0 = Math.min(gA.x, gB.x) - MARGIN;
-    const z0 = Math.min(gA.z, gB.z) - MARGIN;
-    const x1 = Math.max(gA.x, gB.x) + MARGIN;
-    const z1 = Math.max(gA.z, gB.z) + MARGIN;
+    return yield* this._survey({ ...gA, site: A }, { ...gB, site: B }, {
+      id: `road:${ci}:${cj}:${dir}`,
+      ci,
+      cj,
+      dir,
+      from: A.id,
+      to: B.id,
+      fromName: A.name,
+      toName: B.name,
+      surface: lived(A) && lived(B) ? 'paved' : 'gravel',
+    });
+  }
+
+  // The road between two ends, or null: what it keeps clear of, the least
+  // costly way over the land, the curve, how high it runs, and whether it is
+  // worth building. An end is { x, z, ax, az (the unit vector pointing away
+  // from what it joins), site (what is there, which the road may come near
+  // at its end), h (the top of the road there; left out and worked out from
+  // the ground for an end that has a lead) } and, for something that isn't a
+  // town's gate, lead: the road comes up to the end by a straight run of that
+  // many metres, which the way it is found over the land stops short of.
+  // `meta` is what is written down about it, as it's written (id, from, to…).
+  *_survey(a, b, meta, spur = false) {
+    const gen = this.gen;
+    const gA = a;
+    const gB = b;
+    const A = a.site;
+    const B = b.site;
+    const pa = endOf(a);
+    const pb = endOf(b);
+    const x0 = Math.min(a.x, b.x, pa.x, pb.x) - MARGIN;
+    const z0 = Math.min(a.z, b.z, pa.z, pb.z) - MARGIN;
+    const x1 = Math.max(a.x, b.x, pa.x, pb.x) + MARGIN;
+    const z1 = Math.max(a.z, b.z, pa.z, pb.z) + MARGIN;
     if (this.keepOff(x0, z0, x1, z1)) return null;
 
     // ── What it keeps clear of ──
@@ -426,6 +555,14 @@ export class Roads {
     yield;
     const lines = this.lines(x0, z0, x1, z1);
     yield;
+    // a spur goes round the roads there (all of them, so that it is the same
+    // wherever it's found from), but for where they meet at its own gate
+    let roads = [];
+    if (spur) {
+      while (this.patient && !this.allKnown(x0, z0, x1, z1)) yield WAIT;
+      roads = this.within(x0, z0, x1, z1);
+      yield;
+    }
 
     // ── The grid ──
     const nx = Math.ceil((x1 - x0) / GRID) + 1;
@@ -466,6 +603,18 @@ export class Roads {
       }
       yield;
     }
+    for (const road of roads) {
+      const keep = 2 * WIDE + KEEP + 4;
+      for (let q = 0; q < road.n; q += 2) {
+        const rx = road.x[q];
+        const rz = road.z[q];
+        if (rx < x0 - keep || rx > x1 + keep || rz < z0 - keep || rz > z1 + keep) continue;
+        if (a.site && !a.lead && Math.hypot(rx - a.x, rz - a.z) < SPUR_GATE_FREE) continue;
+        const [i0, i1, j0, j1] = range(rx - keep, rx + keep, rz - keep, rz + keep);
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (Math.hypot(nodeX(i) - rx, nodeZ(j) - rz) <= keep) blocked[j * nx + i] = 1;
+      }
+      yield;
+    }
     // the railway: crossed on the level where its rail is low, gone round elsewhere
     for (const line of lines) {
       for (let q = 0; q < line.n; q++) {
@@ -486,6 +635,7 @@ export class Roads {
         }
       }
       for (const st of line.stations) {
+        if (st === A || st === B) continue; // (the one a spur comes to)
         const [i0, i1, j0, j1] = range(st.box[0] - m, st.box[2] + m, st.box[1] - m, st.box[3] + m);
         for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (onPlan(st, nodeX(i), nodeZ(j), m)) blocked[j * nx + i] = 1;
       }
@@ -531,15 +681,17 @@ export class Roads {
       const j = Math.round((p.z - z0) / GRID);
       return j * nx + i;
     };
-    const from = snap(gA);
-    const to = snap(gB);
+    const from = snap(pa);
+    const to = snap(pb);
     if (blocked[from] || blocked[to]) return null;
     const path = yield* astar({ nx, nz, hg, extra, blocked }, from, to, Math.atan2(gA.az, gA.ax), Math.atan2(-gB.az, -gB.ax));
     if (!path) return null;
 
     // ── A smooth curve through it ──
     const way = [[gA.x, gA.z]];
+    if (a.lead) way.push([pa.x, pa.z]);
     for (let q = 1; q < path.length - 1; q++) way.push([nodeX(path[q] % nx), nodeZ(Math.floor(path[q] / nx))]);
+    if (b.lead) way.push([pb.x, pb.z]);
     way.push([gB.x, gB.z]);
     const pts = resampleOpen(way, 9);
     let curve = null;
@@ -562,9 +714,10 @@ export class Roads {
     // their leads are allowed in by their own towns)
     {
       const { n, x, z } = curve;
-      const lead = Math.ceil(GATE_KEEP / curve.ds);
+      const leadA = Math.ceil(((a.lead || 0) + GATE_KEEP) / curve.ds);
+      const leadB = Math.ceil(((b.lead || 0) + GATE_KEEP) / curve.ds);
       for (let i = 0; i < n; i++) {
-        const nearEnd = i < lead || i > n - 1 - lead;
+        const nearEnd = i < leadA || i > n - 1 - leadB;
         for (const s of shapes) {
           if (nearEnd && s.site && (s.site === A || s.site === B)) continue;
           if (inShape(s, x[i], z[i], WIDE + 1)) return null;
@@ -612,9 +765,10 @@ export class Roads {
       }
       yield;
     }
-    // the ends meet their gates
-    floor[0] = gA.h;
-    floor[n - 1] = gB.h;
+    // the ends meet their gates (an end that isn't one is as high as the
+    // ground at it: the road has only to come up to it)
+    floor[0] = gA.h ?? floor[0];
+    floor[n - 1] = gB.h ?? floor[n - 1];
     pin[0] = pin[n - 1] = 1;
     // steeper for a short way out of a gate and up to a level crossing
     const steep = new Float64Array(n).fill(GRADE);
@@ -655,15 +809,7 @@ export class Roads {
 
     // ── Writing it down ──
     const road = {
-      id: `road:${ci}:${cj}:${dir}`,
-      ci,
-      cj,
-      dir,
-      from: A.id,
-      to: B.id,
-      fromName: A.name,
-      toName: B.name,
-      surface: lived(A) && lived(B) ? 'paved' : 'gravel',
+      ...meta,
       n,
       ds,
       length: (n - 1) * ds,
@@ -683,6 +829,10 @@ export class Roads {
     return road;
   }
 }
+
+// Where a road's way over the land begins or ends: its end, or, for an end
+// with a lead, the far end of the lead.
+const endOf = (e) => (e.lead ? { x: e.x + e.ax * e.lead, z: e.z + e.az * e.lead } : e);
 
 // Whether a town is lived in, and kept up (a paved road goes there).
 const lived = (t) => !KINDS[t.kind].abandoned && KINDS[t.kind].style !== 'creepy';
