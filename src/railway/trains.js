@@ -763,11 +763,11 @@ export class Smoke {
     }
     this.list = out;
     const n = Math.min(out.length, PUFFS);
-    // far ones first, so the near ones lie over them
+    // near ones first (they cut out, and write depth, as leaves do)
     const drawn = out.slice(0, n);
     if (eye) {
       for (const q of drawn) q.far = (q.x - eye.x) ** 2 + (q.y - eye.y) ** 2 + (q.z - eye.z) ** 2;
-      drawn.sort((a, b) => b.far - a.far);
+      drawn.sort((a, b) => a.far - b.far);
     }
     // measured from a spot kept near them, not from the middle of the world
     // (render/origin.js), so they don't jitter a long way out
