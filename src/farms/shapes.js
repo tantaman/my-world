@@ -12,6 +12,13 @@
 //   s.beam([0, 0, 0], [1, 2, 0], 0.1, color);             // a thin box from a to b
 //   const mesh = new THREE.Mesh(s.build(), material);
 //
+// What a photograph is to be laid on (render/coat.ts) is said while it is
+// added: `s.skin = 1` for the shapes that are, say, bark, and `s.skin = 0` for
+// the rest (the leaves of the same tree). If any were skinned the geometry
+// carries it, as `aSkin` (0..1 a vertex), and `aGrain`, which way the grain runs
+// at each vertex (a beam's length, a post's height; none for round things,
+// which are laid all round).
+//
 // Colours are THREE.Color. Nothing in here knows about the world.
 
 import * as THREE from 'three';
@@ -23,7 +30,10 @@ const _v = new THREE.Vector3();
 const _c = new THREE.Color();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
+const _g = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
+const UP_GRAIN = [0, 1, 0]; // a box's, its height
+const LONG_GRAIN = [0, 0, 1]; // a beam's, its length
 
 const unit = new Map(); // the unit shapes, made once
 function shape(key, make) {
@@ -37,16 +47,24 @@ export class Shapes {
     this.pos = [];
     this.nor = [];
     this.col = [];
+    this.skins = [];
+    this.grains = [];
+    this.skin = 0;
+    this.skinned = false;
     this.n = 0;
   }
 
   // Add a unit shape, placed by `matrix`, coloured by color(p, n, out), where
-  // p and n are its place and normal in the shape's own frame.
-  add(geo, matrix, color) {
+  // p and n are its place and normal in the shape's own frame. `grain` is the
+  // way its grain runs in that frame, if it is flat-sided and has one.
+  add(geo, matrix, color, grain = null) {
     const P = geo.attributes.position;
     const N = geo.attributes.normal;
     const idx = geo.index;
     _n.getNormalMatrix(matrix);
+    if (grain) _g.set(grain[0], grain[1], grain[2]).transformDirection(matrix);
+    else _g.set(0, 0, 0);
+    if (this.skin > 0) this.skinned = true;
     // (a shape may be indexed, as a box, a cylinder and a sphere are: its triangles are the indices', in order)
     const count = idx ? idx.count : P.count;
     for (let k = 0; k < count; k++) {
@@ -59,6 +77,8 @@ export class Shapes {
       _v.applyMatrix3(_n).normalize();
       this.pos.push(_p.x, _p.y, _p.z);
       this.nor.push(_v.x, _v.y, _v.z);
+      this.skins.push(this.skin);
+      this.grains.push(_g.x, _g.y, _g.z);
     }
     this.n += count;
   }
@@ -120,7 +140,7 @@ export class Shapes {
   box(x0, y0, z0, x1, y1, z1, color) {
     const g = shape('box', () => new THREE.BoxGeometry(1, 1, 1));
     _m.compose(_p.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), _q.identity(), _s.set(x1 - x0, y1 - y0, z1 - z0));
-    this.add(g, _m, () => color);
+    this.add(g, _m, () => color, UP_GRAIN);
   }
 
   // A box turned about the vertical: middled on (x, y, z), w across (x), h up, d deep (z), turned `yaw`.
@@ -128,7 +148,7 @@ export class Shapes {
     const g = shape('box', () => new THREE.BoxGeometry(1, 1, 1));
     _q.setFromAxisAngle(UP, yaw);
     _m.compose(_p.set(x, y, z), _q, _s.set(w, h, d));
-    this.add(g, _m, () => color);
+    this.add(g, _m, () => color, UP_GRAIN);
   }
 
   // A thin box from a to b, w wide.
@@ -140,7 +160,7 @@ export class Shapes {
     // its long side is z: turn z to run along a to b
     _q.setFromUnitVectors(_p.set(0, 0, 1), _v);
     _m.compose(_s.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2), _q, new THREE.Vector3(w, w, len));
-    this.add(g, _m, () => color);
+    this.add(g, _m, () => color, LONG_GRAIN);
   }
 
   // A flat piece through four corners [x, y, z], anticlockwise seen from the front.
@@ -162,7 +182,10 @@ export class Shapes {
       this.pos.push(p[0], p[1], p[2]);
       this.nor.push(nx, ny, nz);
       this.col.push(color.r, color.g, color.b);
+      this.skins.push(this.skin);
+      this.grains.push(0, 0, 0);
     }
+    if (this.skin > 0) this.skinned = true;
     this.n += 6;
   }
 
@@ -175,6 +198,10 @@ export class Shapes {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    if (this.skinned) {
+      g.setAttribute('aSkin', new THREE.Float32BufferAttribute(this.skins, 1));
+      g.setAttribute('aGrain', new THREE.Float32BufferAttribute(this.grains, 3));
+    }
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;

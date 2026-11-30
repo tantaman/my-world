@@ -100,7 +100,11 @@ whole number of repeats in the world's period. `?no=photos` leaves them out.
 What people build can be photographed the same way: the building material
 (`build/surfaces.js`) takes photos for its brick, stone, pavers, asphalt and
 concrete, and Washington's walls and paving have them
-(`washington/look.js`). A wall's is laid along its own grain, from its
+(`washington/look.js`), and the farms' boards, tin, shingles and gravel
+(`farms/skins.js`). What the building material doesn't draw (what grows, what
+is soft: bark, a rail, plough, straw, a hide) takes a photo through
+`coat.ts`, a copy of a plain vertex-coloured material that lays it in the
+object's own frame, so it goes with an instance or a skinned animal. A wall's is laid along its own grain, from its
 corner and its foot; paving's from above, as the floor's.
 
 **Set against photographs.** The look is measured against real photographs
@@ -252,6 +256,7 @@ views.ts              the screen split between cameras: a part each, each drawn 
 uniforms.js           shader uniforms everything shares: time, wind, sky
 skyLight.ts           the sky as light: the light all round (a probe), and the sky that glossy things mirror
 photos.ts             photographs of real surfaces: loading them, and laying them over a colour (PHOTO_GLSL)
+coat.ts               a photograph over a plain vertex-coloured material, in the object's own frame: bark, wood grain, soil, hides
 glsl.js               shared GLSL: noise (and in three dimensions), patterns over the world, sky, ground colour, relief, a mirror
 lights.js             light given off by things: a pool of real lights for those that matter most, and their shadows
 casters.ts            shadows drawn from just the instances each light reaches, not whole meshes of them

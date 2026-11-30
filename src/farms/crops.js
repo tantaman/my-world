@@ -36,6 +36,8 @@ export function treeGeometry(crop, variant = 0) {
   const cy = T.trunk + (T.height - T.trunk) * 0.48;
   const ry = (T.height - T.trunk) * 0.42;
   // the trunk, a little crooked, and its limbs up into the canopy
+  // (the bark gets a photograph's: render/coat.ts, by what is skinned here)
+  s.skin = 1;
   s.drum(0, 0, 0, T.trunk * 0.16, T.trunk * 0.1, T.trunk + 0.12, BARK, { sides: 7 });
   const limbs = crop === 'maple' ? 5 : 4;
   for (let i = 0; i < limbs; i++) {
@@ -43,6 +45,7 @@ export function treeGeometry(crop, variant = 0) {
     const out = T.spread * (0.4 + rnd() * 0.25);
     s.beam([0, T.trunk, 0], [Math.cos(a) * out, cy - 0.05 + rnd() * 0.3, Math.sin(a) * out], T.trunk * 0.085, BARK_DARK);
   }
+  s.skin = 0;
   // the canopy: many small clumps of leaf, in an ellipsoid, nearly one colour
   // (a few big ones cross each other in hard creases; these read as foliage)
   const clumps = crop === 'maple' ? 36 : 21;

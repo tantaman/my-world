@@ -113,6 +113,17 @@ scale; the splash of bobbing for apples, a ring on a bottle, a crowd cheering;
 the bonfire's roar and its pops; and the band and the crowd's murmur over the
 lawn; and the animals': a moo, a bleat, a cluck, a crow.
 
+**What it's dressed in.** The colours are the code's (the barn's red, the white of
+the house, the leaves), but the surfaces are photographs of real ones, CC0 scans
+that give the colours the clutter and lumps of the real thing (`skins.js`): the
+barn's boards run up and down, weathered and flaking, and the house's lie in
+courses; the barn's roof is corrugated iron, ribbed as the sheet is, rusting at
+the laps, and the house's is grey shingles; the yard is packed gravel with stones
+in it; the trees have bark on their trunks and limbs (and not on their leaves), the
+fences the grain of old grey wood; the ruts are mud, and the strawberries stand on
+real straw, as the round bales are; and on the cows and goats, over their
+coats, the faintest grain of leather. `?no=photos` leaves them out.
+
 **Where they are** is grown from the seed and the land (`farms.js`). A road
 long enough to have a stretch out in the country (paved, or gravel out to a
 ghost town) may have a farm, from the seed and the road alone, and so what it
@@ -166,7 +177,8 @@ barnyard.js    the coop, its ramp and its feed, and the pens' sheds, troughs, tu
 animals.js      the cows, goats, hens and rooster: bodies built on the wildlife's skeleton and gaits, and a rig of their own for chickens
 wander.js       what they do: graze or peck, wander, look at you, come over, flee, go for feed (as numbers)
 crops.js       what grows: trees, fruit, a strawberry plant, a pumpkin, bales (made once, shared)
-shapes.js      plain shapes with a colour at every vertex; parts.js the building material's pieces and paints
+shapes.js      plain shapes with a colour at every vertex (and which are bark or wood, for a photograph); parts.js the building material's pieces and paints
+skins.js       the photographs it's dressed in: boards, tin, shingles and gravel on the building material; bark, rails, straw, mud, hay and hides
 signs.js       the signs, painted on canvases: the board by the road, the chalkboard, the banners
 tractor.js     the tractor and the hay wagon: their models, and how the tractor drives
 ride.js        the hay ride's way round: where the tractor and the wagon are, and how they sit
