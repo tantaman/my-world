@@ -37,7 +37,7 @@ const ARRIVE = 24; // m from a spot (across), under the water, that you've dived
 const BOB = 0.05; // m the buoy rides up and down
 // A faint light over each spot, so it can be made out in the gloom: cold, as
 // what's left of daylight is at depth. Pool light (render/lights.js).
-const GLOW = { color: [0.45, 0.7, 0.85], power: 5, range: 26, decay: 1.6, height: 5 }; // candela, m, m above the bed
+const GLOW = { color: [0.45, 0.7, 0.85], power: 60, range: 32, decay: 1.6, height: 6 }; // candela, m, m above the bed
 // A diver-down flag.
 const GLYPH = ['#......', '###....', '#####..', '####...', '#......', '#......', '#......'];
 
