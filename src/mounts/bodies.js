@@ -109,7 +109,7 @@ function buildHorse(seed, look = BUCKSKIN, dims = HORSE) {
 // (a stout bone, tapering) with two ranks of feathers fanned back from it: the
 // long flight feathers, swept further back near the body and out towards the
 // tip, and shorter coverts over their roots. About 4 m across, tip to tip.
-const WING = { x: 0.2, y: 0.34, z: 0.42, arm: 1.7, feathers: 11 };
+const WING = { x: 0.2, y: 0.34, z: 0.42, arm: 1.7, feathers: 13 };
 function makeWings(r, sk) {
   const white = lin(0xf6f4ef);
   const shade = lin(0xdde2f0);
@@ -117,7 +117,7 @@ function makeWings(r, sk) {
   for (const side of [1, -1]) {
     const bone = r.bone(sk.body, side * WING.x, WING.y, WING.z, side > 0 ? 'wingR' : 'wingL');
     // the arm: from the shoulder out and a little back
-    r.part(bone, stick(0.06, 0.018, 6), { matrix: along(0, 0, 0, side * WING.arm, 0.05, -0.34, 1, 1), color: white });
+    r.part(bone, stick(0.085, 0.025, 6), { matrix: along(0, 0, 0, side * WING.arm, 0.05, -0.34, 1, 1), color: white });
     for (let k = 0; k < WING.feathers; k++) {
       const t = k / (WING.feathers - 1);
       // where on the arm it grows from, and which way it points
@@ -129,8 +129,8 @@ function makeWings(r, sk) {
       const len = 0.85 + 0.5 * t;
       const colour = k % 2 ? white : shade;
       // (a flat leaf, lying along its direction, a little lower with each)
-      r.part(bone, ellipsoid(len / 2, 0.012, 0.075 + 0.02 * (1 - t), 7, 3), { matrix: at(ax + dx * len * 0.5, -0.012 * k, az + dz * len * 0.5, 0, Math.atan2(-dz, dx), 0), color: colour, grain: 0.06 });
-      if (k < WING.feathers - 1) r.part(bone, ellipsoid(len * 0.2, 0.014, 0.085, 6, 3), { matrix: at(ax + dx * len * 0.2, 0.012, az + dz * len * 0.2, 0, Math.atan2(-dz, dx), 0), color: white, grain: 0.05 });
+      r.part(bone, ellipsoid(len / 2, 0.014, 0.13 + 0.04 * (1 - t), 7, 3), { matrix: at(ax + dx * len * 0.5, -0.012 * k, az + dz * len * 0.5, 0, Math.atan2(-dz, dx), 0), color: colour, grain: 0.06 });
+      if (k < WING.feathers - 1) r.part(bone, ellipsoid(len * 0.3, 0.016, 0.15, 6, 3), { matrix: at(ax + dx * len * 0.2, 0.012, az + dz * len * 0.2, 0, Math.atan2(-dz, dx), 0), color: white, grain: 0.05 });
     }
     wings.push({ bone, side });
   }
