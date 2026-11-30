@@ -516,6 +516,16 @@ export class PegasusBody extends HorseBody {
     if (this.onStep && flying && this.effort > 0.2 && before > 0 && stroke <= 0) this.onStep(s.x, s.y, s.z, 'wing');
     // nose up climbing and down diving, as a flier holds itself
     if (flying) this.sk.body.rotation.x -= clamp(s.vy * 0.04, -0.4, 0.3) * this.spread;
+    // legs drawn up: the forelegs folded back at the knee, the hind ones
+    // trailing out behind, as a horse's do in the air
+    const tuck = smoothstep(0.3, 0.9, this.spread);
+    if (tuck > 0.001) {
+      for (const leg of Object.values(this.sk.legs)) {
+        leg.upper.rotation.x = lerp(leg.upper.rotation.x, leg.fore ? -0.8 : 0.5, tuck);
+        leg.lower.rotation.x = lerp(leg.lower.rotation.x, leg.fore ? 1.9 : 1.2, tuck);
+        leg.foot.rotation.x = lerp(leg.foot.rotation.x, leg.fore ? -0.5 : -0.6, tuck);
+      }
+    }
   }
 }
 
