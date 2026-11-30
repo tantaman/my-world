@@ -683,6 +683,7 @@ export const CAR_BOX = { half: 1.15, top: 3.4 };
 const PUFFS = 240;
 const PUFF_LIFE = [2.8, 4.6]; // s
 const BREEZE = [0.8, 0.45]; // m/s the smoke drifts, at an ordinary wind
+const SMOKE_GLOW = 0.55; // the puffs' own light by day, which night takes away
 const EMBERS = 90;
 const EMBER_LIFE = [0.7, 1.7]; // s
 const EMBER_FALL = 3.5; // m/s² they come down at
@@ -694,7 +695,8 @@ export class Smoke {
     // smooth, round puffs, lit by the sky: shaded soft, not faceted
     const geo = new THREE.IcosahedronGeometry(0.5, 2);
     // (a little light of its own, warm, so it isn't the cold grey of a shadowed sky)
-    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: false, emissive: 0x8a7a68, emissiveIntensity: 0.55 });
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: false, emissive: 0x8a7a68, emissiveIntensity: SMOKE_GLOW });
+    this.mat = mat;
     this.mesh = new THREE.InstancedMesh(geo, mat, PUFFS);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
@@ -731,8 +733,10 @@ export class Smoke {
     this.embers.push({ x: p.x, y: p.y, z: p.z, vx: vx + j(), vy: vy + Math.random() * 1.5, vz: vz + j(), age: 0, life, size: 0.05 + Math.random() * 0.07 });
   }
 
-  // wind: how hard it's blowing (the shared wind's strength, about 0..2)
-  update(dt, wind = 1) {
+  // wind: how hard it's blowing (the shared wind's strength, about 0..2);
+  // night: 0 by day .. 1 (the puffs have no light of their own in the dark)
+  update(dt, wind = 1, night = 0) {
+    this.mat.emissiveIntensity = SMOKE_GLOW * (1 - 0.9 * night);
     const out = [];
     const bx = BREEZE[0] * wind;
     const bz = BREEZE[1] * wind;

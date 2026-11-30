@@ -721,7 +721,7 @@ export function installRailway(game) {
       list.sort((a, b) => a.d - b.d);
       heard.heard = list.slice(0, HEARD);
       dusk(SKY.uNight.value);
-      smoke.update(dt, SHARED.uWind.value);
+      smoke.update(dt, SHARED.uWind.value, SKY.uNight.value);
       seatRiders();
 
       // coming to a station on foot
