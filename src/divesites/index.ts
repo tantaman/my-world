@@ -74,14 +74,25 @@ export function installDivesites(game: Game) {
   const look = lazy(() => import('./look.js'));
   const shown = new Map<string, any>(); // id -> { spot, object, buoy }
   const buoyAt = (s: any) => new THREE.Vector3(s.x, s.level + 0.1, s.z);
-  function show(s: any) {
+  // A spot waits for the models it is made from (they come when it is first
+  // wanted), but not for ever: where one won't come, it's built from what code
+  // can make (render/models.ts).
+  const WAIT = 8; // s
+  const waiting = new Map<string, number>();
+  function show(s: any): boolean {
     const m = look.want();
-    if (!m) return;
+    if (!m) return false;
+    const since = waiting.get(s.id) ?? clock;
+    waiting.set(s.id, since);
+    const here = m.needs(s).map((h: any) => !!h.want());
+    if (!here.every(Boolean) && clock - since < WAIT) return false;
+    waiting.delete(s.id);
     const built = m.buildSpot(s, (dx: number, dz: number) => ground(s.x + dx, s.z + dz) - s.bed);
     built.object.position.set(s.x, s.bed, s.z);
     built.buoy.object.position.copy(buoyAt(s));
     scene.add(built.object, built.buoy.object);
     shown.set(s.id, { spot: s, ...built });
+    return true;
   }
   function hide(e: any) {
     scene.remove(e.object, e.buoy.object);
@@ -180,7 +191,7 @@ export function installDivesites(game: Game) {
         for (const e of [...shown.values()]) if (Math.hypot(e.spot.x - at.x, e.spot.z - at.z) > HIDE) hide(e);
       }
       // one a frame
-      if (queue.length && look.want()) show(queue.shift());
+      if (queue.length && show(queue[0])) queue.shift();
 
       const t = now / 1000;
       const p = player.pos;
