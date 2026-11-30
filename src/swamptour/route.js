@@ -13,7 +13,8 @@
 // How fast: quick in open water, slow in a narrow canal, slower round a
 // tight bend, and easing down to nothing at each stop and up again after.
 
-import { smoothstep, lerp } from '../noise.js';
+import { Course as BaseCourse } from '../core/course.ts';
+import { MinHeap as Heap } from '../core/heap.ts';
 
 export const CELL = 2; // m: the grid the way is looked for on
 export const CLEAR = 0.55; // m of water either side of the boat's middle, at the least: its hull brushes the reeds
@@ -25,10 +26,10 @@ const STEP = 1; // m between the points the way is kept as
 const SNAP = 60; // m from a stop that the water for it may be looked for
 // m/s: in a narrow canal and out on open water; the clearance (m) each is for
 export const PACE = { narrow: 5, open: 13, idle: 1.2 };
-const PACE_CLEAR = [1.2, 9];
-const SIDEWAYS = 2.2; // m/s² the boat may be pulled round a bend
-const SPEED_UP = 1.1; // m/s² it gathers way at
-const SLOW_DOWN = 1.6; // m/s² it sheds it at
+// ...and all of how the airboat goes (core/course.ts): the clearance (m) those
+// two speeds are for, and how hard it's pulled round a bend (m/s²), gathers
+// way and sheds it
+const AIRBOAT = { ...PACE, clear: [1.2, 9], sideways: 2.2, speedUp: 1.1, slowDown: 1.6 };
 
 // shore(x, z): signed m to the nearest shore, negative in the water.
 // stops: [[x, z], ...] in order: the landing first (and last, for a loop).
@@ -175,55 +176,6 @@ function astar(a, b, w, h, ok, cost) {
   return path.reverse();
 }
 
-// a binary heap of ints by priority, least first
-class Heap {
-  constructor() {
-    this.k = [];
-    this.p = [];
-  }
-  get size() {
-    return this.k.length;
-  }
-  push(k, p) {
-    const K = this.k;
-    const P = this.p;
-    let i = K.length;
-    K.push(k);
-    P.push(p);
-    while (i > 0) {
-      const up = (i - 1) >> 1;
-      if (P[up] <= p) break;
-      K[i] = K[up];
-      P[i] = P[up];
-      i = up;
-    }
-    K[i] = k;
-    P[i] = p;
-  }
-  pop() {
-    const K = this.k;
-    const P = this.p;
-    const top = K[0];
-    const k = K.pop();
-    const p = P.pop();
-    if (K.length) {
-      let i = 0;
-      for (;;) {
-        let c = 2 * i + 1;
-        if (c >= K.length) break;
-        if (c + 1 < K.length && P[c + 1] < P[c]) c++;
-        if (P[c] >= p) break;
-        K[i] = K[c];
-        P[i] = P[c];
-        i = c;
-      }
-      K[i] = k;
-      P[i] = p;
-    }
-    return top;
-  }
-}
-
 const keepBetween = (keep, a, b) => {
   for (let c = a + 1; c < b; c++) if (keep.has(c)) return true;
   return false;
@@ -299,86 +251,9 @@ function offTheBank(p, field, clear) {
 // A route laid out for going along: how far each point is from the start,
 // where the boat is and which way it heads at any distance along, and the
 // fastest it may go there to make each stop (`halts`: distances it comes to
-// a stand at) and not fly off a bend.
-export class Course {
+// a stand at) and not fly off a bend (core/course.ts, at the airboat's pace).
+export class Course extends BaseCourse {
   constructor(route, halts = []) {
-    const P = route.pts;
-    this.pts = P;
-    this.clear = route.clear;
-    this.legs = route.legs;
-    const n = P.length;
-    this.s = new Float32Array(n);
-    for (let i = 1; i < n; i++) this.s[i] = this.s[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
-    this.length = this.s[n - 1];
-    // the most it may go at each point: by how wide the water is, and how
-    // tight the bend
-    const v = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const wide = lerp(PACE.narrow, PACE.open, smoothstep(PACE_CLEAR[0], PACE_CLEAR[1], this.clear[i]));
-      const a = P[Math.max(0, i - 4)];
-      const b = P[i];
-      const c = P[Math.min(n - 1, i + 4)];
-      const turn = Math.abs(angle(Math.atan2(b[0] - a[0], b[1] - a[1]), Math.atan2(c[0] - b[0], c[1] - b[1])));
-      const span = Math.max(1, Math.hypot(c[0] - a[0], c[1] - a[1]));
-      const curve = turn / span; // 1/m
-      v[i] = Math.min(wide, curve > 1e-4 ? Math.sqrt(SIDEWAYS / curve) : wide);
-    }
-    // to a stand at each halt, and at the ends
-    v[0] = 0;
-    v[n - 1] = 0;
-    const stand = new Set();
-    for (const h of halts) {
-      const i = this.index(h);
-      stand.add(i);
-      stand.add(Math.min(n - 1, i + 1));
-    }
-    for (const i of stand) v[i] = 0;
-    for (let i = 1; i < n; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * SPEED_UP * (this.s[i] - this.s[i - 1])));
-    for (let i = n - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * SLOW_DOWN * (this.s[i + 1] - this.s[i])));
-    // (it never quite stops but where it means to: idle on)
-    for (let i = 1; i < n - 1; i++) if (!stand.has(i)) v[i] = Math.max(v[i], PACE.idle);
-    this.v = v;
-    // the way it heads at each point, looked a few metres ahead and behind
-    // so it doesn't twitch (at() goes smoothly from one to the next)
-    this.heading = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      const c = P[Math.min(n - 1, i + 3)];
-      const d = P[Math.max(0, i - 2)];
-      this.heading[i] = Math.atan2(c[0] - d[0], c[1] - d[1]);
-    }
-  }
-
-  // the point at or before distance s
-  index(s) {
-    let lo = 0;
-    let hi = this.s.length - 1;
-    while (hi - lo > 1) {
-      const mid = (lo + hi) >> 1;
-      if (this.s[mid] <= s) lo = mid;
-      else hi = mid;
-    }
-    return lo;
-  }
-
-  // Where it is at distance s: { x, z, yaw (the way it heads), v (the most it
-  // may go), clear (m of water either side) }
-  at(s, out = {}) {
-    const S = this.s;
-    const i = this.index(Math.max(0, Math.min(this.length, s)));
-    const j = Math.min(S.length - 1, i + 1);
-    const t = j > i ? Math.max(0, Math.min(1, (s - S[i]) / (S[j] - S[i]))) : 0;
-    const [a, b] = [this.pts[i], this.pts[j]];
-    out.x = a[0] + (b[0] - a[0]) * t;
-    out.z = a[1] + (b[1] - a[1]) * t;
-    // heading: turned smoothly from this point's to the next's, not all at
-    // once as it passes each, or the boat would jerk round a metre at a time
-    // and lurch over with it (it leans by how fast it turns)
-    const H = this.heading;
-    out.yaw = H[i] + angle(H[i], H[j]) * t;
-    out.v = this.v[i] + (this.v[j] - this.v[i]) * t;
-    out.clear = this.clear[i];
-    return out;
+    super(route, halts, AIRBOAT);
   }
 }
-
-const angle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));

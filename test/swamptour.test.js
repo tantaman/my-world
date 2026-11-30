@@ -17,7 +17,7 @@ import { findRoute, Course, CLEAR, PACE } from '../src/swamptour/route.js';
 import { buildAirboat, HULL } from '../src/swamptour/airboat.js';
 import { buildLanding } from '../src/swamptour/landing.js';
 import { gatorLine } from '../src/swamptour/guide.js';
-import { Wake } from '../src/swamptour/wake.js';
+import { Wake } from '../src/render/wake.js';
 import { tidalWater } from '../tools/hike/build.js';
 import { localFrame } from '../src/core/geo.js';
 import { localFrame as importersFrame } from '../tools/hike/geo.js';

@@ -260,4 +260,5 @@ liquid.js             the surface of a liquid by what it does to light: blood, p
 sculpt.js             shapes made of simple ones (boxes, drums, balls, limbs), or melted out of them
 shades.js             the shades of the dead, walking in files without end, and the fires; how a shade holds itself
 landTiles.js          a land made in code (Hell's, Purgatory's), drawn as tiles round you, fine near and coarse far
+wake.js               the white water a boat leaves behind it: the V, the wash, spreading out to the banks (the airboat's, the tour boat's)
 ```

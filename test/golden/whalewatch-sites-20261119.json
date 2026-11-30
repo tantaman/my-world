@@ -1,0 +1,66 @@
+[
+ {
+  "id": "whale:-2:-3",
+  "kind": "river",
+  "name": "Leviathan Marine Adventures",
+  "boat": "Tern",
+  "x": -9619,
+  "z": -11579,
+  "mooring": [
+   -9619,
+   -11636
+  ],
+  "pier": 50,
+  "length": 1870,
+  "sheltered": 260,
+  "stops": 3
+ },
+ {
+  "id": "whale:3:0",
+  "kind": "river",
+  "name": "Cormorant Wildlife Cruises",
+  "boat": "Osprey",
+  "x": 16455,
+  "z": 834,
+  "mooring": [
+   16420,
+   975
+  ],
+  "pier": 138,
+  "length": 2390,
+  "sheltered": 470,
+  "stops": 3
+ },
+ {
+  "id": "whale:-3:-3",
+  "kind": "coast",
+  "name": "Orca Sea Safaris",
+  "boat": "Humpback Hunter",
+  "x": -11096,
+  "z": -12026,
+  "mooring": [
+   -11096,
+   -12049
+  ],
+  "pier": 16,
+  "length": 1650,
+  "sheltered": 0,
+  "stops": 3
+ },
+ {
+  "id": "whale:-2:-1",
+  "kind": "coast",
+  "name": "Blue Horizon Whale Watching",
+  "boat": "Pacific Spirit",
+  "x": -9757,
+  "z": -534,
+  "mooring": [
+   -9717,
+   -448
+  ],
+  "pier": 88,
+  "length": 2130,
+  "sheltered": 0,
+  "stops": 3
+ }
+]
