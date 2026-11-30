@@ -93,9 +93,11 @@ export class Car extends Emitter {
     this.load = 0; // 0..1 how hard the engine is working
   }
 
+  // kind: one in the table (kinds.js), or a spec of the same shape of
+  // anything else that drives the same way (the farm's tractor)
   use(kind) {
     this.kind = kind;
-    this.k = KINDS[kind];
+    this.k = typeof kind === 'string' ? KINDS[kind] : kind;
   }
 
   // Stand it at (x, z) pointing `yaw`, still, on the ground.

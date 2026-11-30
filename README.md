@@ -211,6 +211,7 @@ place in that order, not at the end:
 | `build/obstacles.js` | whether something has been built on what you grew | `game.builder.obstacles.built(x, z, R)` |
 | `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()`, or `createBuildingMaterial({ photos: { brick, stone, pavers, asphalt, concrete } })` to photograph them |
 | `cars/dealers.js` | the car dealerships' lots, as something grown later keeps clear of (and waits to have found) | `lotsOver(dealers)`, with `keepClear` |
+| `cars/drive.js` | something else that drives as a car does (a tractor): a spec with its size, power and grip, as `cars/kinds.js`'s entries have | `new Car(spec, ground)` |
 | `caves/sites.js` | the mouths of caves, as something grown later keeps clear of | `caveMouths(caves, clear)`, with `keepClear` |
 | `core/card.js` | a place out of a book: its name and lines over the picture as you come into it, read aloud where it's given a reader, and the dark on the way | `new Card({ id, book, reader })`, `card.show({ title, who, lines, canto })` → ms up, `await card.darken(on)` |
 | `core/lazy.ts` | code that isn't needed until you get there (what a place looks like), fetched then and once | `const look = lazy(() => import('./look.js'))`, `look.want()` → the module or null, `await look.ready()` |
@@ -275,6 +276,7 @@ place in that order, not at the end:
 | `roads/clear.js` | everything the roads keep clear of, as something grown after them keeps clear of too | `thereFirst(game.roads.there)`, with `keepClear` |
 | `roads/index.js` | driving on the roads: the top of the road under a spot, and what it's made of | `game.roads.under(x, z, game.roads.around(x, z, r))` |
 | `roads/roads.js` | the roads, as something grown later keeps clear of | `roadsNear(roads, keep)`, with `keepClear` (`world/claims.ts`) |
+| `roadstops/stops.js` | the roadside stops, as something grown later keeps clear of (and waits to have found) | `stopsOver(stops)`, with `keepClear` (`world/claims.ts`) |
 | `save/domains.js` | something that is saved | `game.save.register({ id, collect, restore, … })` |
 | `save/regions.js` | which square of the world a saved thing is filed under | `regionOf(x, z)`, `LOOSE` |
 | `save/worldSave.js` | a word to the others here, never stored | `game.save.say(ch, body, to)`, `game.save.on('message', fn)` |

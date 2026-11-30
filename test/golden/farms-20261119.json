@@ -1,0 +1,20 @@
+[
+ {
+  "id": "farm:road:-3:0:s",
+  "name": "Old Aldous Place",
+  "festival": true,
+  "x": -2570.03,
+  "z": 1852.834,
+  "yaw": -2.019,
+  "top": 17.705
+ },
+ {
+  "id": "farm:road:-4:1:e",
+  "name": "Iverson Hill Orchard",
+  "festival": false,
+  "x": -2302.115,
+  "z": 1380.108,
+  "yaw": 2.931,
+  "top": 6.838
+ }
+]

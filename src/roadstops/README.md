@@ -76,7 +76,7 @@ winning over a little flatter, clear of everything else that was there first
 (what the roads keep clear of, the towns, the railway, the dealerships, the
 gate to Hell), well clear of every other road, and the motel clear of the gas
 station. None is within a kilometre of where people first arrive, where the
-gate to Dry Wells and the interstate's on-ramp are found. Everyone in a world
+gate to Dry Wells and the interstate's on-ramp are found. (The [farms](../farms/README.md) keep clear of them too.) Everyone in a world
 finds them in the same places, and the only thing saved is which you've been
 to (and how many times you've used a stall, and flushed). **Nothing about the
 land changes for them**: a lot is one slab of tarmac set on the ground as it

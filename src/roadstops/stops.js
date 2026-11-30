@@ -413,3 +413,17 @@ export function lotTop(site, x, z, ground) {
   const g = ground(x, z);
   return site.top + (Math.min(g, site.top) - site.top) * (out / SKIRT);
 }
+
+// The stops, as something grown after them keeps clear of (the farms): a box
+// holds one if a stop's box overlaps it. The stops of the roads round it
+// are looked for then and there if they haven't been (so ask ready() first).
+export const stopsOver = (stops) => ({
+  holds: (x0, z0, x1, z1) => stops.within(x0, z0, x1, z1).length > 0,
+  ready(x0, z0, x1, z1) {
+    let known = true;
+    for (const road of stops.roads.within(x0 - REACH, z0 - REACH, x1 + REACH, z1 + REACH, false)) {
+      if (stops.stands(road) && stops.peek(road) === undefined) known = false;
+    }
+    return known;
+  },
+});
