@@ -33,8 +33,8 @@ export default async function ({ page, step, key, frames, shot }) {
 
   await step('ride it flat out, and get off', async () => {
     await key('KeyF');
-    const on = await page.evaluate(() => ({ ride: world.jetski.ride, tool: world.player.character.tool, idle: world.builder.idle }));
-    assert.ok(on.ride, 'on a jet ski');
+    const on = await page.evaluate(() => ({ ride: world.jetski.ride, idle: world.builder.idle, toast: document.getElementById('toast').textContent, by: world.player.rides.by, carrier: !!world.player.carrier }));
+    assert.ok(on.ride, `on a jet ski (${JSON.stringify(on)})`);
     assert.equal(on.idle, true, 'tools put away while you ride');
     // out over the water, bow first, the way the ski is pointing
     await page.keyboard.down('ShiftLeft');
