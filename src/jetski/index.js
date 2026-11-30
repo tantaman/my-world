@@ -372,7 +372,8 @@ export function installJetski(game) {
       if (riding) return { d: 0, word: 'get off', run: getOff, icon: pictures.JETSKI };
       if (!player.rides.free) return null;
       const n = nearSki();
-      return n ? { d: n.d, word: 'get on', run: () => board(n), icon: pictures.JETSKI } : null;
+      // (measured to the hull's side, so beside a ski it beats the tube's offer of the water beside the dock)
+      return n ? { d: Math.max(0, n.d - SKI.beam), word: 'get on', run: () => board(n), icon: pictures.JETSKI } : null;
     },
   });
   commands.describe({ group: 'JET SKIS', help: 'F', pad: ['PadY'], label: 'by a moored jet ski at a rental: get on · on it: get off, onto the dock or the nearest bank' });
