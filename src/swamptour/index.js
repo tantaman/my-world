@@ -13,7 +13,6 @@
 //   guide.js      the guide: how they look and sit, and what they say
 //   sound.js      the engine and the propeller, the starter, the ear defenders
 //   others.js     other people here out on it, in theirs
-//   wake.js       the white water it leaves behind it
 //
 // Nothing about the land changes for it: the landing stands on the bank as
 // it is, the plants in the way are hidden as their chunk grows, and the way
@@ -41,7 +40,7 @@ import { buildLanding } from './landing.js';
 import { airboatSound } from './sound.js';
 import { makeGuide, sitDriving, SAYS, gatorLine } from './guide.js';
 import { Riders } from './others.js';
-import { Wake } from './wake.js';
+import { Wake } from '../render/wake.js';
 import * as pictures from './pictures.js';
 import { SPECIES } from '../wildlife/species.js';
 import { SEAT_HIPS } from '../player/character.js';
@@ -267,7 +266,7 @@ export function installSwamptour(game) {
       const g = boat.seats[boat.seats.length - 1];
       guide.mesh.position.set(g.x, g.y - guide.hips.userData.rest.y, g.z - 0.02);
       boat.object.add(guide.mesh);
-      const wake = new Wake();
+      const wake = new Wake({ name: 'airboat wake', fastest: PACE.open });
       scene.add(t.plan.object);
       scene.add(boat.object);
       scene.add(wake.object);

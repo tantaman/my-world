@@ -1,4 +1,5 @@
-// The airboat's wake: the white water it leaves on the bayou.
+// A boat's wake: the white water it leaves on the water, an airboat's on the
+// bayou, a tour boat's on a river and the sea.
 //
 // It's where the boat has been, not a shape fixed to the boat: a trail laid
 // down under it as it goes, so it follows the boat round the bends of a
@@ -14,7 +15,7 @@
 // mesh, which is put under the boat each frame (render/origin.js), so the
 // numbers handed to the graphics card stay small wherever the bayou is.
 //
-//   const wake = new Wake()
+//   const wake = new Wake({ name, wash, arm, fastest })   (what a boat is like: below)
 //   wake.update({ x, z, yaw, level, v, room }, dt)   each frame: where the
 //       middle of the boat is and which way it heads (rad), the water's
 //       level (m), how fast it's going (m/s), and how far it is to the bank
@@ -24,7 +25,7 @@
 //   wake.dispose()
 
 import * as THREE from 'three';
-import { OVER } from '../render/pipeline.js';
+import { OVER } from './pipeline.js';
 import { mulberry32, clamp } from '../noise.js';
 
 const DROP = 1.5; // m the boat goes between the points the trail is kept as
@@ -43,15 +44,22 @@ const WASH = { half: 1.0, spread: 0.5, white: 1.0, most: 0.6 };
 // (m) and grow (m/s), how white at the most, and how broken up: each point
 // along them somewhere between `broken` and all of that
 const ARM = { out: 1.25, spread: 0.3, wide: 0.5, grow: 0.3, most: 0.5, broken: 0.25 };
-const MAX_POINTS = Math.ceil((LIFE * 14) / DROP) + 2; // (it goes 13 m/s at the most: route.js PACE)
+const FASTEST = 14; // m/s: a boat is taken to go no faster than this, unless it says (the airboat's is 13: swamptour/route.js PACE)
 const BANDS = 3; // the wash and the two arms
 const ACROSS = 3; // vertices across a band: clear at its edges, whitest in the middle
-const ROWS = MAX_POINTS + 1; // the points, and where the boat is now
 const PER_ROW = BANDS * ACROSS;
 const TRIS_PER_ROW = BANDS * (ACROSS - 1) * 2; // between one row and the next
 
 export class Wake {
-  constructor() {
+  // What a boat is like: name (for the mesh), wash and arm (any of the
+  // numbers above for the propeller's wash and the arms of the V that it
+  // changes: a bigger boat's start further out, and spread wider), fastest
+  // (m/s: how long a trail to keep)
+  constructor({ name = 'boat wake', wash = {}, arm = {}, fastest = FASTEST } = {}) {
+    this.wash = { ...WASH, ...wash };
+    this.arm = { ...ARM, ...arm };
+    this.max = Math.ceil((LIFE * fastest) / DROP) + 2;
+    const ROWS = this.max + 1; // the points, and where the boat is now
     this.pts = []; // { x, z, nx, nz, level, born, k, v, room, u, l, r }, oldest first
     this.spare = []; // points gone, to be used again (nothing made each frame)
     this.head = point(); // where the boat is now: the last row
@@ -93,7 +101,7 @@ export class Wake {
     // lit, so it's no brighter than the water at dusk, and dark at night
     this.material = new THREE.MeshLambertMaterial({ map: this.texture, color: 0xdfe6e0, vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
     const mesh = new THREE.Mesh(g, this.material);
-    mesh.name = 'airboat wake';
+    mesh.name = name;
     mesh.layers.set(OVER);
     mesh.renderOrder = 1;
     mesh.visible = false;
@@ -120,10 +128,10 @@ export class Wake {
     while (P.length && this.time - P[0].born > LIFE) this.spare.push(P.shift());
     const newest = P[P.length - 1];
     if (k > 0 && (!newest || Math.hypot(x - newest.x, z - newest.z) >= DROP)) {
-      if (P.length >= MAX_POINTS) this.spare.push(P.shift());
+      if (P.length >= this.max) this.spare.push(P.shift());
       const q = this.#set(this.spare.pop() || point(), x, z, yaw, level, k, v, room);
-      q.l = ARM.broken + (1 - ARM.broken) * this.rnd();
-      q.r = ARM.broken + (1 - ARM.broken) * this.rnd();
+      q.l = this.arm.broken + (1 - this.arm.broken) * this.rnd();
+      q.r = this.arm.broken + (1 - this.arm.broken) * this.rnd();
       P.push(q);
     }
     if (!P.length) {
@@ -144,13 +152,13 @@ export class Wake {
       const left = 1 - age / LIFE;
       const bank = Math.max(0.3, p.room);
       // the wash, churned white under the stern and thinning behind
-      const wash = Math.min(bank, WASH.half + age * WASH.spread);
-      const white = p.k * WASH.most * Math.exp(-age / WASH.white) * left;
+      const wash = Math.min(bank, this.wash.half + age * this.wash.spread);
+      const white = p.k * this.wash.most * Math.exp(-age / this.wash.white) * left;
       // the arms, running out to the banks, and washing along them
-      const out = Math.min(bank, ARM.out + age * ARM.spread * p.v);
-      const wide = ARM.wide + age * ARM.grow;
+      const out = Math.min(bank, this.arm.out + age * this.arm.spread * p.v);
+      const wide = this.arm.wide + age * this.arm.grow;
       const edge = Math.min(bank + 0.2, out + wide / 2);
-      const arm = left * left * p.k * ARM.most;
+      const arm = left * left * p.k * this.arm.most;
       const dx = p.x - x;
       const dz = p.z - z;
       const y = p.level - level + LIFT;
