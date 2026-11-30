@@ -37,6 +37,7 @@ import { Lines, CELL, clearOfPlaces, clearOfCaves, pointAt, nearest, samplesNear
 import { Timetable, TRAIN_LEN } from './timetable.js';
 import { buildPiece, buildStation, pieceCount, pieceRange, footprint, PIECE } from './track.js';
 import { Train, Smoke, COACHES, SEATS, CAR_BOX, dusk } from './trains.js';
+import { createTrainMaterial } from './livery.js';
 import { trainSounds } from './sound.js';
 import { railLayer, STATION_GLYPH } from './onMap.js';
 import { StationPanel } from './panel.js';
@@ -93,6 +94,7 @@ export function installRailway(game) {
   const keepOff = (x0, z0, x1, z1) => !!(landforms && landforms.reaches(x0, z0, x1, z1));
   const lines = new Lines(gen, { start: player.start, keepClear, keepOff });
   const material = createBuildingMaterial(); // (build/surfaces.js)
+  const paint = createTrainMaterial(); // the trains': glossy, and worn (livery.js)
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
   const ground = (x, z) => gen.height(x, z) + (chunks.heightOffset ? chunks.heightOffset(x, z) : 0);
   const tables = new Map();
@@ -249,7 +251,7 @@ export function installRailway(game) {
         want.add(key);
         let e = trains.get(key);
         if (!e) {
-          const train = spare.pop() || new Train({ material, glow });
+          const train = spare.pop() || new Train({ material: paint, glow });
           train.s = null;
           scene.add(train.object);
           e = { key, line, j, train, w: {}, was: null, puff: Math.random(), blew: {} };
@@ -721,7 +723,7 @@ export function installRailway(game) {
       list.sort((a, b) => a.d - b.d);
       heard.heard = list.slice(0, HEARD);
       dusk(SKY.uNight.value);
-      smoke.update(dt, SHARED.uWind.value, SKY.uNight.value);
+      smoke.update(dt, SHARED.uWind.value, camera.position);
       seatRiders();
 
       // coming to a station on foot
@@ -751,7 +753,7 @@ export function installRailway(game) {
     const stack = e.train.stack(_v);
     const pulling = working && w.v < 9;
     const up = working ? 2.2 + Math.random() * 0.8 : 0.9 + Math.random() * 0.4;
-    smoke.puff(stack, _p.dx * w.v * 0.55, up, _p.dz * w.v * 0.55, working ? (pulling ? 1.5 : 1.1) : 0.55, working ? 0.6 : 0.1);
+    smoke.puff(stack, _p.dx * w.v * 0.55, up, _p.dz * w.v * 0.55, working ? (pulling ? 1.5 : 1.1) : 0.55, working ? 0.6 : 0.1, working ? 0.7 * SKY.uNight.value : 0);
     // sparks off the fire, more of them in the dark where they show
     if (working && Math.random() < 0.35 + 0.65 * SKY.uNight.value) {
       for (let k = 0; k < 1 + (Math.random() < 0.5 ? 1 : 0); k++) smoke.ember(stack, _p.dx * w.v * 0.6, 2.5 + Math.random() * 2.5, _p.dz * w.v * 0.6);
