@@ -2,9 +2,11 @@
 
 Out in the forest, a few kilometres apart, a narrow-gauge railway runs round
 a loop of it: a few kilometres of track with three to five stations, and two
-or three little trains going round and round, each a wood-burning engine
-(three pairs of red driving wheels, a diamond stack, a brass dome), its
-tender stacked with firewood, and two open cars with benches.
+or three little trains going round and round, each a wood-burning express
+engine (a 4-6-0: green, lined out in gold, with spoked red driving wheels, a
+copper-capped chimney and a brass dome, rails and valves), its tender stacked
+with firewood, and two crimson cars, roofed, lined in gold, with velvet
+benches under their lamps.
 
 | | |
 |---|---|
@@ -60,6 +62,15 @@ train you watched leave is further round the line when you come back, and
 nothing about it is sent or saved. In a shared world, which train you're on
 is yours, and is passed on so the others see you sitting on its bench.
 
+**How it looks.** Everything is made of faces in code, as the rest of the game
+is: the paint is the building material's `paint` and the brass and steel its
+`steel`, so they take the sky. What gives light needs none: the headlamp (its
+beam comes up out of the dusk), the cab's windows and firebox, the lamps under
+each car's roof and a red lamp on the tail of the last car, all brighter as it
+gets dark (`dusk()`). At the stack there is smoke, soft and round, and, in the
+dark, sparks that glow and fall; pulling away the cylinder cocks blow white
+steam either side.
+
 **How it sounds.** The engine chuffs four beats to a turn of its driving
 wheels, slow and heavy pulling away and quick at speed; the wheels
 clickety-clack over the rail joints axle by axle down the train; it hisses
@@ -83,7 +94,7 @@ index.js              plugs it into the game: Y and the stations tab, riding, th
 lines.js              where the lines run, grown from the seed: the survey, the rail's height, stations
 timetable.js          where every train is, by the clock on the wall
 track.js              ballast banks, ties and rails, trestles, platforms and station houses
-trains.js             the engine, tender and cars; wheels and rods; the smoke
+trains.js             the engine, tender and cars: livery, wheels and rods, lamps; the smoke and sparks
 sound.js              chuff, clatter, hiss, brakes, the whistle; ballast underfoot
 onMap.js              the lines and the trains on the map
 panel.js              the stations to go to, and when the next train is due (a tab beside the map)
