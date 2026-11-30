@@ -217,18 +217,20 @@ export class Roads {
   // start: where people first arrive, kept clear
   // keepOff(x0, z0, x1, z1): is any of that square somewhere no road may be?
   // lines(x0, z0, x1, z1): the railway lines there (railway/lines.js Lines.within)
+  // trunks(x0, z0, x1, z1): a generator of the trunk lines there, found as it goes (Lines.trunksNear)
   // clear(x0, z0, x1, z1): what else to keep clear of there: [{ box }] (a
   //   rectangle of the world), [{ site, rects }] (rectangles in a site's own
   //   frame: landmarks/sites.js onPlan) or [{ x, z, r }] (a disc)
   // ready(x0, z0, x1, z1): whether what's to be kept clear of there is all
   //   known yet (asking for what isn't): a survey run a little at a time waits
   //   for it rather than stall finding it all at once
-  constructor(gen, { towns, start = gen.findSpawn(0, 0), keepOff = () => false, lines = () => [], clear = () => [], ready = () => true } = {}) {
+  constructor(gen, { towns, start = gen.findSpawn(0, 0), keepOff = () => false, lines = () => [], trunks = function* () { return []; }, clear = () => [], ready = () => true } = {}) {
     this.gen = gen;
     this.towns = towns;
     this.start = start;
     this.keepOff = keepOff;
     this.lines = lines;
+    this.trunks = trunks;
     this.clear = clear;
     this.ready = ready;
     this.listeners = [];
@@ -273,7 +275,9 @@ export class Roads {
       },
     });
     this.highways = this.highwaySearch.known;
-    this.hubs = new Map(); // `I:J` -> the hub town of the hub square, or null
+    // The hubs of the hub squares (towns/hubs.js): `I:J` -> the hub town, or null.
+    this.hubSearch = new Searches({ grow: (key) => hubIn(this.towns, ...key.split(':').map(Number), () => this.patient) });
+    this.hubs = this.hubSearch.known;
   }
 
   // Links asked about and not yet surveyed.
@@ -351,7 +355,12 @@ export class Roads {
     const out = [];
     for (const dir of ['e', 's']) {
       for (let J = Math.floor((z0 - 2 * S) / S); J <= Math.floor((z1 + S) / S); J++) {
-        for (let I = Math.floor((x0 - 2 * S) / S); I <= Math.floor((x1 + S) / S); I++) out.push([I, J, dir]);
+        for (let I = Math.floor((x0 - 2 * S) / S); I <= Math.floor((x1 + S) / S); I++) {
+          // (it lies in its own square and the two after it, the way it goes)
+          const w = dir === 'e' ? 3 : 1;
+          const h = dir === 's' ? 3 : 1;
+          if (I * S <= x1 && (I + w) * S >= x0 && J * S <= z1 && (J + h) * S >= z0) out.push([I, J, dir]);
+        }
       }
     }
     return out;
@@ -369,13 +378,21 @@ export class Roads {
     return out;
   }
 
-  // The hub of a hub square (towns/hubs.js), or null: found once.
+  // Whether a hub square's link east or south is one that a highway is tried
+  // for at all (the rest of the way is whether the land takes one).
+  _hwyChance(I, J, dir) {
+    const rng = mulberry32(hash2i(Number(I) + OFFSET[0], Number(J) + OFFSET[1], (this.gen.seed ^ SALT_HWY ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+    return rng() <= HWY_CHANCE;
+  }
+
+  // The hub of a hub square (towns/hubs.js), or null: found once, a step at a time.
   *_hub(I, J) {
-    const key = `${I}:${J}`;
-    if (this.hubs.has(key)) return this.hubs.get(key);
-    const hub = yield* hubIn(this.towns, I, J, () => this.patient);
-    this.hubs.set(key, hub);
-    return hub;
+    return yield* this.hubSearch.steps(`${I}:${J}`);
+  }
+
+  // ...or undefined if it hasn't been found yet, and then it's sent for.
+  _hubKnown(I, J) {
+    return this.hubSearch.peek(`${I}:${J}`);
   }
 
   // The highways that could come within `near` m of a rectangle: for what is
@@ -384,6 +401,7 @@ export class Roads {
   *_highwaysNear(x0, z0, x1, z1, near) {
     const out = [];
     for (const [I, J, dir] of this._hubLinks(x0 - near, z0 - near, x1 + near, z1 + near)) {
+      if (!this._hwyChance(I, J, dir)) continue;
       const A = yield* this._hub(I, J);
       if (!A) continue;
       const [di, dj] = DIRS[dir];
@@ -405,8 +423,7 @@ export class Roads {
     const gen = this.gen;
     const [I, J, dir] = k.split(':');
     const [i0, j0] = [Number(I), Number(J)];
-    const rng = mulberry32(hash2i(i0 + OFFSET[0], j0 + OFFSET[1], (gen.seed ^ SALT_HWY ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
-    if (rng() > HWY_CHANCE) return null;
+    if (!this._hwyChance(i0, j0, dir)) return null;
     const [di, dj] = DIRS[dir];
     const A = yield* this._hub(i0, j0);
     if (!A) return null;
@@ -544,14 +561,22 @@ export class Roads {
     }
     spurs.sort((a, b) => a[0] - b[0]);
     for (const [, id] of spurs) this.spurSearch.queue.add(id);
-    // the highways of the hub squares near (x, z), where the highway reaches
-    const S = HUB * CELL;
+    // the highways whose way between hubs comes near (x, z): the hubs of the
+    // hub squares round it are looked for first, then those that come near
+    const near = Math.min(r, HWY_NEAR);
     const hw = [];
-    for (const [I, J, dir] of this._hubLinks(x - r - S, z - r - S, x + r + S, z + r + S)) {
+    for (const [I, J, dir] of this._hubLinks(x - near, z - near, x + near, z + near)) {
       const k = `${I}:${J}:${dir}`;
-      if (this.highways.has(k)) continue;
-      const d = Math.hypot((I + 0.5) * S - x, (J + 0.5) * S - z);
-      if (d < r + 1.5 * S) hw.push([d, k]);
+      if (this.highways.has(k) || !this._hwyChance(I, J, dir)) continue;
+      const A = this._hubKnown(I, J);
+      if (!A) continue;
+      const [di, dj] = DIRS[dir];
+      let B = this._hubKnown(I + di, J + dj);
+      if (B === null) B = this._hubKnown(I + 2 * di, J + 2 * dj);
+      if (!B) continue;
+      const gA = gateOf(this.gen, A);
+      const gB = gateOf(this.gen, B);
+      if (segBox(gA.x, gA.z, gB.x, gB.z, x - near, z - near, x + near, z + near)) hw.push([Math.hypot((gA.x + gB.x) / 2 - x, (gA.z + gB.z) / 2 - z), k]);
     }
     hw.sort((a, b) => a[0] - b[0]);
     for (const [, k] of hw) this.highwaySearch.queue.add(k);
@@ -559,8 +584,14 @@ export class Roads {
 
   // Survey queued links for up to `ms` milliseconds. -> how many are left.
   pump(ms) {
-    const left = this.search.pump(ms);
-    return left + this.spurSearch.pump(Math.max(1, ms / 2)) + this.highwaySearch.pump(Math.max(1, ms / 2));
+    // (the spurs and the highways have what the roads leave of the time)
+    const t0 = performance.now();
+    let left = this.search.pump(ms);
+    for (const search of [this.hubSearch, this.spurSearch, this.highwaySearch]) {
+      const rest = ms - (performance.now() - t0);
+      left += rest > 0.3 ? search.pump(rest) : search.size;
+    }
+    return left;
   }
 
   // The road with this id, or null.
@@ -696,6 +727,9 @@ export class Roads {
     for (const s of this.clear(x0, z0, x1, z1)) shapes.push(s);
     yield;
     const lines = this.lines(x0, z0, x1, z1);
+    yield;
+    // (and the trunk lines, which are found first, a step at a time, as they need)
+    for (const line of yield* this.trunks(x0, z0, x1, z1)) if (!lines.includes(line)) lines.push(line);
     yield;
     // a spur goes round the roads there (all of them, so that it is the same
     // wherever it's found from), but for where they meet at its own gate

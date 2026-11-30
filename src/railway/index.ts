@@ -98,7 +98,7 @@ const _w = { x: 0, y: 0, z: 0 };
 // The lines keep clear of the old places and the caves' mouths, which were
 // there first, and off the real land the hikes bring in (world/landforms.js);
 // and after act, whose key (F) gets you on and off a train too.
-export const after = ['render', 'ui', 'world', 'player', 'audio', 'build', 'map', 'landmarks', 'caves', 'save', 'act'];
+export const after = ['render', 'ui', 'world', 'player', 'audio', 'build', 'map', 'landmarks', 'towns', 'caves', 'save', 'act'];
 // What index.js uses of a line and a station (lines.js: the rest is in them).
 type Station = { id: string; line: string; k: number; s: number; side: number; x: number; z: number; yaw: number; name: string; box: number[]; bare?: unknown; shape: number[][] };
 type Line = { id: string; name: string; n: number; ds: number; length: number; x: Float64Array; z: Float64Array; stations: Station[] };
@@ -159,14 +159,14 @@ type Frame = { x: number; y: number; z: number; yaw: number };
 type Lamp = { x: number; y: number; z: number; color: number[]; power: number; range: number; decay: number; shadow: boolean };
 
 export function installRailway(game: Game) {
-  const { scene, camera, gen, landforms, chunks, grass, solids, player, input, builder, map, hud, commands, save, sound, landmarks, caves, peers, act } = game;
+  const { scene, camera, gen, landforms, chunks, grass, solids, player, input, builder, map, hud, commands, save, sound, landmarks, towns, caves, peers, act } = game;
   type Keep = (x0: number, z0: number, x1: number, z1: number) => boolean;
   const keepClear: Keep[] = [];
   if (landmarks) keepClear.push(clearOfPlaces(landmarks.sites));
   if (caves) keepClear.push(clearOfCaves((x0: number, z0: number, x1: number, z1: number) => caves.inBox(x0, z0, x1, z1)));
   // and none on real land, or near enough it that the land isn't the forest's alone
   const keepOff = (x0: number, z0: number, x1: number, z1: number) => !!(landforms && landforms.reaches(x0, z0, x1, z1));
-  const lines = new Lines(gen, { start: player.start, keepClear, keepOff });
+  const lines = new Lines(gen, { start: player.start, keepClear, keepOff, towns: towns && towns.towns });
   const L = lines as unknown as LinesView;
   const material = createBuildingMaterial(); // (build/surfaces.js)
   const paint = createTrainMaterial(); // the trains': glossy, and worn (livery.js)

@@ -13,7 +13,7 @@ import { matchesGolden } from './helpers/golden.js';
 
 const SEED = 20261119;
 // hub squares near the start whose highways to the east or south are looked at
-const LINKS = [[-2, 0, 'e'], [-2, -1, 's'], [-1, 0, 'e'], [-1, 1, 'e']];
+const LINKS = [[-2, -2, 'e'], [-1, 0, 'e'], [-1, 0, 's'], [-1, 1, 'e'], [0, 0, 'e']];
 const OVER = 5.6; // (roads.js: what a highway clears a road by)
 
 function grown() {
@@ -22,7 +22,7 @@ function grown() {
   return { ...w, found };
 }
 
-test('a hub is the biggest town that is lived in, of its square of towns', () => {
+test('a hub is the biggest lived-in town of a few of its square’s, picked by the seed', () => {
   const { towns } = roadsWorld(SEED, 1);
   const hub = (I, J) => {
     const g = hubIn(towns, I, J, () => false);
@@ -30,7 +30,7 @@ test('a hub is the biggest town that is lived in, of its square of towns', () =>
     while (!r.done) r = g.next();
     return r.value;
   };
-  for (const [I, J] of [[-2, 0], [-1, 0], [0, 0]]) {
+  for (const [I, J] of [[-2, -2], [-1, 0], [-1, 1]]) {
     const h = hub(I, J);
     assert.ok(h, 'there is one');
     assert.ok(Math.floor(h.x / 1000 / HUB) === I && Math.floor(h.z / 1000 / HUB) === J, 'in its own square');

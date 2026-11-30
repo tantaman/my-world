@@ -65,6 +65,8 @@ import { mulberry32, hash2i, lerp } from '../noise.js';
 import { Searches } from '../core/searches.ts';
 import { SURNAMES } from '../core/names.js';
 import { wrapAngle as wrap } from '../core/geom.js';
+import { hubIn, HUB } from '../towns/hubs.js';
+import { surveyTrunk, SPEED as TRUNK_SPEED } from './trunks.js';
 
 export const CELL = 3000; // m, the side of the square each line has to itself
 const CHANCE = 0.62; // that a square has a line at all (if one can be surveyed)
@@ -102,6 +104,10 @@ const STATIONS_PER = 1000; // m of line for each station...
 const STATIONS = [3, 5]; // ...but at least and at most this many
 const TRAINS_PER = 1400; // m of line for each train going round, at least two
 const SALT = 0x5a11e;
+const SALT_TRUNK = 0x7a0c4;
+const TRUNK_CHANCE = 0.6; // that a hub has a trunk line each way (east, south), if the land takes one
+const TRAINS_PER_TRUNK = 3600; // m of trunk line for each train going round, at least two
+const TOWN_CELL = 1000; // (towns/towns.js CELL: the squares a hub square is made of)
 const OFFSET = [7919, -104729];
 const TAU = Math.PI * 2;
 
@@ -174,13 +180,15 @@ export class Lines {
   // gen: the WorldGen; start: where people first arrive, kept clear;
   // keepClear: sources of what else to keep clear of (clearOfPlaces, clearOfCaves)
   // keepOff(x0, z0, x1, z1): is any of that square somewhere no line may be?
+  // towns: the Towns, if there are to be trunk lines (between their hubs)
   /**
    * @typedef {(x0: number, z0: number, x1: number, z1: number) => boolean} Keep
    * @param {any} gen
-   * @param {{ start?: any, keepClear?: Keep[], keepOff?: Keep }} [options]
+   * @param {{ start?: any, keepClear?: Keep[], keepOff?: Keep, towns?: any }} [options]
    */
-  constructor(gen, { start = gen.findSpawn(0, 0), keepClear = /** @type {Keep[]} */ ([]), keepOff = () => false } = {}) {
+  constructor(gen, { start = gen.findSpawn(0, 0), keepClear = /** @type {Keep[]} */ ([]), keepOff = () => false, towns = null } = {}) {
     this.gen = gen;
+    this.towns = towns;
     this.start = start;
     this.keepClear = keepClear;
     this.keepOff = keepOff;
@@ -196,11 +204,150 @@ export class Lines {
       },
     });
     this.cells = this.search.known; // "ci:cj" -> line, or null
+    // The trunk lines, between the hubs of hub squares east and south of each
+    // other (see _growTrunk), keyed `I:J:dir` by the square they set out from.
+    this.trunkSearch = new Searches({
+      grow: (k) => this._growTrunk(k),
+      found: (k, line) => {
+        if (line) for (const st of line.stations) this.ids.set(st.id, st);
+      },
+    });
+    this.trunks = this.trunkSearch.known;
+    // The hubs of the hub squares (towns/hubs.js): `I:J` -> the hub town, or null.
+    this.hubSearch = new Searches({ grow: (key) => hubIn(this.towns, ...key.split(':').map(Number), () => this.patient) });
+    this.hubs = this.hubSearch.known;
+  }
+
+  // ── Trunk lines ────────────────────────────────────────────────────────────
+  // Like the highways (roads/roads.js): between the hub of a hub square and
+  // that of the next east or south of it (or the one beyond), a chance of
+  // each, kept only if the land will take one.
+  trunk(I, J, dir) {
+    return this.trunkSearch.get(`${I}:${J}:${dir}`);
+  }
+
+  peekTrunk(I, J, dir) {
+    return this.trunkSearch.peek(`${I}:${J}:${dir}`);
+  }
+
+  _trunkLinks(x0, z0, x1, z1) {
+    const S = HUB * TOWN_CELL;
+    const out = [];
+    for (const dir of ['e', 's']) {
+      for (let J = Math.floor((z0 - 2 * S) / S); J <= Math.floor((z1 + S) / S); J++) {
+        for (let I = Math.floor((x0 - 2 * S) / S); I <= Math.floor((x1 + S) / S); I++) {
+          // (it lies in its own square and the two after it, the way it goes)
+          const w = dir === 'e' ? 3 : 1;
+          const h = dir === 's' ? 3 : 1;
+          if (I * S <= x1 && (I + w) * S >= x0 && J * S <= z1 && (J + h) * S >= z0) out.push([I, J, dir]);
+        }
+      }
+    }
+    return out;
+  }
+
+  // The hub town of a hub square, or null: found once, a step at a time.
+  *_hub(I, J) {
+    return yield* this.hubSearch.steps(`${I}:${J}`);
+  }
+
+  // The hubs a trunk link joins, or null.
+  *_trunkHubs(I, J, dir) {
+    const A = yield* this._hub(I, J);
+    if (!A) return null;
+    const [di, dj] = dir === 'e' ? [1, 0] : [0, 1];
+    let B = yield* this._hub(I + di, J + dj);
+    if (!B) B = yield* this._hub(I + 2 * di, J + 2 * dj);
+    return B ? [A, B] : null;
+  }
+
+  // The trunk lines whose straight way between hubs comes within `near` m of
+  // a rectangle, each found (a step at a time) if it hasn't been: for what is
+  // surveyed round them. A generator.
+  *trunksNear(x0, z0, x1, z1, near = 1500) {
+    const out = [];
+    if (!this.towns) return out;
+    for (const [I, J, dir] of this._trunkLinks(x0 - near, z0 - near, x1 + near, z1 + near)) {
+      const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+      if (rng() > TRUNK_CHANCE) continue;
+      const hubs = yield* this._trunkHubs(I, J, dir);
+      if (!hubs) continue;
+      const [A, B] = hubs;
+      if (!segBox(A.x, A.z, B.x, B.z, x0 - near, z0 - near, x1 + near, z1 + near)) continue;
+      while (this.patient && this.peekTrunk(I, J, dir) === undefined) yield 'wait';
+      const line = this.trunk(I, J, dir);
+      if (line) out.push(line);
+    }
+    return out;
+  }
+
+  // The loops in a rectangle, once they've all been surveyed. A generator.
+  *_loopsIn(x0, z0, x1, z1) {
+    for (let cj = Math.floor(z0 / CELL); cj <= Math.floor(z1 / CELL); cj++) {
+      for (let ci = Math.floor(x0 / CELL); ci <= Math.floor(x1 / CELL); ci++) {
+        while (this.patient && this.peek(ci, cj) === undefined) yield 'wait';
+      }
+    }
+    return this.within(x0, z0, x1, z1);
+  }
+
+  *_growTrunk(k) {
+    if (!this.towns) return null;
+    const [I, J, dir] = k.split(':');
+    const rng = mulberry32(hash2i(Number(I) + OFFSET[0], Number(J) + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+    if (rng() > TRUNK_CHANCE) return null;
+    const hubs = yield* this._trunkHubs(Number(I), Number(J), dir);
+    if (!hubs) return null;
+    const [A, B] = hubs;
+    const done = yield* surveyTrunk(this, A, B, this.towns);
+    if (!done) return null;
+    const { curve, avoid, spots, length } = done;
+    const families = [];
+    while (families.length < spots.length / 2 + 2) {
+      const f = SURNAMES[Math.floor(rng() * SURNAMES.length)];
+      if (!families.includes(f)) families.push(f);
+    }
+    const forms = Array.from({ length: spots.length / 2 }, () => FORMS[Math.floor(rng() * FORMS.length)]);
+    // the first and last places are the hubs'
+    const names = Array.from({ length: spots.length / 2 }, (_, q) => (q === 0 ? A.name : q === spots.length / 2 - 1 ? B.name : null));
+    names.forEach((nm, q) => {
+      if (nm === null) names[q] = named(forms[q], families[q + 2]);
+      else names[q] = nm + (nm.endsWith('Junction') ? '' : ' Junction');
+    });
+    return yield* this._finish(curve, {
+      ci: Number(I),
+      cj: Number(J),
+      id: `trunk:${I}:${J}:${dir}`,
+      prefix: `t${I}:${J}:${dir}`,
+      kind: 'trunk',
+      avoid,
+      families,
+      forms,
+      names,
+      pairs: true,
+      // (the outside of the two tracks, which are close together)
+      sides: [1],
+      lineForm: '',
+      name: `the ${A.name} & ${B.name} line`,
+      hubs: [A.id, B.id],
+      phase: rng(),
+      pace: TRUNK_SPEED,
+      trainsPer: TRAINS_PER_TRUNK,
+      minStations: spots.length,
+      targets: () => spots,
+      length,
+    });
   }
 
   // Cells asked about and not yet surveyed.
   get queue() {
     return this.search.queue;
+  }
+
+  // Whether what is being surveyed may wait for what it needs to be found (it
+  // does not when it is wanted outright).
+  get patient() {
+    return this.search.patient && this.trunkSearch.patient;
   }
 
   // The line in square (ci, cj), or null. Surveyed now if it hasn't been.
@@ -225,6 +372,8 @@ export class Lines {
         if (line && line.box[0] <= x1 && line.box[2] >= x0 && line.box[1] <= z1 && line.box[3] >= z0) out.push(line);
       }
     }
+    // the trunk lines found so far
+    for (const line of this.trunks.values()) if (line && line.box[0] <= x1 && line.box[2] >= x0 && line.box[1] <= z1 && line.box[3] >= z0) out.push(line);
     return out;
   }
 
@@ -259,16 +408,48 @@ export class Lines {
     }
     want.sort((a, b) => a[0] - b[0]);
     for (const [d, k] of want) if (d < r + CELL * 0.71) this.queue.add(k);
+    // the trunk lines whose way between hubs comes near: the hubs of the hub
+    // squares round there are looked for first, then those that come near
+    if (!this.towns) return;
+    const near = Math.min(r, 1500);
+    const links = [];
+    for (const [I, J, dir] of this._trunkLinks(x - near, z - near, x + near, z + near)) {
+      const k = `${I}:${J}:${dir}`;
+      if (this.trunks.has(k)) continue;
+      const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+      if (rng() > TRUNK_CHANCE) continue;
+      const A = this.hubSearch.peek(`${I}:${J}`);
+      if (!A) continue;
+      const [di, dj] = dir === 'e' ? [1, 0] : [0, 1];
+      let B = this.hubSearch.peek(`${I + di}:${J + dj}`);
+      if (B === null) B = this.hubSearch.peek(`${I + 2 * di}:${J + 2 * dj}`);
+      if (!B) continue;
+      if (segBox(A.x, A.z, B.x, B.z, x - near, z - near, x + near, z + near)) links.push([Math.hypot((A.x + B.x) / 2 - x, (A.z + B.z) / 2 - z), k]);
+    }
+    links.sort((a, b) => a[0] - b[0]);
+    for (const [, k] of links) this.trunkSearch.queue.add(k);
   }
 
   // Survey queued squares for up to `ms` milliseconds, nearest-asked first.
   // -> how many are left.
   pump(ms) {
-    return this.search.pump(ms);
+    // (the trunk lines have what the loops leave of the time)
+    const t0 = performance.now();
+    const left = this.search.pump(ms);
+    const rest = ms - (performance.now() - t0);
+    const mid = rest > 0.3 ? this.hubSearch.pump(rest) : this.hubSearch.size;
+    const rest2 = ms - (performance.now() - t0);
+    return left + mid + (rest2 > 0.3 ? this.trunkSearch.pump(rest2) : this.trunkSearch.size);
   }
 
   // The line or station with this id, or null.
   byId(id) {
+    const t = /^(trunk|station):t?(-?\d+):(-?\d+):([es])(?::(\d+))?$/.exec(String(id));
+    if (t && (t[1] === 'trunk' || String(id).startsWith('station:t'))) {
+      const line = this.trunk(Number(t[2]), Number(t[3]), t[4]);
+      if (!line) return null;
+      return t[1] === 'trunk' ? (line.id === id ? line : null) : line.stations.find((st) => st.id === id) || null;
+    }
     const m = /^(line|station):(-?\d+):(-?\d+)(?::(\d+))?$/.exec(String(id));
     if (!m) return null;
     const line = this.cell(Number(m[2]), Number(m[3]));
@@ -377,6 +558,33 @@ export class Lines {
     }
     yield;
 
+    return yield* this._finish(curve, {
+      ci,
+      cj,
+      id: `line:${ci}:${cj}`,
+      avoid,
+      families,
+      forms,
+      lineForm,
+      phase,
+      // where the stations go: evenly round the loop, the first from s0
+      targets: (L) => {
+        const count = Math.max(STATIONS[0], Math.min(STATIONS[1], Math.round(L / STATIONS_PER)));
+        return Array.from({ length: count }, (_, m) => ({ s: (s0 + (m + 0.5) / count) * L, half: (0.32 * L) / count }));
+      },
+    });
+  }
+
+  // The rest of a line, from the curve it runs along (closed, sampled every
+  // DS m: { n, ds, x, z }): how high the rail runs, where the stations go,
+  // whether it is worth building, and writing it down. `ctx` is what is
+  // different about the line: its square (ci, cj) and id, what to keep clear
+  // of, the names it was given, where its timetable begins (phase), and
+  // targets(L) -> [{ s, half }]: where the stations are to be looked for on a
+  // line L m long.
+  *_finish(curve, ctx) {
+    const gen = this.gen;
+    const { ci, cj, id, avoid, families, forms, lineForm, phase } = ctx;
     // ── How high the rail runs ──
     const { n, ds, x, z } = curve;
     const g = new Float64Array(n);
@@ -408,7 +616,7 @@ export class Lines {
 
     // ── Stations ──
     const L = n * ds;
-    const count = Math.max(STATIONS[0], Math.min(STATIONS[1], Math.round(L / STATIONS_PER)));
+    const targets = ctx.targets(L);
     const heading = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const a = (i - 1 + n) % n;
@@ -416,12 +624,12 @@ export class Lines {
       heading[i] = Math.atan2(x[b] - x[a], z[b] - z[a]);
     }
     const spots = [];
-    for (let m = 0; m < count; m++) {
-      const spot = this._stationSpot({ n, ds, x, z, h, wet, heading }, (s0 + (m + 0.5) / count) * L, (0.32 * L) / count, avoid);
-      if (spot) spots.push(spot);
+    for (const [q, t] of targets.entries()) {
+      const spot = this._stationSpot({ n, ds, x, z, h, wet, heading }, t.s, t.half, avoid, ctx.sides);
+      if (spot) spots.push({ ...spot, t: q });
       yield;
     }
-    if (spots.length < STATIONS[0]) return null;
+    if (spots.length < (ctx.minStations ?? STATIONS[0])) return null;
     spots.sort((a, b) => a.i - b.i);
     // round off the tops and bottoms of the grades a little, then level the
     // track along each platform and a little way either side (raising the
@@ -453,12 +661,15 @@ export class Lines {
     if (high > TRESTLE_MAX || trestle > TRESTLE_SHARE * n || wetN > WET_SHARE * n) return null;
 
     // ── Writing it down ──
-    const id = `line:${ci}:${cj}`;
     const line = {
       id,
       ci,
       cj,
-      name: named(lineForm, families[0], families[1]),
+      kind: ctx.kind || 'loop',
+      prefix: ctx.prefix || `${ci}:${cj}`,
+      pace: ctx.pace || null,
+      hubs: ctx.hubs || null,
+      name: ctx.name || named(lineForm, families[0], families[1]),
       n,
       ds,
       length: L,
@@ -470,7 +681,7 @@ export class Lines {
       gm,
       wet,
       stations: [],
-      trains: Math.max(2, Math.round(L / TRAINS_PER)),
+      trains: Math.max(2, Math.round(L / (ctx.trainsPer ?? TRAINS_PER))),
       phase,
       box: null,
       high,
@@ -483,8 +694,10 @@ export class Lines {
     }
     line.stations = spots.map((sp, k) => {
       const byWater = this._waterNear(x[sp.i], z[sp.i]);
-      const form = byWater ? BY_WATER : forms[k];
-      return station(line, k, sp, named(form, families[k + 2] || families[k]), k === 0);
+      // (a trunk's stations come in pairs, one on each track, with a name between them)
+      const q = ctx.pairs ? sp.t >> 1 : k;
+      const form = byWater ? BY_WATER : forms[q];
+      return station(line, k, sp, ctx.names?.[q] ?? named(form, families[q + 2] || families[q]), k === 0);
     });
     line.box = boxOf(line);
     line.index = indexOf(line);
@@ -505,7 +718,7 @@ export class Lines {
           // (a quarter of the square at a time first, when there's no hurry:
           // a cave's way in takes a while to lay out, and a square can hold
           // four; then all of it, of what is by then known)
-          if (this.search.patient) {
+          if (this.patient) {
             const xm = (x + xe) / 2;
             const zm = (z + ze) / 2;
             for (const [a, b, c, d] of [[x, z, xm, zm], [xm, z, xe, zm], [x, zm, xm, ze], [xm, zm, xe, ze]]) {
@@ -555,7 +768,7 @@ export class Lines {
   // straight, dry stretch that can be levelled with little lifting, with
   // ground beside it that a platform and a house can stand on.
   // -> { i, s, rail, side } or null
-  _stationSpot(c, s, half, avoid) {
+  _stationSpot(c, s, half, avoid, sides = [1, -1]) {
     const gen = this.gen;
     const { n, ds, x, z, h, wet, heading } = c;
     const lv = Math.ceil(LEVEL / ds);
@@ -587,7 +800,7 @@ export class Lines {
       const deck = rail + PLATFORM_UP;
       const tx = Math.sin(heading[i]);
       const tz = Math.cos(heading[i]);
-      for (const side of [1, -1]) {
+      for (const side of sides) {
         // +x of the station's frame is to the right of the way round
         const rx = tz * side;
         const rz = -tx * side;
@@ -696,7 +909,7 @@ function easeTight(r, turn, radius) {
 
 // A closed centripetal Catmull-Rom curve through pts ([[x, z], ...]), `per`
 // points to a span. -> [[x, z], ...]
-function catmullRom(pts, per) {
+export function catmullRom(pts, per) {
   const n = pts.length;
   const out = [];
   const knot = (a, b) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])) || 1e-6;
@@ -726,7 +939,7 @@ function catmullRom(pts, per) {
 }
 
 // A closed polyline at even spacing, about `step` m. -> { n, ds, x, z }
-function resample(poly, step) {
+export function resample(poly, step) {
   const m = poly.length;
   const cum = new Float64Array(m + 1);
   for (let k = 0; k < m; k++) {
@@ -753,7 +966,7 @@ function resample(poly, step) {
 }
 
 // The tightest curve on a resampled loop: its radius (m).
-function tightest({ n, ds, x, z }) {
+export function tightest({ n, ds, x, z }) {
   let worst = 0;
   const span = 3;
   for (let i = 0; i < n; i++) {
@@ -820,7 +1033,7 @@ function station(line, k, sp, name, tower) {
   const [bx0, bx1] = sx(e0, e1);
   const [ix0, ix1] = sx(HOUSE[0], HOUSE[1]);
   const st = {
-    id: `station:${line.ci}:${line.cj}:${k}`,
+    id: `station:${line.prefix}:${k}`,
     k,
     line: line.id,
     name,
@@ -1009,3 +1222,21 @@ export const railsNear = (lines, near) => ({
   },
   ready: surveyed(lines),
 });
+
+// Whether the segment from (ax, az) to (bx, bz) comes within a rectangle.
+function segBox(ax, az, bx, bz, x0, z0, x1, z1) {
+  let t0 = 0;
+  let t1 = 1;
+  for (const [a, d, lo, hi] of [[ax, bx - ax, x0, x1], [az, bz - az, z0, z1]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (a < lo || a > hi) return false;
+      continue;
+    }
+    const u = (lo - a) / d;
+    const v = (hi - a) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+    if (t0 > t1) return false;
+  }
+  return true;
+}

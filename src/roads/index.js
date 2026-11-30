@@ -85,6 +85,7 @@ export function installRoads(game) {
     start: player.start,
     keepOff: (x0, z0, x1, z1) => !!landforms.reaches(x0, z0, x1, z1),
     lines: (x0, z0, x1, z1) => railway.lines.within(x0, z0, x1, z1),
+    trunks: (x0, z0, x1, z1) => railway.lines.trunksNear(x0, z0, x1, z1),
     clear: there.clear,
     ready: there.ready,
   });

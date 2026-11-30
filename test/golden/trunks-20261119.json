@@ -1,0 +1,176 @@
+[
+ {
+  "id": "trunk:-1:1:e",
+  "name": "the Sorrelhaven & Brookhurst line",
+  "hubs": [
+   "town:-2:8",
+   "town:3:6"
+  ],
+  "length": 11019.42293930182,
+  "high": 4.050507654568644,
+  "trains": 3,
+  "stations": [
+   [
+    "station:t-1:1:e:0",
+    "Sorrelhaven Junction",
+    47,
+    1
+   ],
+   [
+    "station:t-1:1:e:1",
+    "Ostrander Halt",
+    668,
+    1
+   ],
+   [
+    "station:t-1:1:e:2",
+    "Brookhurst Junction",
+    1291,
+    1
+   ],
+   [
+    "station:t-1:1:e:3",
+    "Brookhurst Junction",
+    1419,
+    1
+   ],
+   [
+    "station:t-1:1:e:4",
+    "Ostrander Halt",
+    2041,
+    1
+   ],
+   [
+    "station:t-1:1:e:5",
+    "Sorrelhaven Junction",
+    2634,
+    1
+   ]
+  ],
+  "start": [
+   -1239.7180059507048,
+   8489.078533557045
+  ],
+  "middle": [
+   3100.6996145879993,
+   6854.771172543689,
+   -8.918221938598762
+  ]
+ },
+ {
+  "id": "trunk:-1:1:s",
+  "name": "the Sorrelhaven & Little Cloverfield line",
+  "hubs": [
+   "town:-2:8",
+   "town:-1:13"
+  ],
+  "length": 10117.368474454304,
+  "high": 4.072727910982637,
+  "trains": 3,
+  "stations": [
+   [
+    "station:t-1:1:s:0",
+    "Sorrelhaven Junction",
+    31,
+    1
+   ],
+   [
+    "station:t-1:1:s:1",
+    "Kessler Siding",
+    591,
+    1
+   ],
+   [
+    "station:t-1:1:s:2",
+    "Little Cloverfield Junction",
+    1177,
+    1
+   ],
+   [
+    "station:t-1:1:s:3",
+    "Little Cloverfield Junction",
+    1305,
+    1
+   ],
+   [
+    "station:t-1:1:s:4",
+    "Kessler Siding",
+    1882,
+    1
+   ],
+   [
+    "station:t-1:1:s:5",
+    "Sorrelhaven Junction",
+    2423,
+    1
+   ]
+  ],
+  "start": [
+   -1523.644511107009,
+   8811.65431703487
+  ],
+  "middle": [
+   -473.9170991714253,
+   13075.47165914237,
+   -7.662811216552788
+  ]
+ },
+ {
+  "id": "trunk:1:1:s",
+  "name": "the Hollis's Camp & Calico Junction line",
+  "hubs": [
+   "town:10:10",
+   "town:8:13"
+  ],
+  "length": 10103.814403946719,
+  "high": 10.250881161559278,
+  "trains": 3,
+  "stations": [
+   [
+    "station:t1:1:s:0",
+    "Hollis's Camp Junction",
+    47,
+    1
+   ],
+   [
+    "station:t1:1:s:1",
+    "Quimby Siding",
+    589,
+    1
+   ],
+   [
+    "station:t1:1:s:2",
+    "Calico Junction",
+    1167,
+    1
+   ],
+   [
+    "station:t1:1:s:3",
+    "Calico Junction",
+    1290,
+    1
+   ],
+   [
+    "station:t1:1:s:4",
+    "Quimby Siding",
+    1891,
+    1
+   ],
+   [
+    "station:t1:1:s:5",
+    "Hollis's Camp Junction",
+    2444,
+    1
+   ]
+  ],
+  "start": [
+   10378.58769223523,
+   10368.223354406266
+  ],
+  "middle": [
+   8393.748285881513,
+   13208.020277274445,
+   0.8432186231818674
+  ]
+ }
+]
