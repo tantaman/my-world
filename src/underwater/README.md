@@ -30,6 +30,9 @@ happens once the camera follows you under.)
   Look straight at a school and its name shows. Like the animals on land,
   nothing about them is saved or shared.
 
+Somewhere to go down to: [dive spots](../divesites/README.md), with a wreck, drowned
+timber, a reef or ruins on the bed, a buoy over each, and a place on the map.
+
 Any water deep enough to swim in can be dived in: the forest's own lakes,
 the deep lakes and the sea (`src/world/worldgen.js`,
 `sea.js`), or the sea of a hike by the sea. A sea is told from a lake by its
