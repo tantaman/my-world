@@ -5,7 +5,7 @@ well away from either town, there are farms: a yard by the road, orchards and
 fields behind it, and at some of them a fall festival in the field alongside.
 Pull in off the road in your car ([Cars](../cars/README.md)) or walk up. Pick
 what you like, bring it back to the stand, take the hay ride round the back of
-the farm, drive a tractor, and eat.
+the farm, drive a tractor, visit the animals, and eat.
 
 **The yard** is a slab of packed gravel off the road: a white farmhouse with a
 porch and a rocking chair; a red gambrel barn, its big doors braced in white,
@@ -23,16 +23,44 @@ own), peaches to the right, or a second kind of apple. Each tree has fruit
 hanging where a hand can reach. At the back, strawberry beds on straw, or a
 hay field with round bales where there are none, and the pumpkin patch, its
 pumpkins with their vines. Two ruts through the grass run all the way round,
-and a split-rail fence runs round the lot.
+and a split-rail fence runs round the lot and round each of the animals' pens.
 
 | | at a farm |
 |---|---|
 | **F** by fruit on a tree, a berry, a pumpkin | pick it; **hold F** to keep picking. What you pick goes in your basket (in your pack, and saved); the trees grow it back in time |
 | **F** at the stand's scale | weigh your basket: she tells you what it comes to, calls it a gift (there's no money in the forest) and hands you a cider donut. With nothing to weigh, a donut's yours for the asking |
+| **F** by a goat or a cow | pet her; or, with an apple, a peach, a strawberry or a pumpkin in your basket, feed her one (below) |
+| **F** by the hens | scatter feed for them (below) |
 | **F** by the hay wagon | climb up on a bale for the hay ride (below) |
 | **F** by a free tractor | get on it and drive (below) |
 | **F**, in the pack's list, or the button on a touch screen | *eat* or *drink* what you have: a treat before a fruit |
 | **F** at a festival's stalls | what each has to give (below) |
+
+**The animals.** Down the west side of the farm, inside the fence, there's a
+**pen of goats** (three or four, a kid among them sometimes, white, brown, pied
+or black, with a maple in it for shade, a shed, a trough and crates to stand
+by) and a **pasture of cows** (two or three, Holstein, Jersey, Angus or
+Hereford, with a shed open to the east, a trough of hay and a tub of water).
+The goats and cows have names (Bessie, Daisy, Billy, Pepper). In the yard, in
+front of the barn, is the **chickens' coop** on its legs, its ramp, its nest
+box, and their feed and water by it: five to eight hens (rust, white, barred,
+black, buff) and a rooster, going about the yard.
+
+They do what they do. A goat is curious: it looks up as you come near, and most
+come over to the fence to see you. A cow watches you with her head up, and now
+and then ambles over. Both give way if you walk into them, and go back to
+grazing when you leave. A hen pecks about, a few steps at a time, and scatters
+from a hiker who runs at her, or comes close, flapping and clucking. The
+rooster crows now and then by day. Each is heard from where it stands: the cow's
+long low moo, the goat's bleat, the hen's cluck, the rooster's cock-a-doodle-doo.
+
+**F** beside a goat or a cow pets her: she stands and looks at you, and answers.
+With something in your basket that she'd like (an apple, a peach, a strawberry
+or a pumpkin: the first you have, in that order) **F** feeds her one instead: she
+stands there, head down, chewing. **F** beside the hens throws a handful of feed a
+little way ahead of you, and every hen that hears of it comes running and pecks
+at it for a few seconds. None of it is saved, and nobody else sees your
+animals: they're the farm's.
 
 **The hay ride.** The wagon waits behind its tractor with a few people sat
 on the bales. Climb on, and the farmer pulls away: down the lane, round the
@@ -83,7 +111,7 @@ rustle, the stem's snap, a soft thud into the basket), a berry, a pumpkin cut
 from its vine; a bite of apple, a sip of cider; the stand's counter bell and its
 scale; the splash of bobbing for apples, a ring on a bottle, a crowd cheering;
 the bonfire's roar and its pops; and the band and the crowd's murmur over the
-lawn.
+lawn; and the animals': a moo, a bleat, a cluck, a crow.
 
 **Where they are** is grown from the seed and the land (`farms.js`). A road
 long enough to have a stretch out in the country (paved, or gravel out to a
@@ -119,6 +147,8 @@ await world.farms.at(id, u, v)     // somewhere on a farm, by its frame (u acros
 await world.farms.toFruit('apple') // beside a ripe apple, peach, strawberry or pumpkin
 world.farms.pickOne()              // pick what's in reach; world.farms.basket is what you have
 world.farms.weigh() · .eat() · .stall('cider')
+world.farms.animals()              // who's on the farm: what, named, where, and what it's doing
+await world.farms.toAnimal('goat') // beside one: 'cow', 'goat' or 'hen'
 world.farms.ride()                 // onto the hay wagon; .drive('red') onto a tractor; .leave() off again
 world.farms.state                  // where you are, and what's going on
 ```
@@ -132,6 +162,9 @@ plan.js        what's where on a farm, as numbers: the yard, the orchards, the w
 build.js       what the yard looks like: the slab, the house, the barn, the silo, the stand, the board by the road
 grounds.js     the orchards, the beds, the pumpkins, the ruts and the fence, as instances of shapes
 festival.js    the festival: the lawn's pole and its lights, the stalls, the stage, the bonfire, the seats, the maze, scarecrows
+barnyard.js    the coop, its ramp and its feed, and the pens' sheds, troughs, tub and crates
+animals.js      the cows, goats, hens and rooster: bodies built on the wildlife's skeleton and gaits, and a rig of their own for chickens
+wander.js       what they do: graze or peck, wander, look at you, come over, flee, go for feed (as numbers)
 crops.js       what grows: trees, fruit, a strawberry plant, a pumpkin, bales (made once, shared)
 shapes.js      plain shapes with a colour at every vertex; parts.js the building material's pieces and paints
 signs.js       the signs, painted on canvases: the board by the road, the chalkboard, the banners

@@ -3,7 +3,8 @@
 // hand, and held keeps picking; the stand's scale weighs the basket (and
 // hands you a donut); eat it from the pack; the hay wagon takes you for a
 // ride behind its tractor, down the lane and back, and F hops you off; a
-// free tractor can be got on and driven; and at a farm with a festival, the
+// free tractor can be got on and driven; the hens, goats and cows can be
+// petted, fed and called to their feed; and at a farm with a festival, the
 // cider stall, the band and the bonfire.
 //
 // Needs: nothing of what came before (the nearest farm is looked for from
@@ -119,6 +120,44 @@ export default async function ({ page, step, key, frames, shot }) {
     await frames(6);
     assert.ok(await page.evaluate(() => !world.farms.driving && world.player.rides.free), 'off again');
     return { speed: +speed.toFixed(1) };
+  });
+
+  await step('the animals: hens and a rooster, goats, cows; pet a goat, feed a cow an apple, scatter feed for the hens', async () => {
+    const all = await page.evaluate(() => world.farms.animals());
+    const count = (kind) => all.filter((a) => a.kind === kind).length;
+    assert.ok(count('hen') >= 5 && count('goat') >= 3 && count('cow') >= 2, JSON.stringify(all.map((a) => a.kind)));
+    const named = all.filter((a) => a.name).map((a) => a.name);
+    assert.equal(new Set(named).size, named.length, 'each goat and cow has a name of its own');
+    // a goat: F pets it, and it stands there (with nothing to feed it: the fruit you picked is its, if you have any)
+    await page.evaluate(() => ['apple', 'peach', 'strawberry', 'pumpkin'].forEach((k) => world.farms.basket.take(k, world.farms.basket.has(k))));
+    const goat = await page.evaluate(() => world.farms.toAnimal('goat'));
+    assert.ok(goat, 'there’s a goat');
+    await frames(8);
+    assert.ok(await page.evaluate(() => T.until(() => /pet /.test(T.prompt()), 15000)), `F would pet it (${(await state()).prompt})`);
+    await key('KeyF');
+    await frames(6);
+    const petted = await page.evaluate((name) => world.farms.animals().find((a) => a.name === name), goat.name);
+    assert.ok(petted && petted.mode === 'still', `${goat.name} stands to be petted (${petted && petted.mode})`);
+    // a cow, and an apple in your basket: F feeds her
+    await page.evaluate(() => world.farms.basket.add('apple', 2));
+    const cow = await page.evaluate(() => world.farms.toAnimal('cow'));
+    assert.ok(cow, 'there’s a cow');
+    await frames(8);
+    assert.ok(await page.evaluate(() => T.until(() => /feed /.test(T.prompt()), 15000)), `F would feed her (${(await state()).prompt})`);
+    const before = await page.evaluate(() => world.farms.basket.has('apple'));
+    await key('KeyF');
+    await frames(6);
+    assert.equal(await page.evaluate(() => world.farms.basket.has('apple')), before - 1, 'the apple is hers');
+    await shot('animals');
+    // the hens: F scatters feed, and the ones about come to it
+    await page.evaluate(() => world.farms.toAnimal('hen'));
+    await frames(8);
+    assert.ok(await page.evaluate(() => T.until(() => /scatter feed/.test(T.prompt()), 15000)), `F would scatter feed (${(await state()).prompt})`);
+    await key('KeyF');
+    await frames(10);
+    assert.equal(await page.evaluate(() => world.farms.get().lures.length), 1, 'feed is down');
+    assert.ok(await page.evaluate(() => T.until(() => world.farms.animals().some((a) => a.kind === 'hen' && a.mode === 'lure'), 30000)), 'a hen goes for it');
+    return { hens: count('hen'), goats: count('goat'), cows: count('cow'), cow: cow.name, goat: goat.name };
   });
 
   await step('a festival: the stalls, the band, and the bonfire', async () => {

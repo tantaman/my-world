@@ -296,6 +296,30 @@ export function buildGrounds(site, g, top, materials, solids) {
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  // the pens: a fence round each (the west side is the farm's own), with a gate
+  // left open in the east side, between two tall posts
+  {
+    const s = new Shapes();
+    const wood = col(0x7a6a52);
+    for (const pen of Object.values(P.PENS)) {
+      const [x0, z0, x1, z1] = pen.rect;
+      const zc = (z0 + z1) / 2;
+      fence(s, solids, [x0, z0], [x1, z0], g, top);
+      fence(s, solids, [x0, z1], [x1, z1], g, top);
+      fence(s, solids, [x1, z0], [x1, zc - 1.6], g, top);
+      fence(s, solids, [x1, zc + 1.6], [x1, z1], g, top);
+      for (const z of [zc - 1.6, zc + 1.6]) {
+        const y = at(x1, z);
+        s.box(x1 - 0.1, y - 0.3, z - 0.1, x1 + 0.1, y + 1.7, z + 0.1, wood);
+      }
+    }
+    const geo = s.build();
+    owned.push(geo);
+    const mesh = new THREE.Mesh(geo, materials.plain);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
   // two maples at the edge of the yard, turned
   {
     const maples = [[-52, 8], [52, -6]];

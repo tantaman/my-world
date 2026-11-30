@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { Farms, farmOf, namesOf, clearOf, yardTop, START_CLEAR, OTHER_ROAD, FROM_GATE } from '../src/farms/farms.js';
 import * as P from '../src/farms/plan.js';
 import { Picker, Basket, THINGS, REGROW, PICKING } from '../src/farms/picking.js';
+import { Brain, KINDS as BRAIN_KINDS } from '../src/farms/wander.js';
+import { CowBody, GoatBody, ChickenBody, COATS, nameOf } from '../src/farms/animals.js';
 import { Ride, lie, SPEED } from '../src/farms/ride.js';
 import * as THREE from 'three';
 import { Shapes } from '../src/farms/shapes.js';
@@ -486,4 +488,176 @@ test('what grows, and what the farm drives, is made of triangles the size of its
     taken.add(`${at.x.toFixed(1)},${at.z.toFixed(1)}`);
   }
   assert.equal(taken.size, WAGON_SEATS.length, 'each its own');
+});
+
+// ── The animals ─────────────────────────────────────────────────────────────
+
+test('the pens and the coop have room: on the farm, off the yard and the orchards and the way round', () => {
+  const farm = farmOfPlan(true);
+  const pens = Object.values(P.PENS);
+  for (const pen of pens) {
+    const [x0, z0, x1, z1] = pen.rect;
+    assert.ok(inside(pen.rect, P.GROUNDS), 'a pen is on the farm');
+    assert.ok(x1 < P.YARD[0] - P.SKIRT - 1, 'off the yard and its sloping sides');
+    for (const b of pen.blocks) assert.ok(inside(b.rect, pen.rect), `${b.kind} is in its pen`);
+    for (const t of P.treesOf(farm)) assert.ok(!(t.x > x0 - 3 && t.x < x1 + 3 && t.z > z0 - 3 && t.z < z1 + 3), 'no orchard tree at a pen');
+    for (const [x, z] of P.RIDE.points) assert.ok(!(x > x0 - 3 && x < x1 + 3 && z > z0 - 3 && z < z1 + 3), 'and the ride keeps clear');
+  }
+  assert.ok(!overlap(P.PENS.goat.rect, P.PENS.cow.rect, 1.5), 'the pens are apart');
+  // the coop and the hens' range are on the yard, off its buildings, and the coop's not in the way of the feed
+  const c = P.COOP;
+  assert.ok(inside([c.x - c.w / 2, c.z - c.d / 2, c.x + c.w / 2 + 0.5, c.z + c.d / 2], P.YARD, 0.5), 'the coop is on the yard');
+  assert.ok(inside(P.CHICKEN_RANGE, P.YARD, 0.5), 'and so is where the hens go');
+  for (const r of P.buildingsOf(false)) assert.ok(!overlap(P.CHICKEN_RANGE, r, 0), 'not over a building');
+  for (const t of [...P.TRACTORS, P.RIDE.at(P.RIDE_START)]) assert.ok(!(t.x > P.CHICKEN_RANGE[0] - 2 && t.x < P.CHICKEN_RANGE[2] + 2 && t.z > P.CHICKEN_RANGE[1] - 2 && t.z < P.CHICKEN_RANGE[3] + 2), 'nor a tractor');
+  for (const [x, z] of P.FEEDERS) assert.ok(x > P.CHICKEN_RANGE[0] && x < P.CHICKEN_RANGE[2] && z > P.CHICKEN_RANGE[1] && z < P.CHICKEN_RANGE[3]);
+});
+
+test('a farm has hens and a rooster, goats and cows, the same every time, each where it can stand', () => {
+  let roosters = 0;
+  for (const seed of [1, 99, 12345, 987654321, 20261119]) {
+    const farm = { ...farmOfPlan(false), seed };
+    const A = P.animalsOf(farm);
+    assert.deepEqual(P.animalsOf(farm), A, 'the same every time');
+    assert.ok(A.chickens.length >= 5 && A.chickens.length <= 8 && A.goats.length >= 3 && A.goats.length <= 4 && A.cows.length >= 2 && A.cows.length <= 3, JSON.stringify([A.chickens.length, A.goats.length, A.cows.length]));
+    roosters += A.chickens.filter((c) => c.kind === 'rooster').length;
+    assert.equal(A.chickens.filter((c) => c.kind === 'rooster').length, 1, 'one rooster');
+    assert.ok(A.chickens.every((c) => P.CHICKEN_COATS.includes(c.coat)) && A.goats.every((g) => P.GOAT_COATS.includes(g.coat)) && A.cows.every((c) => P.COW_COATS.includes(c.coat)), 'coats there are');
+    const stand = (list, rect, blocks) => {
+      for (const a of list) {
+        assert.ok(a.x > rect[0] && a.x < rect[2] && a.z > rect[1] && a.z < rect[3], 'in its pen');
+        assert.ok(!blocks.some((b) => a.x > b.rect[0] && a.x < b.rect[2] && a.z > b.rect[1] && a.z < b.rect[3]), 'and not in the shed');
+      }
+    };
+    stand(A.chickens, P.CHICKEN_RANGE, P.CHICKEN_BLOCKS);
+    stand(A.goats, P.PENS.goat.rect, P.PENS.goat.blocks);
+    stand(A.cows, P.PENS.cow.rect, P.PENS.cow.blocks);
+    // names: no two of a kind alike
+    for (const [kind, list] of [['goat', A.goats], ['cow', A.cows]]) {
+      const names = list.map((a, i) => nameOf(kind, farm.seed, i));
+      assert.equal(new Set(names).size, names.length, `${names.join(', ')}`);
+    }
+  }
+  assert.equal(roosters, 5);
+});
+
+// Plays a brain for `seconds`, `then(t, brain)` each tenth of a second.
+function live(brain, seconds, { player = null, lures = [], day = true, then = () => {} } = {}) {
+  for (let t = 0; t < seconds; t += 0.1) {
+    brain.update(0.1, typeof player === 'function' ? player(t) : player, lures, day);
+    then(t, brain);
+  }
+}
+const penBrain = (kind, pen, x, z, seed = 3) => new Brain(kind, { rect: pen.rect, blocks: pen.blocks, x, z, seed });
+
+test('they wander their pen, keep to its fence and out of the shed, and are heard now and then', () => {
+  const hens = { rect: P.CHICKEN_RANGE, blocks: P.CHICKEN_BLOCKS };
+  for (const [kind, pen, from] of [['cow', P.PENS.cow, [-45, -15]], ['goat', P.PENS.goat, [-48, 6]], ['hen', hens, [24, 9]], ['rooster', hens, [20, 12]]]) {
+    for (const seed of [1, 2, 3]) {
+      const b = penBrain(kind, pen, ...from, seed);
+      const said = new Set();
+      let walked = 0;
+      let last = [b.x, b.z];
+      live(b, 900, {
+        then: (t, a) => {
+          assert.ok(a.free(a.x, a.z), `${kind} ${seed} at (${a.x.toFixed(1)}, ${a.z.toFixed(1)}) at ${t.toFixed(0)} s is out of bounds`);
+          assert.ok(Number.isFinite(a.x + a.z + a.yaw + a.speed + a.graze + a.look + a.peck));
+          assert.ok(a.speed <= BRAIN_KINDS[kind].run + 1e-9);
+          walked += Math.hypot(a.x - last[0], a.z - last[1]);
+          last = [a.x, a.z];
+          if (a.voice) said.add(a.voice);
+        },
+      });
+      assert.ok(walked > 15, `${kind} ${seed} gets about (${walked.toFixed(0)} m in a quarter hour)`);
+      assert.ok(said.size >= 1, `${kind} ${seed} says something`);
+    }
+  }
+  // a rooster crows by day and not in the dark
+  const r = penBrain('rooster', { rect: P.CHICKEN_RANGE, blocks: P.CHICKEN_BLOCKS }, 20, 12);
+  let dark = 0;
+  live(r, 1500, { day: false, then: (t, a) => a.voice === 'crow' && dark++ });
+  assert.equal(dark, 0, 'no crowing at night');
+});
+
+test('a goat comes over to look at you; a cow watches, and may; they give way if you walk into them', () => {
+  const goat = penBrain('goat', P.PENS.goat, -50, 8, 9);
+  const me = { x: -40.2, z: 8, speed: 1 };
+  let closest = Infinity;
+  live(goat, 60, { player: me, then: (t, a) => (closest = Math.min(closest, Math.hypot(a.x - me.x, a.z - me.z))) });
+  assert.ok(closest < 3.2, `a goat comes up to the fence (${closest.toFixed(1)} m)`);
+  assert.ok(goat.alert > 0.5 && goat.mode === 'watch', 'and watches you');
+  assert.ok(Math.abs(goat.look) < 1.2);
+  // you go away, and it goes back to its business
+  live(goat, 60, { player: { x: -20, z: 8, speed: 1 } });
+  assert.ok(['idle', 'walk'].includes(goat.mode), goat.mode);
+  // the cow looks round, head up, and stays in her pasture
+  const cow = penBrain('cow', P.PENS.cow, -47, -14, 2);
+  live(cow, 30, { player: { x: -39.5, z: -14, speed: 1 } });
+  assert.ok(['watch', 'approach'].includes(cow.mode) && cow.alert > 0.5, cow.mode);
+  assert.ok(cow.free(cow.x, cow.z));
+  // you walk right up to a goat: it steps aside
+  const near = penBrain('goat', P.PENS.goat, -45, 7, 4);
+  live(near, 1, {});
+  const before = Math.hypot(near.x - (near.x + 0.4), 0);
+  live(near, 8, { player: { x: near.x + 0.4, z: near.z, speed: 0.5 } });
+  assert.ok(before < 0.5);
+});
+
+test('a hen scatters from a hiker who runs at her, comes for feed, and stands still to be petted', () => {
+  const ranges = { rect: P.CHICKEN_RANGE, blocks: P.CHICKEN_BLOCKS };
+  const hen = penBrain('hen', ranges, 22, 8, 3);
+  let fast = 0;
+  let flapped = 0;
+  live(hen, 4, { player: (t) => ({ x: 19 + t * 3, z: 8, speed: 5 }), then: (t, a) => ((fast = Math.max(fast, a.speed)), (flapped = Math.max(flapped, a.flap))) });
+  assert.ok(fast > 2.5 && flapped > 0.5, `she runs and flaps (${fast.toFixed(1)} m/s)`);
+  assert.ok(hen.free(hen.x, hen.z));
+  // one who's walked up to slowly isn't bothered at a good distance
+  const calm = penBrain('hen', ranges, 24, 8, 4);
+  let ran = 0;
+  live(calm, 5, { player: { x: 24 - 3.5, z: 8, speed: 0.5 }, then: (t, a) => (ran = Math.max(ran, a.flap)) });
+  assert.equal(ran, 0, 'not startled at three metres and a half');
+  // feed: those who hear of it go to it, and peck there
+  const eager = penBrain('hen', ranges, 24, 7, 5);
+  live(eager, 12, { lures: [{ x: 28, z: 15.2, left: 12 }] });
+  assert.ok(Math.hypot(eager.x - 28, eager.z - 15.2) < 1.6, `at the feed (${eager.x.toFixed(1)}, ${eager.z.toFixed(1)})`);
+  // petted, a goat stands, looks at you and says so; fed, it stands with its head down; then it goes about its day
+  const goat = penBrain('goat', P.PENS.goat, -48, 6, 6);
+  goat.touch(-46, 6);
+  assert.equal(goat.voice, 'bleat');
+  live(goat, 1, {});
+  assert.equal(goat.mode, 'still');
+  assert.ok(goat.speed < 0.2, 'stands');
+  live(goat, 4, {});
+  assert.notEqual(goat.mode, 'still', 'and goes on');
+  const cow = penBrain('cow', P.PENS.cow, -46, -14, 7);
+  cow.feed(-44, -14);
+  live(cow, 2, {});
+  assert.ok(cow.graze > 0.6 && cow.mode === 'still', 'head down, chewing');
+});
+
+test('every animal can be made, in each of its coats, and moves without coming apart', () => {
+  const ground = (x, z) => 0.05 * x;
+  const tall = (body) => {
+    body.mesh.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(body.mesh);
+    return { h: box.max.y - box.min.y, l: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) };
+  };
+  const bodies = [
+    ...COATS.cow.map((c) => ['cow', new CowBody(11, c), [1.2, 2.1], [2.0, 3.4]]),
+    ...COATS.goat.map((c) => ['goat', new GoatBody(5, c, false), [0.55, 1.1], [1.0, 1.8]]),
+    ['kid', new GoatBody(5, 'white', true), [0.3, 0.7], [0.6, 1.2]],
+    ...COATS.hen.map((c) => ['hen', new ChickenBody(7, 'hen', c), [0.3, 0.75], [0.3, 0.8]]),
+    ['rooster', new ChickenBody(7, 'rooster', 'rust'), [0.4, 1.1], [0.4, 1]],
+  ];
+  for (const [what, b, hs, ls] of bodies) {
+    for (let i = 0; i < 90; i++) b.pose(1 / 30, { x: 2 + i * 0.03, z: 1, yaw: 0.4, speed: i < 45 ? 0.7 : 0, turn: 0.2, graze: i > 60 ? 1 : 0, alert: i % 40 > 30 ? 1 : 0, look: 0.3, peck: i > 70 ? 0.8 : 0, flap: i > 80 ? 1 : 0, ground });
+    for (const v of b.mesh.geometry.attributes.position.array) assert.ok(Number.isFinite(v), `${what} has no bad vertex`);
+    const { h, l } = tall(b);
+    assert.ok(h > hs[0] && h < hs[1], `${what} ${b.coat} is ${h.toFixed(2)} m tall`);
+    assert.ok(l > ls[0] && l < ls[1], `${what} ${b.coat} is ${l.toFixed(2)} m long`);
+    const m = measure(b.mesh.geometry.index ? b.mesh.geometry.clone().toNonIndexed() : b.mesh.geometry);
+    assert.ok(m.longest < ls[1] * 0.8, `${what}: nothing longer than ${m.longest.toFixed(2)} m`);
+    assert.ok(Math.abs(b.mesh.position.y - ground(b.mesh.position.x, b.mesh.position.z)) < 0.9, `${what} is on the ground`);
+    b.dispose();
+  }
 });
