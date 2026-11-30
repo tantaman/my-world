@@ -209,7 +209,7 @@ place in that order, not at the end:
 | `build/kit.js` | flat-sided things from quads, boxes and panels, for a plain vertex-coloured material | `new Kit()`, `k.box(…, skip)`, `k.panel(…)`, `k.build()` |
 | `build/obstacles.js` | a thing tools must work round | `game.builder.obstacles.addSource(fn)`, with `{ grown: true }` if all of it is grown from the seed |
 | `build/obstacles.js` | whether something has been built on what you grew | `game.builder.obstacles.built(x, z, R)` |
-| `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()`, or `createBuildingMaterial({ photos: { brick, stone, pavers, asphalt, concrete } })` to photograph them |
+| `build/surfaces.js` | what something built is made of: bark, grain, paint, stone, shingles, tin, glass, steel; a city's walls, windows and all | `mesher.surf = SURF.paint` (and `mesher.wear`; for `SURF.facade`, which kind of front: `FACADE`), drawn with `createBuildingMaterial()`, or `createBuildingMaterial({ photos: { brick, stone, pavers, asphalt, concrete, paint, wood, shingle, tin, earth } })` to photograph them |
 | `cars/dealers.js` | the car dealerships' lots, as something grown later keeps clear of (and waits to have found) | `lotsOver(dealers)`, with `keepClear` |
 | `cars/drive.js` | something else that drives as a car does (a tractor): a spec with its size, power and grip, as `cars/kinds.js`'s entries have | `new Car(spec, ground)` |
 | `caves/sites.js` | the mouths of caves, as something grown later keeps clear of | `caveMouths(caves, clear)`, with `keepClear` |
@@ -258,6 +258,7 @@ place in that order, not at the end:
 | `player/rides.ts` | whether something has you, and what to say to whoever must get off it first | `player.rides.free`, `player.rides.why()` |
 | `railway/lines.js` | the railway, as something grown later keeps clear of (and waits to have surveyed) | `railsNear(lines, NEAR.corner)`, with `keepClear` |
 | `render/casters.ts` | a mesh of instances (plants by the chunk) whose shadows are drawn from just the instances each light reaches, not the whole mesh; or a light for them to cast into | `const cast = game.casters.add(mesh)`, then `cast.on` where `mesh.castShadow` would be; `game.casters.light(light)` |
+| `render/coat.ts` | a photograph of a real surface over a plain vertex-coloured material: bark, a fence's grain, soil, straw, a hide | `coat(material, { photo: photo('id', metres), mode, along, grain, mask })`; mark what is to have it as `shapes.skin = 1` (farms/shapes.js) |
 | `render/flame.js` | a fire, as a volume of burning gas | `createFlameMaterial()` on a `flameBox()`, on the `OVER` layer |
 | `render/haze.js` | the air over something hot shimmering | `createHazeMaterial()` on a `flameBox()`, on the `HEAT` layer; `scene.userData.heat = true` |
 | `render/implicit.js` | a body melted out of balls, bones and skins over a spine | `new Melt({ cell, blend })`, `.ball / .bone / .rings`, `.mesh()` or `.steps()` |

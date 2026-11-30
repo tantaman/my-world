@@ -27,7 +27,7 @@
 //   ground(x, z) -> the ground's height in the world
 
 import * as THREE from 'three';
-import { SURF } from '../build/surfaces.js';
+import { SURF, UPRIGHT } from '../build/surfaces.js';
 import { toWorld } from '../world/frame.js';
 import * as P from './plan.js';
 import { Kit, PAL, col, wall, walls, blocker, gable } from './parts.js';
@@ -155,13 +155,15 @@ function barn(k, solids, blockers) {
   const kneeY = B.h + 2.8;
   // the walls
   k.box(B.x0 - 0.05, 0, B.z0 - 0.05, B.x1 + 0.05, 0.5, B.z1 + 0.05, PAL.stone, SURF.stone);
-  k.box(B.x0, 0.5, B.z0, B.x1, B.h, B.z1, PAL.barn, SURF.paint);
+  // (its boards run up and down)
+  const boards = SURF.paint | UPRIGHT;
+  k.box(B.x0, 0.5, B.z0, B.x1, B.h, B.z1, PAL.barn, boards);
   // the gables, front and back: the gambrel's profile in red boards
   for (const [z, face] of [[B.z1, 1], [B.z0, -1]]) {
     const q1 = [[B.x0, B.h, z], [B.x1, B.h, z], [B.x1 - knee, kneeY, z], [B.x0 + knee, kneeY, z]];
     const q2 = [[B.x0 + knee, kneeY, z], [B.x1 - knee, kneeY, z], [xm, B.peak - 0.25, z]];
-    k.face(face > 0 ? q1 : [...q1].reverse(), PAL.barn, SURF.paint);
-    k.face(face > 0 ? q2 : [...q2].reverse(), PAL.barn, SURF.paint);
+    k.face(face > 0 ? q1 : [...q1].reverse(), PAL.barn, boards);
+    k.face(face > 0 ? q2 : [...q2].reverse(), PAL.barn, boards);
   }
   // the roof, in tin: a steep lower slope and a shallower upper one each side
   const rz0 = B.z0 - 0.5;
@@ -187,7 +189,7 @@ function barn(k, solids, blockers) {
   for (const s of [-1, 1]) {
     const x0 = s < 0 ? xm - dw : xm + 0.04;
     const x1 = s < 0 ? xm - 0.04 : xm + dw;
-    k.box(x0, 0.5, z, x1, 0.5 + dh, z + 0.1, PAL.barnDark, SURF.paint);
+    k.box(x0, 0.5, z, x1, 0.5 + dh, z + 0.1, PAL.barnDark, boards);
     // the frame
     for (const [a, b, c, d] of [[x0, 0.5, x0 + 0.14, 0.5 + dh], [x1 - 0.14, 0.5, x1, 0.5 + dh], [x0, 0.5 + dh - 0.14, x1, 0.5 + dh], [x0, 0.5, x1, 0.64]]) k.box(a, b, z, c, d, z + 0.14, PAL.trim, SURF.paint);
     // the braces
@@ -195,7 +197,7 @@ function barn(k, solids, blockers) {
     k.face([[x1 - 0.26, 0.6, z + 0.15], [x1 - 0.1, 0.6, z + 0.15], [x0 + 0.26, 0.5 + dh - 0.2, z + 0.15], [x0 + 0.1, 0.5 + dh - 0.2, z + 0.15]], PAL.trim, SURF.paint);
   }
   k.box(xm - 0.07, 0.5, z, xm + 0.07, 0.5 + dh, z + 0.16, PAL.trim, SURF.paint);
-  k.box(xm - 1.0, 7.0, z, xm + 1.0, 8.9, z + 0.08, PAL.barnDark, SURF.paint);
+  k.box(xm - 1.0, 7.0, z, xm + 1.0, 8.9, z + 0.08, PAL.barnDark, boards);
   for (const [a, b, c, d] of [[xm - 1.1, 6.9, xm - 0.95, 9.0], [xm + 0.95, 6.9, xm + 1.1, 9.0], [xm - 1.1, 8.85, xm + 1.1, 9.0], [xm - 1.1, 6.9, xm + 1.1, 7.05]]) k.box(a, b, z, c, d, z + 0.12, PAL.trim, SURF.paint);
   k.box(xm - 0.05, 9.6, z, xm + 0.05, 10.0, z + 0.7, PAL.woodDark, SURF.wood); // the hoist beam
   // white corners, and the sides' little windows

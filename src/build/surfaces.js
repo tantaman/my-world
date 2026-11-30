@@ -48,6 +48,14 @@
 //   pavers    pavers
 //   asphalt   asphalt, laid from above
 //   concrete  concrete, laid from above
+//   paint     painted boards: the planks' seams, knots and weathering, along
+//             the grain; the paint's colour (and its flaking) is the code's
+//   wood      sawn or hewn wood, along its grain
+//   shingle   wood shingles: the courses of them (the photo takes the place of
+//             the code's, for shingles; slates are still the code's)
+//   tin       corrugated iron: its own ribs, which take the place of the code's
+//             (rust is still the code's)
+//   earth     packed earth and gravel, laid from above
 //
 // Each sets how the surface stands up and down (bumped into its normal), how
 // rough and how metallic it is, and what it does to the vertex colour. As
@@ -119,6 +127,11 @@ const PHOTO_LOOK = {
   pavers: { sat: 0.3, contrast: 1.1, bump: 0.7 },
   asphalt: { sat: 0.15, contrast: 1.15, bump: 0.55, twice: true },
   concrete: { sat: 0.2, contrast: 1.1, bump: 0.45, twice: true },
+  paint: { sat: 0.15, contrast: 1.1, bump: 0.55 },
+  wood: { sat: 0.2, contrast: 1.05, bump: 0.45 },
+  shingle: { sat: 0.2, contrast: 1.15, bump: 0.8 },
+  tin: { sat: 0.1, contrast: 1.15, bump: 1.0 },
+  earth: { sat: 0.3, contrast: 1.15, bump: 0.7, twice: true },
 };
 // A photo with something in it the eye can follow (a crack across a street)
 // shows it coming round again every few metres, a stripe of them down the
@@ -200,8 +213,10 @@ vec3 photo_${n}(vec2 at, vec2 dx, vec2 dy, out vec2 tip) {
 
 // cut: whether it gives way, as the ground does, where the ground is cut
 // (world/cuts.js): a city's paving, over the well of a Metro entrance.
-// photos: { brick, stone, pavers, asphalt, concrete } (any of them), each a
-// photo() (render/photos.ts) to lay over that surface; see above.
+// photos: { brick, stone, pavers, asphalt, concrete, paint, wood, shingle, tin,
+// earth } (any of them), each a photo() (render/photos.ts) to lay over that
+// surface; see above. A photo laid along a piece's grain (paint, wood, shingle,
+// tin) has its own grain, its planks, courses and ribs, run along u.
 export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = false, cut = false, photos = null } = {}) {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, side });
   const shots = Object.fromEntries(Object.entries(photos || {}).filter(([n, p]) => p && PHOTO_LOOK[n]));
@@ -359,6 +374,19 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
             relief = (grain * show * 0.3 + brush * 0.3 + (1.0 - flake) * 0.6) * ${RELIEF.paint};
             rough = mix(mix(0.45, 0.75, wear), 0.85, flake);
           }
+          // (photographed: the boards' seams and weathering along the grain)
+          #ifdef PHOTO_WOOD
+          if (kind == S_WOOD) {
+            col *= photo_wood(uv, pudx, pudy, photoTip);
+            photoBend = pT * photoTip.x + pB * photoTip.y;
+          }
+          #endif
+          #ifdef PHOTO_PAINT
+          if (kind == S_PAINT) {
+            col *= photo_paint(uv, pudx, pudy, photoTip);
+            photoBend = pT * photoTip.x + pB * photoTip.y;
+          }
+          #endif
         } else if (kind == S_STONE) {
           float big = vnoise(uv * 3.1 + 5.0);
           float mid = vnoise(uv * 11.0 + 9.0);
@@ -380,6 +408,14 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           float gap = smoothstep(0.0, 0.05, c.z) * (1.0 - smoothstep(0.95, 1.0, c.z));
           float butt = smoothstep(0.0, 0.08, c.w); // the thick end of each, lowest
           float show = shows(0.05, fw);
+          #ifdef PHOTO_SHINGLE
+          if (!slate) {
+            // photographed: its courses take the place of the code's
+            col *= photo_shingle(uv, pudx, pudy, photoTip);
+            photoBend = pT * photoTip.x + pB * photoTip.y;
+            rough = 0.88;
+          } else
+          #endif
           if (slate) {
             col *= mix(1.0, (0.82 + 0.3 * id) * (0.7 + 0.3 * gap), show);
             relief = (gap * 0.6 + butt * 0.4) * ${RELIEF.slate} * show;
@@ -393,8 +429,14 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
         } else if (kind == S_TIN) {
           // ribs across the sheet, every 7.6 cm, and rust come through and
           // running down from the laps
+          #ifdef PHOTO_TIN
+          // (photographed, its ribs are the photo's: its normals, laid along u)
+          col *= photo_tin(uv, pudx, pudy, photoTip);
+          photoBend = pT * photoTip.x + pB * photoTip.y;
+          #else
           float rib = sin(uv.x * ${((2 * Math.PI) / 0.076).toFixed(3)});
           relief = rib * ${RELIEF.tin} * shows(0.03, fw);
+          #endif
           float runs = streak(vec2(uv.y, uv.x * 30.0), 0.6);
           float rust = smoothstep(0.45, 0.85, vnoise(uv * vec2(2.0, 3.0)) * 0.6 + runs * 0.4 + wear * 0.4);
           col = mix(col, vec3(0.2, 0.075, 0.03) * (0.7 + 0.5 * runs), rust * (0.3 + 0.7 * wear));
@@ -637,6 +679,14 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
           col = mix(col, col * mix(1.35, 0.7, hash12(sc + 6.6)), pebble * 0.7);
           relief = (-rut * 0.5 + pock * 0.08 + grit * 0.02 + pebble * 0.12) * ${RELIEF.earth};
           rough = mix(0.97, 0.7, damp);
+          // (photographed, the gravel and the stones in it, laid from above
+          // over the code's ruts and damp; the code's pocks and pebbles, too
+          // big for what the photo does, give way to them)
+          #ifdef PHOTO_EARTH
+          col *= photo_earth(pg, pgdx, pgdy, photoTip);
+          photoBend = vec3(photoTip.x, 0.0, -photoTip.y);
+          relief *= 0.35;
+          #endif
         } else if (kind == S_CLOTH) {
           vec2 w = fract(uv * 220.0);
           float weave = (step(0.5, w.x) == step(0.5, w.y) ? 1.0 : 0.6) * shows(0.0045, fw);
@@ -727,6 +777,6 @@ export function createBuildingMaterial({ side = THREE.DoubleSide, roadGrade = fa
     }
   };
   const photoKey = Object.entries(shots).map(([n, p]) => `${n}:${p.id}@${p.metres}`).join(',');
-  mat.customProgramCacheKey = () => (roadGrade ? 'road-grade-v2' : 'building-v8') + (cut ? '-cut' : '') + (photoKey ? `-photos(${photoKey})` : '');
+  mat.customProgramCacheKey = () => (roadGrade ? 'road-grade-v2' : 'building-v9') + (cut ? '-cut' : '') + (photoKey ? `-photos(${photoKey})` : '');
   return mat;
 }

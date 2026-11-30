@@ -89,6 +89,7 @@ function along([ax, az], [bx, bz], step) {
 
 // A split-rail fence along a line, on the ground: posts every 3.2 m, two rails.
 function fence(s, solids, a, b, g, top) {
+  s.skin = 1; // (its wood gets a photograph's grain: render/coat.ts)
   const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
   const n = Math.max(1, Math.round(len / 3.2));
   const wood = col(0x8f7e63);
@@ -117,6 +118,7 @@ function fence(s, solids, a, b, g, top) {
     const bz = a[1] + (b[1] - a[1]) * t1;
     solids.push({ ax, az, bx, bz, r: 0.1, topA: g(ax, az) - top + 1.1, topB: g(bx, bz) - top + 1.1, bottom: Math.min(g(ax, az), g(bx, bz)) - top - 0.5 });
   }
+  s.skin = 0;
 }
 
 export function buildGrounds(site, g, top, materials, solids) {
@@ -137,7 +139,7 @@ export function buildGrounds(site, g, top, materials, solids) {
   for (const [key, list] of groups) {
     const [crop, v] = key.split(':');
     // (a tree's own leaves don't shade each other: it's the clumps that make the shadows, and they read as facets)
-    const mesh = instanced(treeGeometry(crop, Number(v)), materials.plain, list.length, { shadow: true, receive: false });
+    const mesh = instanced(treeGeometry(crop, Number(v)), materials.bark, list.length, { shadow: true, receive: false });
     list.forEach((t, i) => place(mesh, i, t.x, at(t.x, t.z), t.z, t.rot, t.scale));
     mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);
@@ -185,7 +187,7 @@ export function buildGrounds(site, g, top, materials, solids) {
     }
     const geo = s.build();
     owned.push(geo);
-    const beds = new THREE.Mesh(geo, materials.flat);
+    const beds = new THREE.Mesh(geo, materials.straw);
     beds.receiveShadow = true;
     group.add(beds);
     const leaves = instanced(plantGeometry(), materials.plain, plants.length);
@@ -214,7 +216,7 @@ export function buildGrounds(site, g, top, materials, solids) {
   } else {
     const bales = P.baleFieldOf(site);
     if (bales.length) {
-      const mesh = instanced(roundBaleGeometry(), materials.plain, bales.length, { shadow: true });
+      const mesh = instanced(roundBaleGeometry(), materials.hay, bales.length, { shadow: true });
       bales.forEach((b, i) => place(mesh, i, b.x, at(b.x, b.z), b.z, b.rot, 0.85, 0.85, 0.85));
       mesh.instanceMatrix.needsUpdate = true;
       group.add(mesh);
@@ -277,7 +279,7 @@ export function buildGrounds(site, g, top, materials, solids) {
     ribbon(s, right, g, top, 0.55, 0.03, PAL.dirt);
     const geo = s.build();
     owned.push(geo);
-    const ruts = new THREE.Mesh(geo, materials.flat);
+    const ruts = new THREE.Mesh(geo, materials.mud);
     ruts.receiveShadow = true;
     group.add(ruts);
   }
@@ -291,7 +293,7 @@ export function buildGrounds(site, g, top, materials, solids) {
     else fence(s, solids, [x1, z0], [x1, -112 + 0], g, top);
     const geo = s.build();
     owned.push(geo);
-    const mesh = new THREE.Mesh(geo, materials.plain);
+    const mesh = new THREE.Mesh(geo, materials.rail);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -308,14 +310,16 @@ export function buildGrounds(site, g, top, materials, solids) {
       fence(s, solids, [x0, z1], [x1, z1], g, top);
       fence(s, solids, [x1, z0], [x1, zc - 1.6], g, top);
       fence(s, solids, [x1, zc + 1.6], [x1, z1], g, top);
+      s.skin = 1;
       for (const z of [zc - 1.6, zc + 1.6]) {
         const y = at(x1, z);
         s.box(x1 - 0.1, y - 0.3, z - 0.1, x1 + 0.1, y + 1.7, z + 0.1, wood);
       }
+      s.skin = 0;
     }
     const geo = s.build();
     owned.push(geo);
-    const mesh = new THREE.Mesh(geo, materials.plain);
+    const mesh = new THREE.Mesh(geo, materials.rail);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -323,7 +327,7 @@ export function buildGrounds(site, g, top, materials, solids) {
   // two maples at the edge of the yard, turned
   {
     const maples = [[-52, 8], [52, -6]];
-    const mesh = instanced(treeGeometry('maple', 0), materials.plain, maples.length, { shadow: true, receive: false });
+    const mesh = instanced(treeGeometry('maple', 0), materials.bark, maples.length, { shadow: true, receive: false });
     maples.forEach(([x, z], i) => place(mesh, i, x, at(x, z), z, i * 2.1, 1.05));
     mesh.instanceMatrix.needsUpdate = true;
     group.add(mesh);

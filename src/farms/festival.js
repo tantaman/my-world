@@ -495,7 +495,7 @@ export function buildFestival(site, g, top, materials, solids, blockers, lights,
   group.add(pm);
   owned.push(pm);
   const maples = P.MAPLES.filter(([x]) => x >= P.FEST[0]);
-  const mm = new THREE.InstancedMesh(treeGeometry('maple', 1), materials.plain, Math.max(1, maples.length));
+  const mm = new THREE.InstancedMesh(treeGeometry('maple', 1), materials.bark, Math.max(1, maples.length));
   mm.count = maples.length;
   mm.frustumCulled = false;
   mm.castShadow = true;
@@ -511,7 +511,7 @@ export function buildFestival(site, g, top, materials, solids, blockers, lights,
   owned.push(mm);
 
   // ── the bales, as one mesh of instances ───────────────────────────────────
-  const bm = new THREE.InstancedMesh(squareBaleGeometry(), materials.plain, Math.max(1, bales.length));
+  const bm = new THREE.InstancedMesh(squareBaleGeometry(), materials.hay, Math.max(1, bales.length));
   bm.count = bales.length;
   bm.frustumCulled = false;
   bm.castShadow = true;

@@ -49,7 +49,7 @@ import * as pictures from './pictures.js';
 import * as P from './plan.js';
 import { Car } from '../cars/drive.js';
 import { carSounds } from '../cars/sound.js';
-import { createBuildingMaterial } from '../build/surfaces.js';
+import { farmSkins } from './skins.js';
 import { onPlan, planDiscs, toWorld, toLocal } from '../world/frame.js';
 import { VEG_STRIDE } from '../world/flora.js';
 import { GridNearest } from '../core/nearest.js';
@@ -193,11 +193,14 @@ export function installFarms(game) {
   // ── Materials ─────────────────────────────────────────────────────────────
   const signLit = { value: SIGN_LIT[0] };
   const signMats = new Set();
+  const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
+  // (laid over the ground: strips that are drawn over it, from above, whichever way round they were made)
+  const flat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const materials = {
-    out: createBuildingMaterial(),
-    plain: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide }),
-    // (laid over the ground: strips that are drawn over it, from above, whichever way round they were made)
-    flat: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    // the building material, and bark, rails, straw, mud, hay and hides, which are photographs over those (skins.js)
+    ...farmSkins(plain, flat),
+    plain,
+    flat,
     glow: new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }),
     body: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.2, side: THREE.DoubleSide }),
     tyre: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0 }),
@@ -369,6 +372,7 @@ export function installFarms(game) {
     const make = (kind, a, rect, blocks, named) => {
       const brain = new Brain(kind, { rect, blocks, x: a.x, z: a.z, seed: a.seed });
       const body = bodyFor(kind, a);
+      if (kind === 'cow' || kind === 'goat') body.mesh.material = materials.hide;
       toWorld(s, a.x, a.z, _w);
       body.place(_w.x, _w.z, s.yaw + brain.yaw, (x, z) => surface(s, x, z));
       scene.add(body.mesh);
