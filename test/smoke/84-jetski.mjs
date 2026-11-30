@@ -28,6 +28,12 @@ export default async function ({ page, step, key, frames, shot }) {
     assert.ok(dock.standing, 'standing on the dock');
     assert.match(dock.prompt, /F get on the jet ski/, `the prompt offers the ski (${dock.prompt})`);
     await shot('dock');
+    // and back over the shoulder at the shack
+    await page.evaluate(() => world.look(world.player.yaw + Math.PI, 0.12));
+    await frames(10);
+    await shot('shack');
+    await page.evaluate(() => world.look(world.player.yaw + Math.PI, 0.12));
+    await frames(5);
     return { id: at.id, water: at.water, open: at.open };
   });
 

@@ -120,7 +120,7 @@ export default async function ({ page, step, key, frames, shot }) {
         return Math.hypot(m.x - h.x, m.z - h.z) < (h.r || 0) + 40;
       }),
     }));
-    assert.deepEqual(after.mine, ['eagle', 'horse', 'turtle', 'pegasus'], 'all four are yours');
+    assert.deepEqual(after.mine, ['eagle', 'horse', 'pegasus', 'turtle'], 'all four are yours');
     assert.match(after.said, /yours/, `and it says so (${after.said})`);
     assert.equal(after.off, true, 'with nothing left in the option, it greys out');
     assert.ok(after.home, 'each is still at its haunt');
@@ -211,9 +211,9 @@ export default async function ({ page, step, key, frames, shot }) {
       await T.frames(140);
       return JSON.parse(localStorage.getItem(world.save.local.keyFor('build'))).mounts;
     });
-    assert.deepEqual(Object.keys(kept.tame).sort(), ['eagle', 'horse', 'turtle', 'pegasus'], 'all four are kept as yours');
+    assert.deepEqual(Object.keys(kept.tame).sort(), ['eagle', 'horse', 'pegasus', 'turtle'], 'all four are kept as yours');
     const mine = await page.evaluate(() => world.pack.list().yours.map((t) => t.label).filter((l) => /^your /.test(l)));
-    assert.deepEqual(mine.sort(), ['your eagle', 'your horse', 'your turtle', 'your pegasus'], 'and all four are in your pack');
+    assert.deepEqual(mine.sort(), ['your eagle', 'your horse', 'your pegasus', 'your turtle'], 'and all four are in your pack');
     return { swam: true, flew: true, kept: Object.keys(kept.tame).length };
   });
 }
