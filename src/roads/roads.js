@@ -287,7 +287,7 @@ export class Roads {
 
   // A survey may wait for what it keeps clear of (not when one's wanted outright).
   get patient() {
-    return this.search.patient && this.spurSearch.patient && this.highwaySearch.patient;
+    return this.search.patient && this.spurSearch.patient && this.highwaySearch.patient && this.hubSearch.patient;
   }
 
   // fn(road) whenever a road has been surveyed (and is there).

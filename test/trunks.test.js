@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Lines, clearOfPlaces, clearOfCaves, pointAt, tightest, GRADE } from '../src/railway/lines.js';
+import { Lines, clearOfPlaces, clearOfCaves, railsNear, NEAR, pointAt, tightest, GRADE } from '../src/railway/lines.js';
 import { Timetable, runTime, DWELL } from '../src/railway/timetable.js';
 import { onPlan } from '../src/world/frame.js';
 import { roadsWorld } from './helpers/roadsWorld.js';
@@ -104,6 +104,28 @@ test('its trains are quicker than the loops’, and run to a timetable like thei
     for (let k = 0; k < line.stations.length; k++) assert.ok(tt.due(k, 0).wait >= 0 && tt.due(k, 0).wait < tt.period);
     assert.ok(tt.period > DWELL * line.stations.length);
   }
+});
+
+test('what keeps clear of the rails keeps clear of a trunk line, whether or not it has been found yet', () => {
+  const { found, gen, start, sites, caves, keepHike, towns } = grown();
+  const line = found[0];
+  // a lines that has found nothing, as the game has it when it opens
+  const fresh = new Lines(gen, { start, keepClear: [clearOfPlaces(sites), clearOfCaves((a, b, c, d) => caves.inBox(a, b, c, d))], keepOff: keepHike, towns });
+  const claim = railsNear(fresh, NEAR.corner);
+  const m = pointAt(line, line.length * 0.37);
+  const box = [m.x - 20, m.z - 20, m.x + 20, m.z + 20];
+  assert.equal(claim.ready(...box), false, 'not ready: the trunk lines there have not been found');
+  // found a little at a time, as the game does (the towns they run between too), until it is
+  let left = 0;
+  for (let turns = 0; !claim.ready(...box); turns++) {
+    assert.ok(turns < 4000, 'found, in the end');
+    left = fresh.pump(20) + towns.pump(20);
+  }
+  assert.ok(claim.holds(...box), 'the box is on the track');
+  // and wanted outright, before it was found, the same
+  const outright = new Lines(gen, { start, keepClear: [clearOfPlaces(sites), clearOfCaves((a, b, c, d) => caves.inBox(a, b, c, d))], keepOff: keepHike, towns });
+  assert.ok(railsNear(outright, NEAR.corner).holds(...box), 'the same if asked at once');
+  assert.ok(left >= 0);
 });
 
 test('where the trunk lines are is pinned', () => {
