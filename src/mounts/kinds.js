@@ -5,9 +5,9 @@
 //   horse    fast over open ground and quick to jump; swims, but slowly
 //   turtle   slow as anything on land, and fast through any water
 //   eagle    flies: space to climb, shift to stoop
-//   unicorn  a horse, only faster and lighter and shyer, and harder to find:
-//            it lives in a still glade deep in the forest (`like` says it
-//            goes about, and is drawn moving, as a horse does)
+//   pegasus  a white horse with wings: goes about on the ground as a horse
+//            does (`like` says so), shyer and harder to find, and flies as
+//            an eagle does: space to climb, shift to stoop
 //
 // Speeds are m/s, distances m, times s.
 
@@ -103,35 +103,36 @@ export const MOUNTS = {
     keys: '<b>space</b> take off / climb · <b>shift</b> stoop',
     colour: '#e6c454',
   },
-  unicorn: {
-    name: 'unicorn',
-    wild: 'a unicorn',
+  pegasus: {
+    name: 'pegasus',
+    wild: 'a pegasus',
     like: 'horse',
-    // shy: it notices you from further off, bolts at a gentler pace than a
-    // horse would, and takes twice as long to win over
+    // shy: it notices you from further off, and takes twice as long to win over
     taming: { notice: 55, wary: 22, spook: 2.6, reach: 4.2, calm: 8 },
     carrier: {
-      walk: 4.6,
-      run: 14,
-      swim: 2.6,
+      walk: 4.4,
+      run: 13,
+      swim: 2.2,
       depth: 1.35,
-      jump: 8.8,
-      radius: 0.5,
+      jump: 7.8,
+      radius: 0.55,
       height: 2.7,
       eye: 2.55,
-      back: 2.5,
-      agility: 3.4,
-      turn: 5.5,
+      back: 3.2,
+      agility: 3.2,
+      turn: 5,
       push: 0.5,
-      fly: null,
+      // it flies: space takes off and climbs, shift stoops, and a wide wing
+      // glides (faster and further than the eagle, though not so high)
+      fly: { cruise: 17, fast: 27, climb: 7, glide: -0.9, dive: -12, ceiling: 140, agility: 1.8 },
     },
-    call: 'chime',
-    heard: 'a high bell-like call rings out through the trees',
-    rumour: 'a unicorn, white as milk, keeps to a still glade deep in the forest',
-    signs: 'a ring of flattened grass and a single silver hair on a branch: the unicorn is close',
-    seen: 'there it is: a unicorn',
+    call: 'pegasus',
+    heard: 'a clear whinny and a rush of wings, high up',
+    rumour: 'a pegasus, a white horse with wings, is said to graze on a high, open ridge',
+    signs: 'a long white feather caught in the grass, and hoofprints that end in the air: the pegasus is close',
+    seen: 'there it is: a pegasus',
     howTo: 'walk up to it very slowly (no running), then hold',
-    keys: '<b>shift</b> gallop · <b>space</b> leap',
+    keys: '<b>shift</b> gallop · <b>space</b> take off / climb · <b>shift</b> stoop',
     colour: '#cdd6ff',
   },
 };

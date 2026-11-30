@@ -6,7 +6,7 @@ Four animals in every world will carry you, each its own way:
 |---|---|---|
 | **a wild horse** | the widest meadow within a long walk of the start | trots, gallops (**shift**) at 11 m/s and jumps (**space**) more than a metre; swims, slowly |
 | **a great snapping turtle** | a lake, or a good big pond | crawls on land, hardly faster than a snail, and swims at 5 m/s, or 8 with **shift**, against any current |
-| **a unicorn** | a still glade deep in the forest, a long way off | a horse, only quicker: gallops (**shift**) at 14 m/s and leaps (**space**) a metre and a half, and swims better. It is shy, and takes twice as long to win over |
+| **a pegasus** | a high, open ridge, a long way off | a horse with wings: trots and gallops (**shift**) at 13 m/s like a horse, and flies like the eagle: **space** takes off and climbs, **shift** stoops, let go of both to glide, **F** low in the air comes in to land. It is shy, and takes twice as long to win over |
 | **a great golden eagle** | a high, bare summit, a good way off | flies: **space** takes off and climbs, **shift** stoops (fast and down), let go of both to glide; **F** low in the air comes in to land, and high up lets go of it: your hang glider opens and you glide down |
 
 **Finding one.** You start knowing nothing. A little while in, word comes of
@@ -45,7 +45,7 @@ The eagle flies on, peels off, and comes down to wait somewhere ahead. Whistle
 under you, and you're flying it again.
 
 **Not going looking.** Under the lists beside the map (**M**) is *acquire all
-mounts*: the horse, the turtle, the eagle and the unicorn are yours at once, each left
+mounts*: the horse, the turtle, the eagle and the pegasus are yours at once, each left
 where it lives, so a whistle (**Z**) is what brings the first one to you. It
 greys out once all four are yours.
 
@@ -70,11 +70,11 @@ index.js              plugs it into the game: F on and off, Z to whistle, riding
 haunts.js             where each lives, grown from the seed; the circles on the map
 hints.js              what you know of where they are, and when you hear more
 taming.js             winning a wild one over
-kinds.js              horse, turtle, eagle, unicorn: temperaments, how each carries you, words
+kinds.js              horse, turtle, eagle, pegasus: temperaments, how each carries you, words
 mount.js              one mount: wild at its haunt, tame and waiting or called, ridden
-bodies.js             what they look like and how they move (the unicorn is the horse, white, with a horn)
+bodies.js             what they look like and how they move (the pegasus is the horse, white, with a pair of wings)
 onMap.js              how they show on the map
-sound.js              whinny, plunge, scream, wingbeat, the unicorn's chime; your whistle
+sound.js              whinny, plunge, scream, wingbeat, the pegasus's whinny; your whistle
 others.js             what other people here are riding
 pictures.js           what they look like in your pack: a horseshoe to whistle with, and each kind
 ```
