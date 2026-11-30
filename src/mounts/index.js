@@ -1,4 +1,4 @@
-// Mounts: a horse, a turtle, an eagle and a unicorn, living wild somewhere
+// Mounts: a horse, a turtle, an eagle and a pegasus, living wild somewhere
 // in every world. You don't start with one. Word comes of where to look (a circle on
 // the map, a call from far off, signs once you're close); walk up to one
 // quietly and hold Z beside it until it trusts you; then it's yours to ride,
@@ -381,7 +381,7 @@ export function installMounts(game) {
 
   const tameOnes = () => all.filter((m) => m.tame);
   // The ones that are yours are listed in your pack, with where each is.
-  const PICTURE_OF = { horse: pictures.HORSE, turtle: pictures.TURTLE, eagle: pictures.EAGLE, unicorn: pictures.UNICORN };
+  const PICTURE_OF = { horse: pictures.HORSE, turtle: pictures.TURTLE, eagle: pictures.EAGLE, pegasus: pictures.PEGASUS };
   pack.have(() => tameOnes().map((m) => ({ label: `your ${m.def.name}`, note: m.riding ? 'carrying you' : bearing(player.pos.x, player.pos.z, m.x, m.z).words, icon: PICTURE_OF[m.kind] })));
   const nearest = (list, within) => {
     let best = null;
@@ -568,7 +568,7 @@ export function installMounts(game) {
   map.addAction({
     id: 'mounts-all',
     label: 'acquire all mounts',
-    title: 'the horse, the turtle, the eagle and the unicorn, without the finding and the taming',
+    title: 'the horse, the turtle, the eagle and the pegasus, without the finding and the taming',
     run: tameAll,
     enabled: () => tameOnes().length < all.length,
   });
@@ -713,7 +713,7 @@ export function installMounts(game) {
   function won(m) {
     claim(m);
     if (m.like === 'horse') sound.call('nicker', m.x, m.y + 1.5, m.z);
-    if (m.kind === 'unicorn') sound.call('chime', m.x, m.y + 1.5, m.z, { gain: 0.6 });
+    if (m.kind === 'pegasus') sound.call('pegasus', m.x, m.y + 1.5, m.z, { gain: 0.6 });
     if (m.kind === 'eagle') sound.call('eagle', m.x, m.y + 1, m.z, { gain: 0.5 });
     hud.flash(`the ${m.def.name} trusts you: it's yours · ${input.isTouch ? '“ride”' : 'F'} to get on, and Z to whistle for it from anywhere`, SAY);
     save.touch();

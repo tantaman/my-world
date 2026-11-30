@@ -1,6 +1,6 @@
 // Mounts: hear of the wild horse, find it, win it over, ride it and whistle
 // it back; take the others from the map rather than going looking; ride the
-// unicorn out of its glade; swim a lake on the turtle and fly the eagle.
+// pegasus, galloping and flying; swim a lake on the turtle and fly the eagle.
 //
 // Needs: a world where none is yours yet. Leaves: all four tame, and you on
 // the eagle's summit.
@@ -114,13 +114,13 @@ export default async function ({ page, step, key, frames, shot }) {
         .sort(),
       off: document.querySelector('#map .side-acts [data-action="mounts-all"]').disabled,
       // each stays where it lives, so a whistle is what brings one to you
-      home: ['turtle', 'eagle', 'unicorn'].every((k) => {
+      home: ['turtle', 'eagle', 'pegasus'].every((k) => {
         const m = world.mounts.list().find((x) => x.kind === k);
         const h = world.mounts.haunts[k];
         return Math.hypot(m.x - h.x, m.z - h.z) < (h.r || 0) + 40;
       }),
     }));
-    assert.deepEqual(after.mine, ['eagle', 'horse', 'turtle', 'unicorn'], 'all four are yours');
+    assert.deepEqual(after.mine, ['eagle', 'horse', 'turtle', 'pegasus'], 'all four are yours');
     assert.match(after.said, /yours/, `and it says so (${after.said})`);
     assert.equal(after.off, true, 'with nothing left in the option, it greys out');
     assert.ok(after.home, 'each is still at its haunt');
@@ -129,15 +129,15 @@ export default async function ({ page, step, key, frames, shot }) {
     return { said: after.said, mine: after.mine };
   });
 
-  await step('ride the unicorn out of its glade', async () => {
+  await step('ride the pegasus: gallop, then take to the air', async () => {
     const at = await page.evaluate(async () => {
-      const u = world.mounts.haunts.unicorn;
+      const u = world.mounts.haunts.pegasus;
       await world.teleport(u.x + 3, u.z);
-      world.mounts.ride('unicorn');
+      world.mounts.ride('pegasus');
       await T.frames(3);
       return { riding: world.mounts.riding, u: { x: Math.round(u.x), z: Math.round(u.z) } };
     });
-    assert.equal(at.riding, 'unicorn');
+    assert.equal(at.riding, 'pegasus');
     await page.evaluate(() => world.look(world.player.yaw + Math.PI, 0.3));
     await page.keyboard.down('ShiftLeft');
     await page.keyboard.down('KeyW');
@@ -149,13 +149,21 @@ export default async function ({ page, step, key, frames, shot }) {
       }
       return most;
     });
-    await page.keyboard.up('KeyW');
     await page.keyboard.up('ShiftLeft');
-    await shot('unicorn');
-    assert.ok(gallop > 11, `quicker than a horse (${gallop.toFixed(1)} m/s)`);
+    assert.ok(gallop > 11, `a gallop (${gallop.toFixed(1)} m/s)`);
+    // space takes off, as on the eagle: up on its wings
+    await page.keyboard.down('Space');
+    const up = await page.evaluate(() => T.until(() => world.player.flying && world.player.height > 8, 60000));
+    await page.keyboard.up('Space');
+    await shot('pegasus');
+    await page.keyboard.up('KeyW');
+    assert.ok(up, 'up into the air');
+    // F low in the air brings it down, and you're let off when it lands
+    assert.match(await page.evaluate(() => T.prompt()), /F land/);
     await key('KeyF');
-    assert.equal(await page.evaluate(() => world.mounts.riding), null, 'and off again');
-    return { glade: at.u, gallop: Math.round(gallop * 10) / 10 };
+    const down = await page.evaluate(() => T.until(() => !world.mounts.riding, 60000));
+    assert.ok(down, 'down, and off');
+    return { ridge: at.u, gallop: Math.round(gallop * 10) / 10 };
   });
 
   await step('swim a lake on the turtle, and fly the eagle', async () => {
@@ -203,9 +211,9 @@ export default async function ({ page, step, key, frames, shot }) {
       await T.frames(140);
       return JSON.parse(localStorage.getItem(world.save.local.keyFor('build'))).mounts;
     });
-    assert.deepEqual(Object.keys(kept.tame).sort(), ['eagle', 'horse', 'turtle', 'unicorn'], 'all four are kept as yours');
+    assert.deepEqual(Object.keys(kept.tame).sort(), ['eagle', 'horse', 'turtle', 'pegasus'], 'all four are kept as yours');
     const mine = await page.evaluate(() => world.pack.list().yours.map((t) => t.label).filter((l) => /^your /.test(l)));
-    assert.deepEqual(mine.sort(), ['your eagle', 'your horse', 'your turtle', 'your unicorn'], 'and all four are in your pack');
+    assert.deepEqual(mine.sort(), ['your eagle', 'your horse', 'your turtle', 'your pegasus'], 'and all four are in your pack');
     return { swam: true, flew: true, kept: Object.keys(kept.tame).length };
   });
 }

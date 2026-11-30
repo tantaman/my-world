@@ -4,7 +4,7 @@
 //
 //   HorseBody   the wildlife's four-legged skeleton and gaits (quadruped.js)
 //               with a buckskin horse's proportions: walk, trot, gallop, leap
-//   UnicornBody the same horse, white, with a silver mane and tail, a long
+//   PegasusBody the same horse, white, with a silver mane and tail, a long
 //               spiralled horn, and a longer, livelier tail
 //   TurtleBody  a ridged shell on four broad paddling legs: strokes in the
 //               water, a slow rocking crawl on land
@@ -52,9 +52,9 @@ const HORSE = {
 const HORSE_SADDLE = { y: 0.42, z: HORSE.bodyLen / 2 - 0.08 };
 
 // What colours a horse: a buckskin with black points and a dun's stripe, or
-// a unicorn, white all over with a silver-lilac mane and tail.
+// a pegasus, white all over with a pale silver mane and tail, and wings.
 const BUCKSKIN = { coat: 0xb98c56, belly: 0xcaa673, dark: 0x241b15, nose: 0x3b2d23, blaze: 0xece6da, hoof: 0x18140f, stripe: 0.55 };
-const UNICORN = { coat: 0xf3f1ec, belly: 0xe6e3ee, dark: 0xb9b3d6, nose: 0xd8bfc4, blaze: 0xf3f1ec, hoof: 0xc9bf9e, stripe: 0 };
+const PEGASUS = { coat: 0xf6f4ef, belly: 0xe8e6f0, dark: 0xd9dcec, nose: 0xe2cdd0, blaze: 0xf6f4ef, hoof: 0xcfc6a8, stripe: 0 };
 
 function buildHorse(seed, look = BUCKSKIN, dims = HORSE) {
   const r = new RigBuilder(seed);
@@ -100,29 +100,49 @@ function buildHorse(seed, look = BUCKSKIN, dims = HORSE) {
   // forelock
   r.part(head, ellipsoid(0.05, 0.03, 0.09, 6, 4), { matrix: at(0, 0.11, 0.02, 0.5), color: dark });
   tail(r, sk, { r0: 0.05, r1: 0.085, bush: 0.035, flat: 0.55, color: () => dark });
-  if (look === UNICORN) horn(r, head);
-  return { mesh: r.build(), sk };
+  const wings = look === PEGASUS ? makeWings(r, sk) : [];
+  return { mesh: r.build(), sk, wings };
 }
 
-// The unicorn's horn: ivory, wound with a gold spiral, from the forehead
-// forward and up to a fine point.
-function horn(r, head) {
-  const ivory = lin(0xf4ecd6);
-  const gold = lin(0xd9b45a);
-  r.part(head, stick(0.026, 0.002, 7), {
-    matrix: along(0, 0.1, 0.1, 0, 0.38, 0.4, 1, 1),
-    color: (p) => (Math.sin(p.y * 34 + Math.atan2(p.x, p.z) * 2) > 0.25 ? gold : ivory),
-    grain: 0.04,
-  });
-  // a little tuft of pale hair where it joins the head
-  r.part(head, ellipsoid(0.04, 0.025, 0.04, 6, 4), { matrix: at(0, 0.1, 0.09), color: lin(0xb9b3d6) });
+// The pegasus's wings: one on each side behind the withers, a bone each at
+// the shoulder with +x out along the span, +y up and -z back. Each is an arm
+// (a stout bone, tapering) with two ranks of feathers fanned back from it: the
+// long flight feathers, swept further back near the body and out towards the
+// tip, and shorter coverts over their roots. About 4 m across, tip to tip.
+const WING = { x: 0.2, y: 0.34, z: 0.42, arm: 1.7, feathers: 11 };
+function makeWings(r, sk) {
+  const white = lin(0xf6f4ef);
+  const shade = lin(0xdde2f0);
+  const wings = [];
+  for (const side of [1, -1]) {
+    const bone = r.bone(sk.body, side * WING.x, WING.y, WING.z, side > 0 ? 'wingR' : 'wingL');
+    // the arm: from the shoulder out and a little back
+    r.part(bone, stick(0.06, 0.018, 6), { matrix: along(0, 0, 0, side * WING.arm, 0.05, -0.34, 1, 1), color: white });
+    for (let k = 0; k < WING.feathers; k++) {
+      const t = k / (WING.feathers - 1);
+      // where on the arm it grows from, and which way it points
+      const ax = side * (0.12 + t * (WING.arm - 0.2));
+      const az = -0.02 - t * 0.32;
+      const ang = 1.3 - 0.95 * t; // from straight back (1.57) towards straight out (0)
+      const dx = side * Math.cos(ang);
+      const dz = -Math.sin(ang);
+      const len = 0.85 + 0.5 * t;
+      const colour = k % 2 ? white : shade;
+      // (a flat leaf, lying along its direction, a little lower with each)
+      r.part(bone, ellipsoid(len / 2, 0.012, 0.075 + 0.02 * (1 - t), 7, 3), { matrix: at(ax + dx * len * 0.5, -0.012 * k, az + dz * len * 0.5, 0, Math.atan2(-dz, dx), 0), color: colour, grain: 0.06 });
+      if (k < WING.feathers - 1) r.part(bone, ellipsoid(len * 0.2, 0.014, 0.085, 6, 3), { matrix: at(ax + dx * len * 0.2, 0.012, az + dz * len * 0.2, 0, Math.atan2(-dz, dx), 0), color: white, grain: 0.05 });
+    }
+    wings.push({ bone, side });
+  }
+  return wings;
 }
 
 export class HorseBody {
   constructor(seed = (Math.random() * 1e9) | 0, look = BUCKSKIN, dims = HORSE) {
-    const { mesh, sk } = buildHorse(seed, look, dims);
+    const { mesh, sk, wings } = buildHorse(seed, look, dims);
     this.mesh = mesh;
     this.sk = sk;
+    this.wings = wings;
     mesh.rotation.order = 'YXZ';
     this.quad = new Quad(mesh, sk, dims);
     this.quad.onStep = (leg) => {
@@ -450,18 +470,53 @@ export class EagleBody {
   }
 }
 
-// A longer, lighter tail and a livelier flutter than the horse's, and it
-// gallops a little faster.
-const UNICORN_DIMS = {
+// A longer, lighter tail and a livelier flutter than the horse's.
+const PEGASUS_DIMS = {
   ...HORSE,
   tail: { ...HORSE.tail, len: 1.0, swish: 0.3, runLift: 1.0, flutter: 0.24 },
-  gaitRef: { walk: 1.6, trot: 4.6, gallop: 13 },
+  gaitRef: { walk: 1.6, trot: 4.4, gallop: 12 },
 };
+const FLAP = { rest: 0.5, hard: 2.2 }; // wingbeats a second, gliding and climbing
+const FOLD = 0.42; // how far a folded wing is lifted off its side (radians)
 
-export class UnicornBody extends HorseBody {
+export class PegasusBody extends HorseBody {
   constructor(seed) {
-    super(seed, UNICORN, UNICORN_DIMS);
+    super(seed, PEGASUS, PEGASUS_DIMS);
+    this.spread = 0; // 0 folded, 1 out
+    this.effort = 0; // 0 gliding, 1 beating hard
+    this.beat = 0; // the stroke's phase, in turns
+    this.sweep = 0; // swept back for a stoop
+    this.time = 0;
+  }
+
+  pose(dt, s) {
+    super.pose(dt, s);
+    const k = (rate) => 1 - Math.exp(-dt * rate);
+    const flying = !!s.flying;
+    this.time += dt;
+    this.spread = lerp(this.spread, flying ? 1 : 0, k(flying ? 5 : 2.5));
+    // beat hard climbing or slow, glide along, hardly a beat in a stoop
+    const stoop = flying && s.vy < -4;
+    const want = !flying ? 0 : s.climbing || s.speed < 8 ? 1 : stoop ? 0.05 : 0.3;
+    this.effort = lerp(this.effort, want, k(4));
+    this.sweep = lerp(this.sweep, stoop ? 1 : 0, k(5));
+    const before = Math.sin(this.beat * TAU);
+    this.beat += dt * (FLAP.rest + (FLAP.hard - FLAP.rest) * this.effort);
+    const stroke = Math.sin(this.beat * TAU);
+    // out: the stroke swings the tip up and down about a slight lift; folded:
+    // swung back along the flank and a little up, with a slow settling
+    const flap = 0.16 + stroke * (0.1 + 0.62 * this.effort) - this.sweep * 0.3;
+    const lift = lerp(FOLD + Math.sin(this.time * 1.3) * 0.02, flap, this.spread);
+    const back = (1 - this.spread) * 1.5 + this.sweep * 0.5 * this.spread;
+    for (const w of this.wings) {
+      // (the left wing is the right's reflection)
+      w.bone.rotation.set(0, w.side * back, w.side * lift);
+    }
+    // a wingbeat as the wings come down through the level
+    if (this.onStep && flying && this.effort > 0.2 && before > 0 && stroke <= 0) this.onStep(s.x, s.y, s.z, 'wing');
+    // nose up climbing and down diving, as a flier holds itself
+    if (flying) this.sk.body.rotation.x -= clamp(s.vy * 0.04, -0.4, 0.3) * this.spread;
   }
 }
 
-export const BODIES = { horse: HorseBody, turtle: TurtleBody, eagle: EagleBody, unicorn: UnicornBody };
+export const BODIES = { horse: HorseBody, turtle: TurtleBody, eagle: EagleBody, pegasus: PegasusBody };

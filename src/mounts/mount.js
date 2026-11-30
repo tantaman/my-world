@@ -37,7 +37,7 @@ import { rand, wrapAngle as wrap } from '../core/geom.js';
 // Speeds (m/s) it goes about at on its own.
 const PACE = {
   horse: { wander: 1.4, trot: 4, come: 9.5, bolt: 10 },
-  unicorn: { wander: 1.5, trot: 4.6, come: 12, bolt: 13 },
+  pegasus: { wander: 1.5, trot: 4.6, come: 12, bolt: 13 },
   turtle: { swim: 1.1, crawl: 0.5, come: 5, bolt: 4.5 },
   eagle: { fly: 12, come: 14, catch: 26 },
 };
@@ -49,13 +49,13 @@ const PACE = {
 // `time` s it gives up and comes to you on the ground instead.
 const CATCH = { behind: 7, close: 10, under: 1.0, reach: 2.2, time: 45, ease: 1.0, turn: 2.5, match: 4.5 };
 // How quickly it turns (rad/s) walking and swimming.
-const TURN = { horse: 2.4, unicorn: 2.8, turtle: 1.2, eagle: 2.5 };
+const TURN = { horse: 2.4, pegasus: 2.8, turtle: 1.2, eagle: 2.5 };
 // The eagle circles this high (m) over its summit, this wide (m).
 const SOAR = { alt: 32, r: 26 };
 // A tame one waiting wanders no further than this (m) from where it was left,
 // doing what it does when there's nothing else to do.
 const WAIT_ROAM = 4;
-const IDLE = { horse: 'graze', unicorn: 'graze', turtle: 'bask', eagle: 'perch' };
+const IDLE = { horse: 'graze', pegasus: 'graze', turtle: 'bask', eagle: 'perch' };
 // Coming when called: alongside you at this distance (m)...
 const BESIDE = 2.6;
 // ...and if it gets no closer than this (m) in this many seconds, it's stuck.

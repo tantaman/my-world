@@ -3,7 +3,7 @@
 //
 //   whinny    a horse's neigh: a high quavering cry falling away, then a blow
 //   nicker    a low, soft rumble, close by: what a horse says to a friend
-//   chime     a unicorn's call: a few high, clear bell notes, far off and soft
+//   pegasus   a pegasus's call: a clear ringing whinny, then two beats of great wings
 //   plunge    something heavy sliding into the water
 //   eagle     a golden eagle's cry: thin, high yelps, a long way off
 //   wingbeat  one great downstroke of an eagle's wings
@@ -29,17 +29,13 @@ defineCall('nicker', 8, ({ t, voice }) => {
   }
 });
 
-defineCall('chime', 130, ({ t, voice }) => {
-  // a rising, ringing figure of three or four bells, each with its overtone
-  const root = rand(880, 990);
-  const steps = [1, 1.26, 1.5, 2];
-  const n = 3 + Math.floor(rand(0, 2));
-  for (let i = 0; i < n; i++) {
-    const at = t + i * rand(0.26, 0.34);
-    const f = root * steps[i];
-    voice('sine', at, [[0, f]], [[0.01, 0.07], [0.9, 0.03], [1.6, 0]], { filter: [['highpass', 500]] });
-    voice('sine', at, [[0, f * 2.76]], [[0.005, 0.03], [0.5, 0]]);
-  }
+defineCall('pegasus', 120, ({ s, t, noise, voice }) => {
+  // a clear, ringing whinny, higher and cleaner than a horse's, and under it
+  // two great beats of wings
+  const f = rand(900, 1050);
+  voice('sawtooth', t, [[0, f * 0.9], [0.1, f * 1.4], [0.5, f * 1.15], [1.0, f * 0.75]], [[0.04, 0.09], [0.7, 0.07], [1.05, 0]], { vib: 9, vibDepth: f * 0.04, filter: [['bandpass', 2200, 1.4]], harm: 0.2 });
+  voice('sine', t + 0.05, [[0, f * 2.01], [0.9, f * 1.5]], [[0.03, 0.04], [0.8, 0]]);
+  for (let i = 0; i < 2; i++) noise(s.brown, t + 1.1 + i * 0.45, 0.5, [['lowpass', 420]], 2.2, 0.08, 0.3);
 });
 
 defineCall('plunge', 30, ({ s, t, noise, voice }) => {
