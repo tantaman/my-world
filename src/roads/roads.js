@@ -70,6 +70,10 @@ import { CELL } from '../towns/towns.js';
 import { KINDS } from '../towns/kinds.js';
 import { nearest as railNearest } from '../railway/lines.js';
 import { Searches } from '../core/searches.ts';
+import { hubIn, HUB } from '../towns/hubs.js';
+import { astar, resampleOpen, smooth, sampleCurve, tightest, envelope, smoothOpen } from '../core/pathing.js';
+
+export { tightest, envelope };
 
 export { CELL };
 export const DS = 4; // m between samples along a road
@@ -126,29 +130,22 @@ const SPUR_TRIES = 3; // towns, nearest first, a spur is tried to
 const SPUR_LEAD = 36; // m: a spur's last straight run in to the front of what it comes to
 const SPUR_GATE_FREE = 70; // m from its town's gate within which a spur may run beside the roads there
 const SALT = 0x40ad5;
+const SALT_HWY = 0x4177a1;
+const HWY_NEAR = 2500; // m: a highway whose straight way between its hubs comes this near a spur's is found before it
+const HWY_OUT = 650; // m from a hub's gate to its interchange, on the way to the next hub
+const HWY_LEAD = 120; // m: a highway's last straight run out of a hub's gate
+const HWY_CHANCE = 0.8; // that a hub has a highway each way (east, south), if the land takes one
 const OFFSET = [3571, -7121];
 
 const DIRS = { e: [1, 0], s: [0, 1] };
-// The steps the survey takes from a point of its grid, in order round the
-// compass, so that turning by one is the gentlest turn there is.
-const MOVES = [
-  [1, 0],
-  [2, 1],
-  [1, 1],
-  [1, 2],
-  [0, 1],
-  [-1, 2],
-  [-1, 1],
-  [-2, 1],
-  [-1, 0],
-  [-2, -1],
-  [-1, -1],
-  [-1, -2],
-  [0, -1],
-  [1, -2],
-  [1, -1],
-  [2, -1],
-];
+// What a survey asks of the land, and what it will build: a road's, and a
+// highway's (a long way between hubs: straighter, gentler, over what a road
+// couldn't go, across the roads and the railways on bridges).
+const ROAD = { grid: GRID, margin: MARGIN, minRadius: MIN_RADIUS, gateBend: GATE_BEND, detour: DETOUR, grade: GRADE, bridgeMost: BRIDGE_MOST, bridgeShare: BRIDGE_SHARE, wetShare: WET_SHARE, smooth: SMOOTH, ramp: RAMP, turnCost: TURN_COST, turnMost: TURN_MOST, fan: FAN_MOST };
+const HIGHWAY = { grid: 36, margin: 800, minRadius: 45, gateBend: 150, detour: [1.7, 1500], grade: 0.065, bridgeMost: 24, bridgeShare: 0.4, wetShare: 0.15, smooth: [8, 8], ramp: [48, 0.09], turnCost: 400, turnMost: 2, fan: 0.5, pathGrade: 0.04 };
+const OVER = 5.6; // m a highway clears a road or a railway it crosses
+// What the survey asks of the land (core/pathing.js)
+const PATH = { grid: GRID, fan: FAN_MOST, grade: GRADE, gradeCost: GRADE_COST, turnCost: TURN_COST, turnMost: TURN_MOST };
 const key = (ci, cj, dir) => `${ci}:${cj}:${dir}`;
 // What a survey yields while it waits for what it keeps clear of to be found:
 // the others in line are gone on with (core/searches.ts).
@@ -258,6 +255,25 @@ export class Roads {
       },
     });
     this.spurs = this.spurSearch.known; // terminal id -> road, or null
+    // The highways: long ways between the hubs of the hub squares (see
+    // _growHighway), keyed `I:J:dir` by the square they set out from.
+    this.highwaySearch = new Searches({
+      grow: (k) => this._growHighway(k),
+      found: (k, road) => {
+        if (!road) return;
+        // each end of it is an interchange, which has a spur to its town like a station's
+        const n = road.n - 1;
+        for (const [end, i, j] of [['a', 0, 1], ['b', n, n - 1]]) {
+          const dx = road.x[j] - road.x[i];
+          const dz = road.z[j] - road.z[i];
+          const l = Math.hypot(dx, dz) || 1;
+          this.addTerminal({ id: road.ends[end], kind: 'interchange', name: end === 'a' ? road.fromName : road.toName, site: null, x: road.x[i], z: road.z[i], h: road.h[i], ax: -dx / l, az: -dz / l, skip: road.id, hub: road.hubs[end === 'a' ? 0 : 1] });
+        }
+        for (const fn of this.listeners) fn(road);
+      },
+    });
+    this.highways = this.highwaySearch.known;
+    this.hubs = new Map(); // `I:J` -> the hub town of the hub square, or null
   }
 
   // Links asked about and not yet surveyed.
@@ -267,7 +283,7 @@ export class Roads {
 
   // A survey may wait for what it keeps clear of (not when one's wanted outright).
   get patient() {
-    return this.search.patient && this.spurSearch.patient;
+    return this.search.patient && this.spurSearch.patient && this.highwaySearch.patient;
   }
 
   // fn(road) whenever a road has been surveyed (and is there).
@@ -311,7 +327,116 @@ export class Roads {
 
   // The roads between towns and the spurs, in a rectangle of the world.
   all(x0, z0, x1, z1, wait = true) {
-    return [...this.within(x0, z0, x1, z1, wait), ...this.spursWithin(x0, z0, x1, z1, wait)];
+    return [...this.within(x0, z0, x1, z1, wait), ...this.spursWithin(x0, z0, x1, z1, wait), ...this.highwaysWithin(x0, z0, x1, z1, wait)];
+  }
+
+  // ── Highways ───────────────────────────────────────────────────────────────
+  // Between the hubs (towns/hubs.js) of neighbouring hub squares: east and
+  // south, to the next square's hub or, if it has none, the one beyond, a
+  // chance (HWY_CHANCE) of each. They come to a hub's gate as a road does, and
+  // are found the way a road is, with what a highway asks of the land
+  // (HIGHWAY): gentler, straighter, and across the roads and railways, on
+  // bridges. Like a road it is only there if the land will take it.
+  highway(I, J, dir) {
+    return this.highwaySearch.get(`${I}:${J}:${dir}`);
+  }
+
+  peekHighway(I, J, dir) {
+    return this.highwaySearch.peek(`${I}:${J}:${dir}`);
+  }
+
+  // The hub squares' links that could come within a rectangle: [I, J, dir].
+  _hubLinks(x0, z0, x1, z1) {
+    const S = HUB * CELL;
+    const out = [];
+    for (const dir of ['e', 's']) {
+      for (let J = Math.floor((z0 - 2 * S) / S); J <= Math.floor((z1 + S) / S); J++) {
+        for (let I = Math.floor((x0 - 2 * S) / S); I <= Math.floor((x1 + S) / S); I++) out.push([I, J, dir]);
+      }
+    }
+    return out;
+  }
+
+  // The highways in a rectangle of the world: those found so far, or (wait)
+  // all that there are, found now.
+  highwaysWithin(x0, z0, x1, z1, wait = false) {
+    const out = [];
+    const take = (road) => {
+      if (road && road.box[0] <= x1 && road.box[2] >= x0 && road.box[1] <= z1 && road.box[3] >= z0) out.push(road);
+    };
+    if (wait) for (const [I, J, dir] of this._hubLinks(x0, z0, x1, z1)) take(this.highway(I, J, dir));
+    else for (const road of this.highways.values()) take(road);
+    return out;
+  }
+
+  // The hub of a hub square (towns/hubs.js), or null: found once.
+  *_hub(I, J) {
+    const key = `${I}:${J}`;
+    if (this.hubs.has(key)) return this.hubs.get(key);
+    const hub = yield* hubIn(this.towns, I, J, () => this.patient);
+    this.hubs.set(key, hub);
+    return hub;
+  }
+
+  // The highways that could come within `near` m of a rectangle: for what is
+  // found round them. Each is looked up (found, if it hasn't been) once its
+  // hubs show it runs that near, on the straight line between them.
+  *_highwaysNear(x0, z0, x1, z1, near) {
+    const out = [];
+    for (const [I, J, dir] of this._hubLinks(x0 - near, z0 - near, x1 + near, z1 + near)) {
+      const A = yield* this._hub(I, J);
+      if (!A) continue;
+      const [di, dj] = DIRS[dir];
+      let B = yield* this._hub(I + di, J + dj);
+      if (!B) B = yield* this._hub(I + 2 * di, J + 2 * dj);
+      if (!B) continue;
+      const gA = gateOf(this.gen, A);
+      const gB = gateOf(this.gen, B);
+      if (segBox(gA.x, gA.z, gB.x, gB.z, x0 - near, z0 - near, x1 + near, z1 + near)) {
+        while (this.patient && this.peekHighway(I, J, dir) === undefined) yield WAIT;
+        const hw = this.highway(I, J, dir);
+        if (hw) out.push(hw);
+      }
+    }
+    return out;
+  }
+
+  *_growHighway(k) {
+    const gen = this.gen;
+    const [I, J, dir] = k.split(':');
+    const [i0, j0] = [Number(I), Number(J)];
+    const rng = mulberry32(hash2i(i0 + OFFSET[0], j0 + OFFSET[1], (gen.seed ^ SALT_HWY ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+    if (rng() > HWY_CHANCE) return null;
+    const [di, dj] = DIRS[dir];
+    const A = yield* this._hub(i0, j0);
+    if (!A) return null;
+    let B = yield* this._hub(i0 + di, j0 + dj);
+    if (!B) B = yield* this._hub(i0 + 2 * di, j0 + 2 * dj);
+    if (!B) return null;
+    const gA = gateOf(gen, A);
+    const gB = gateOf(gen, B);
+    yield;
+    // It runs between two interchanges, a little way out of each hub on the
+    // line between them, whichever way the hubs' gates face: a spur from each
+    // joins it to its town.
+    const dx = gB.x - gA.x;
+    const dz = gB.z - gA.z;
+    const L = Math.hypot(dx, dz);
+    if (L < 2 * HWY_OUT + 1500) return null;
+    const ux = dx / L;
+    const uz = dz / L;
+    const id = `hwy:${k}`;
+    return yield* this._survey({ x: gA.x + ux * HWY_OUT, z: gA.z + uz * HWY_OUT, ax: ux, az: uz, site: null, lead: HWY_LEAD }, { x: gB.x - ux * HWY_OUT, z: gB.z - uz * HWY_OUT, ax: -ux, az: -uz, site: null, lead: HWY_LEAD }, {
+      id,
+      highway: true,
+      from: `interchange:${id}:a`,
+      to: `interchange:${id}:b`,
+      ends: { a: `interchange:${id}:a`, b: `interchange:${id}:b` },
+      hubs: [A.id, B.id],
+      fromName: `${A.name} interchange`,
+      toName: `${B.name} interchange`,
+      surface: 'paved',
+    }, false, HIGHWAY);
   }
 
   *_growSpur(id) {
@@ -332,7 +457,8 @@ export class Roads {
         if (d <= SPUR_MAX) near.push({ T, g, d });
       }
     }
-    near.sort((p, q) => p.d - q.d || (p.T.id < q.T.id ? -1 : 1));
+    // (an interchange's own hub first, then the nearest)
+    near.sort((p, q) => (q.T.id === t.hub) - (p.T.id === t.hub) || p.d - q.d || (p.T.id < q.T.id ? -1 : 1));
     for (const { T, g } of near.slice(0, SPUR_TRIES)) {
       const road = yield* this._survey({ ...g, site: T }, { ...t, lead: SPUR_LEAD }, {
         id: `spur:${id}`,
@@ -418,18 +544,31 @@ export class Roads {
     }
     spurs.sort((a, b) => a[0] - b[0]);
     for (const [, id] of spurs) this.spurSearch.queue.add(id);
+    // the highways of the hub squares near (x, z), where the highway reaches
+    const S = HUB * CELL;
+    const hw = [];
+    for (const [I, J, dir] of this._hubLinks(x - r - S, z - r - S, x + r + S, z + r + S)) {
+      const k = `${I}:${J}:${dir}`;
+      if (this.highways.has(k)) continue;
+      const d = Math.hypot((I + 0.5) * S - x, (J + 0.5) * S - z);
+      if (d < r + 1.5 * S) hw.push([d, k]);
+    }
+    hw.sort((a, b) => a[0] - b[0]);
+    for (const [, k] of hw) this.highwaySearch.queue.add(k);
   }
 
   // Survey queued links for up to `ms` milliseconds. -> how many are left.
   pump(ms) {
     const left = this.search.pump(ms);
-    return left + this.spurSearch.pump(Math.max(1, ms / 2));
+    return left + this.spurSearch.pump(Math.max(1, ms / 2)) + this.highwaySearch.pump(Math.max(1, ms / 2));
   }
 
   // The road with this id, or null.
   byId(id) {
     const sp = /^spur:(.+)$/.exec(String(id));
     if (sp) return this.spur(sp[1]);
+    const hw = /^hwy:(-?\d+):(-?\d+):([es])$/.exec(String(id));
+    if (hw) return this.highway(Number(hw[1]), Number(hw[2]), hw[3]);
     const m = /^road:(-?\d+):(-?\d+):([es])$/.exec(String(id));
     return m ? this.link(Number(m[1]), Number(m[2]), m[3]) : null;
   }
@@ -514,14 +653,17 @@ export class Roads {
   // town's gate, lead: the road comes up to the end by a straight run of that
   // many metres, which the way it is found over the land stops short of.
   // `meta` is what is written down about it, as it's written (id, from, to…).
-  *_survey(a, b, meta, spur = false) {
+  *_survey(a, b, meta, spur = false, profile = ROAD) {
     const gen = this.gen;
+    // (what a road asks of the land; a highway asks otherwise)
+    const { grid: GRID, margin: MARGIN, minRadius: MIN_RADIUS, gateBend: GATE_BEND, detour: DETOUR, grade: GRADE, bridgeMost: BRIDGE_MOST, bridgeShare: BRIDGE_SHARE, wetShare: WET_SHARE, smooth: SMOOTH, ramp: RAMP } = profile;
+    const highway = profile === HIGHWAY;
     const gA = a;
     const gB = b;
     const A = a.site;
     const B = b.site;
-    const pa = endOf(a);
-    const pb = endOf(b);
+    const pa = { ...endOf(a) };
+    const pb = { ...endOf(b) };
     const x0 = Math.min(a.x, b.x, pa.x, pb.x) - MARGIN;
     const z0 = Math.min(a.z, b.z, pa.z, pb.z) - MARGIN;
     const x1 = Math.max(a.x, b.x, pa.x, pb.x) + MARGIN;
@@ -562,6 +704,12 @@ export class Roads {
       while (this.patient && !this.allKnown(x0, z0, x1, z1)) yield WAIT;
       roads = this.within(x0, z0, x1, z1);
       yield;
+      // (a highway is there before a spur, as a road is: under it, a spur would have no room)
+      for (const hw of yield* this._highwaysNear(x0, z0, x1, z1, HWY_NEAR)) {
+        if (hw.id === (a.skip || b.skip)) continue;
+        if (hw.box[0] <= x1 && hw.box[2] >= x0 && hw.box[1] <= z1 && hw.box[3] >= z0) roads.push(hw);
+      }
+      yield;
     }
 
     // ── The grid ──
@@ -587,7 +735,8 @@ export class Roads {
     const nodeX = (i) => x0 + i * GRID;
     const nodeZ = (j) => z0 + j * GRID;
     const range = (a0, a1, b0, b1) => [Math.max(0, Math.floor((a0 - x0) / GRID)), Math.min(nx - 1, Math.ceil((a1 - x0) / GRID)), Math.max(0, Math.floor((b0 - z0) / GRID)), Math.min(nz - 1, Math.ceil((b1 - z0) / GRID))];
-    const m = WIDE + KEEP;
+    // (a highway's grid is coarse, and its curve cuts the corners of it)
+    const m = WIDE + KEEP + (highway ? 0.3 * GRID : 0);
     for (const s of shapes) {
       let r;
       if (s.site) r = range(s.site.box[0] - m, s.site.box[2] + m, s.site.box[1] - m, s.site.box[3] + m);
@@ -681,10 +830,53 @@ export class Roads {
       const j = Math.round((p.z - z0) / GRID);
       return j * nx + i;
     };
-    const from = snap(pa);
-    const to = snap(pb);
+    // (a highway's ends are looked for among the cells near them: the grid
+    // is coarse, and the gate's own town may take the nearest)
+    const freeNear = (p) => {
+      const k0 = snap(p);
+      if (!highway || !blocked[k0]) return k0;
+      const ci = k0 % nx;
+      const cj = Math.floor(k0 / nx);
+      let best = -1;
+      let bd = Infinity;
+      for (let dj = -3; dj <= 3; dj++) {
+        for (let di = -3; di <= 3; di++) {
+          const i = ci + di;
+          const j = cj + dj;
+          if (i < 0 || j < 0 || i >= nx || j >= nz || blocked[j * nx + i]) continue;
+          const d = Math.hypot(di, dj);
+          if (d < bd) {
+            bd = d;
+            best = j * nx + i;
+          }
+        }
+      }
+      return best < 0 ? k0 : best;
+    };
+    const from = freeNear(pa);
+    const to = freeNear(pb);
+    // (a highway's lead ends on a point of the grid, so that the way found
+    // goes on from where the lead stops)
+    if (highway) {
+      if (a.lead) {
+        pa.x = nodeX(from % nx);
+        pa.z = nodeZ(Math.floor(from / nx));
+      }
+      if (b.lead) {
+        pb.x = nodeX(to % nx);
+        pb.z = nodeZ(Math.floor(to / nx));
+      }
+    }
     if (blocked[from] || blocked[to]) return null;
-    const path = yield* astar({ nx, nz, hg, extra, blocked }, from, to, Math.atan2(gA.az, gA.ax), Math.atan2(-gB.az, -gB.ax));
+    const path = yield* astar(
+      { nx, nz, hg, extra, blocked },
+      from,
+      to,
+      // (a lead is the way it sets out, however it came to end where it does)
+      a.lead ? Math.atan2(pa.z - gA.z, pa.x - gA.x) : Math.atan2(gA.az, gA.ax),
+      b.lead ? Math.atan2(gB.z - pb.z, gB.x - pb.x) : Math.atan2(-gB.az, -gB.ax),
+      { ...PATH, grid: GRID, grade: profile.pathGrade ?? GRADE, turnCost: profile.turnCost, turnMost: profile.turnMost, fan: profile.fan },
+    );
     if (!path) return null;
 
     // ── A smooth curve through it ──
@@ -693,7 +885,7 @@ export class Roads {
     for (let q = 1; q < path.length - 1; q++) way.push([nodeX(path[q] % nx), nodeZ(Math.floor(path[q] / nx))]);
     if (b.lead) way.push([pb.x, pb.z]);
     way.push([gB.x, gB.z]);
-    const pts = resampleOpen(way, 9);
+    const pts = resampleOpen(way, highway ? 24 : 9);
     let curve = null;
     // (the gates' own towns don't count near the gates, where the grid lets them in)
     const free = (x, z) => {
@@ -726,6 +918,20 @@ export class Roads {
     }
     yield;
 
+    // a highway goes over the roads it meets: they are all found first
+    let under = [];
+    if (highway) {
+      const want = new Set();
+      for (let i = 0; i < curve.n; i += 8) for (const c of this._candidates(curve.x[i], curve.z[i], curve.x[i], curve.z[i])) want.add(c.join(':'));
+      const links = [...want].map((k) => {
+        const [ci, cj, d] = k.split(':');
+        return [Number(ci), Number(cj), d];
+      });
+      for (const [ci, cj, d] of links) while (this.patient && this.peek(ci, cj, d) === undefined) yield WAIT;
+      under = links.map(([ci, cj, d]) => this.link(ci, cj, d)).filter(Boolean);
+      yield;
+    }
+
     // ── How high it runs ──
     const { n, ds, x, z } = curve;
     const g = new Float64Array(n);
@@ -755,21 +961,38 @@ export class Roads {
       if (wet[i]) floor[i] = Math.max(floor[i], water + CLEAR);
       if (i % 12 === 11) yield;
     }
-    // over the railway, at the top of its rail
+    // over the railway, at the top of its rail (a highway, over it)
     for (const line of lines) {
       for (let i = 0; i < n; i++) {
         if (!railNearest(line, x[i], z[i], _r) || _r.d > railReach(line, _r.i) * 0.5 + 1.2) continue;
+        if (highway) {
+          floor[i] = Math.max(floor[i], line.h[_r.i] + OVER);
+          continue;
+        }
         cross[i] = 1;
         pin[i] = 1;
         floor[i] = line.h[_r.i] - 0.02;
       }
       yield;
     }
+    // ...and over the roads, wherever it meets one (for a long way, if they
+    // run side by side: then it is a viaduct over the road)
+    if (highway) {
+      for (let i = 0; i < n; i++) {
+        for (const road of under) {
+          if (!nearest(road, x[i], z[i], _r) || _r.d > 2 * WIDE + 3) continue;
+          floor[i] = Math.max(floor[i], topAt(road, _r) + OVER);
+        }
+        if (i % 40 === 39) yield;
+      }
+    }
     // the ends meet their gates (an end that isn't one is as high as the
     // ground at it: the road has only to come up to it)
     floor[0] = gA.h ?? floor[0];
     floor[n - 1] = gB.h ?? floor[n - 1];
-    pin[0] = pin[n - 1] = 1;
+    // (a highway's ends stand where they come to: a spur is made to meet them)
+    pin[0] = highway && gA.h === undefined ? 0 : 1;
+    pin[n - 1] = highway && gB.h === undefined ? 0 : 1;
     // steeper for a short way out of a gate and up to a level crossing
     const steep = new Float64Array(n).fill(GRADE);
     const ramp = Math.ceil(RAMP[0] / ds);
@@ -805,7 +1028,7 @@ export class Roads {
     // lifted clear of the ground where it would come up through the top: by
     // a few centimetres here and there, after it's judged worth building, so
     // that a road on the edge of having too much bridge doesn't come and go
-    h = yield* closerSteps(gen, curve, floor, h, pin, steep);
+    h = yield* closerSteps(gen, curve, floor, h, pin, steep, GRADE);
 
     // ── Writing it down ──
     const road = {
@@ -834,6 +1057,24 @@ export class Roads {
 // with a lead, the far end of the lead.
 const endOf = (e) => (e.lead ? { x: e.x + e.ax * e.lead, z: e.z + e.az * e.lead } : e);
 
+// Whether the segment from (ax, az) to (bx, bz) comes within a rectangle.
+function segBox(ax, az, bx, bz, x0, z0, x1, z1) {
+  let t0 = 0;
+  let t1 = 1;
+  for (const [a, d, lo, hi] of [[ax, bx - ax, x0, x1], [az, bz - az, z0, z1]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (a < lo || a > hi) return false;
+      continue;
+    }
+    const u = (lo - a) / d;
+    const v = (hi - a) / d;
+    t0 = Math.max(t0, Math.min(u, v));
+    t1 = Math.min(t1, Math.max(u, v));
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
 // Whether a town is lived in, and kept up (a paved road goes there).
 const lived = (t) => !KINDS[t.kind].abandoned && KINDS[t.kind].style !== 'creepy';
 
@@ -853,238 +1094,6 @@ function railReach(line, q) {
 }
 
 // ── Surveying, by hand ───────────────────────────────────────────────────────
-
-// The least costly way across the grid from node `from` to node `to` (A*,
-// over where and which way). It sets out within FAN_MOST of the way `out`
-// (radians, as atan2(dz, dx)) and comes in within FAN_MOST of `in`, the
-// straighter the better. Each step costs its length, more for every metre
-// through a costly point (extra), more again for climbing (GRADE_COST, and a
-// great deal past GRADE), and for turning (TURN_COST); no step turns more
-// than TURN_MOST from the last, so the way can be eased into bends a car can
-// take. A generator (it yields now and then). -> [node, ...] or null.
-function* astar({ nx, nz, hg, extra, blocked }, from, to, out, inn) {
-  const N = nx * nz;
-  const D = MOVES.length;
-  const gs = new Float64Array(N * D).fill(Infinity);
-  const came = new Int32Array(N * D).fill(-1);
-  const closed = new Uint8Array(N * D);
-  const heap = new Heap();
-  const tx = to % nx;
-  const tz = Math.floor(to / nx);
-  const guess = (k) => Math.hypot((k % nx) - tx, Math.floor(k / nx) - tz) * GRID;
-  const off = (d, a) => Math.abs(Math.atan2(Math.sin(ANGLES[d] - a), Math.cos(ANGLES[d] - a)));
-  for (let d = 0; d < D; d++) {
-    const dev = off(d, out);
-    if (dev > FAN_MOST) continue;
-    const st = from * D + d;
-    gs[st] = TURN_COST * dev * dev;
-    heap.push(st, gs[st] + guess(from));
-  }
-  let best = Infinity;
-  let end = -1;
-  let steps = 0;
-  while (heap.size) {
-    if (heap.peekPriority() >= best) break;
-    const st = heap.pop();
-    if (closed[st]) continue;
-    closed[st] = 1;
-    if (++steps % 1500 === 0) yield;
-    const k = Math.floor(st / D);
-    const d = st % D;
-    const i = k % nx;
-    const j = Math.floor(k / nx);
-    for (let e = -TURN_MOST; e <= TURN_MOST; e++) {
-      const dn = (d + e + D) % D;
-      const [di, dj] = MOVES[dn];
-      const a = i + di;
-      const b = j + dj;
-      if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
-      const q = b * nx + a;
-      const sq = q * D + dn;
-      if (blocked[q] || closed[sq]) continue;
-      // a long step mustn't jump over what's in the way
-      if (Math.abs(di) + Math.abs(dj) === 3) {
-        const mi = i + Math.trunc(di / 2);
-        const mj = j + Math.trunc(dj / 2);
-        if (blocked[mj * nx + mi] || blocked[j * nx + a] || blocked[b * nx + i]) continue;
-      } else if (di && dj && (blocked[j * nx + a] || blocked[b * nx + i])) continue;
-      const len = Math.hypot(di, dj) * GRID;
-      const grade = Math.abs(hg[q] - hg[k]) / len;
-      let c = len * (1 + (extra[k] + extra[q]) / 2 + GRADE_COST * (grade / GRADE) ** 2);
-      if (grade > GRADE * 0.8) c += len * 300 * (grade - GRADE * 0.8);
-      c += TURN_COST * turnOf(d, dn) ** 2;
-      const gq = gs[st] + c;
-      if (gq >= gs[sq]) continue;
-      gs[sq] = gq;
-      came[sq] = st;
-      if (q === to) {
-        const dev = off(dn, inn);
-        if (dev <= FAN_MOST && gq + TURN_COST * dev * dev < best) {
-          best = gq + TURN_COST * dev * dev;
-          end = sq;
-        }
-        continue;
-      }
-      heap.push(sq, gq + guess(q));
-    }
-  }
-  if (end < 0) return null;
-  const path = [];
-  for (let st = end; st >= 0; st = came[st]) path.push(Math.floor(st / D));
-  return path.reverse();
-}
-
-// How far (radians) a step along MOVES[b] turns from one along MOVES[a].
-const ANGLES = MOVES.map(([di, dj]) => Math.atan2(dj, di));
-function turnOf(a, b) {
-  return Math.abs(Math.atan2(Math.sin(ANGLES[b] - ANGLES[a]), Math.cos(ANGLES[b] - ANGLES[a])));
-}
-
-// A binary heap of node numbers by a priority, the lowest first (ties go to
-// the lower number, so the way found never depends on anything but the land).
-class Heap {
-  constructor() {
-    this.k = [];
-    this.p = [];
-  }
-  get size() {
-    return this.k.length;
-  }
-  peekPriority() {
-    return this.p[0];
-  }
-  _less(a, b) {
-    return this.p[a] < this.p[b] || (this.p[a] === this.p[b] && this.k[a] < this.k[b]);
-  }
-  _swap(a, b) {
-    [this.k[a], this.k[b]] = [this.k[b], this.k[a]];
-    [this.p[a], this.p[b]] = [this.p[b], this.p[a]];
-  }
-  push(k, p) {
-    this.k.push(k);
-    this.p.push(p);
-    let i = this.k.length - 1;
-    while (i > 0) {
-      const up = (i - 1) >> 1;
-      if (!this._less(i, up)) break;
-      this._swap(i, up);
-      i = up;
-    }
-  }
-  pop() {
-    const top = this.k[0];
-    const lk = this.k.pop();
-    const lp = this.p.pop();
-    if (this.k.length) {
-      this.k[0] = lk;
-      this.p[0] = lp;
-      let i = 0;
-      for (;;) {
-        const a = 2 * i + 1;
-        const b = a + 1;
-        let m = i;
-        if (a < this.k.length && this._less(a, m)) m = a;
-        if (b < this.k.length && this._less(b, m)) m = b;
-        if (m === i) break;
-        this._swap(i, m);
-        i = m;
-      }
-    }
-    return top;
-  }
-}
-
-// A polyline ([[x, z], ...]) at even spacing, about `step` m, ends kept.
-function resampleOpen(poly, step) {
-  const m = poly.length;
-  if (m < 2) return poly.map((p) => [...p]);
-  const cum = [0];
-  for (let k = 1; k < m; k++) cum.push(cum[k - 1] + Math.hypot(poly[k][0] - poly[k - 1][0], poly[k][1] - poly[k - 1][1]));
-  const L = cum[m - 1];
-  const n = Math.max(2, Math.round(L / step) + 1);
-  const out = [];
-  let k = 0;
-  for (let i = 0; i < n; i++) {
-    const s = (L * i) / (n - 1);
-    while (k < m - 2 && cum[k + 1] < s) k++;
-    const t = (s - cum[k]) / (cum[k + 1] - cum[k] || 1);
-    out.push([poly[k][0] + (poly[k + 1][0] - poly[k][0]) * t, poly[k][1] + (poly[k + 1][1] - poly[k][1]) * t]);
-  }
-  return out;
-}
-
-// Ease each point toward its neighbours', `passes` times: the ends (the
-// gates) stay where they are.
-// A point that would be eased onto somewhere the way may not go (free(x, z)
-// says no) stays where it was.
-function smooth(pts, passes, free = () => true) {
-  const n = pts.length;
-  for (let p = 0; p < passes; p++) {
-    const was = pts.map((q) => [q[0], q[1]]);
-    for (let k = 1; k < n - 1; k++) {
-      const x = was[k][0] * 0.5 + (was[k - 1][0] + was[k + 1][0]) * 0.25;
-      const z = was[k][1] * 0.5 + (was[k - 1][1] + was[k + 1][1]) * 0.25;
-      if (!free(x, z)) continue;
-      pts[k][0] = x;
-      pts[k][1] = z;
-    }
-  }
-}
-
-// An open centripetal Catmull-Rom curve through pts, sampled every `step`
-// m or so. -> { n, ds, x, z }
-function sampleCurve(pts, step) {
-  const n = pts.length;
-  const dense = [];
-  const P = (k) => pts[Math.max(0, Math.min(n - 1, k))];
-  const knot = (a, b) => Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])) || 1e-6;
-  for (let k = 0; k < n - 1; k++) {
-    let p0 = P(k - 1);
-    const p1 = P(k);
-    const p2 = P(k + 1);
-    let p3 = P(k + 2);
-    // past the ends, carry straight on
-    if (k === 0) p0 = [2 * p1[0] - p2[0], 2 * p1[1] - p2[1]];
-    if (k === n - 2) p3 = [2 * p2[0] - p1[0], 2 * p2[1] - p1[1]];
-    const t1 = knot(p0, p1);
-    const t2 = t1 + knot(p1, p2);
-    const t3 = t2 + knot(p2, p3);
-    const per = 6;
-    for (let e = 0; e < per; e++) {
-      const t = t1 + ((t2 - t1) * e) / per;
-      const p = [0, 0];
-      for (let c = 0; c < 2; c++) {
-        const a1 = ((t1 - t) * p0[c] + t * p1[c]) / t1;
-        const a2 = ((t2 - t) * p1[c] + (t - t1) * p2[c]) / (t2 - t1);
-        const a3 = ((t3 - t) * p2[c] + (t - t2) * p3[c]) / (t3 - t2);
-        const b1 = ((t2 - t) * a1 + t * a2) / t2;
-        const b2 = ((t3 - t) * a2 + (t - t1) * a3) / (t3 - t1);
-        p[c] = ((t2 - t) * b1 + (t - t1) * b2) / (t2 - t1);
-      }
-      dense.push(p);
-    }
-  }
-  dense.push([...pts[n - 1]]);
-  const even = resampleOpen(dense, step);
-  const m = even.length;
-  let L = 0;
-  for (let k = 1; k < m; k++) L += Math.hypot(even[k][0] - even[k - 1][0], even[k][1] - even[k - 1][1]);
-  return { n: m, ds: L / (m - 1), x: Float64Array.from(even, (p) => p[0]), z: Float64Array.from(even, (p) => p[1]) };
-}
-
-// The tightest bend on a sampled curve: its radius (m).
-// `skip` samples at each end are left out (a road turns out of its gate
-// more tightly: it's slow there, by the junction).
-export function tightest({ n, ds, x, z }, skip = 0) {
-  let worst = 0;
-  const span = 3;
-  for (let i = Math.max(span, skip); i < n - Math.max(span, skip); i++) {
-    const ha = Math.atan2(x[i] - x[i - span], z[i] - z[i - span]);
-    const hb = Math.atan2(x[i + span] - x[i], z[i + span] - z[i]);
-    worst = Math.max(worst, Math.abs(Math.atan2(Math.sin(hb - ha), Math.cos(hb - ha))) / (span * ds));
-  }
-  return worst > 0 ? 1 / worst : Infinity;
-}
 
 // The highest ground under the lanes, right across them, at (x, z) on a
 // road running (tx, tz) (a unit vector).
@@ -1116,7 +1125,7 @@ function closer(gen, way, floor, h, pin, steep = null) {
 }
 // ...as a generator, for a survey run a little at a time: it yields every
 // few dozen heights it asks of the land.
-function* closerSteps(gen, way, floor, h, pin, steep = null) {
+function* closerSteps(gen, way, floor, h, pin, steep = null, grade = GRADE) {
   const { n, ds, x, z } = way;
   const lift = Float64Array.from(floor);
   let more = false;
@@ -1147,38 +1156,8 @@ function* closerSteps(gen, way, floor, h, pin, steep = null) {
     yield;
   }
   if (!more) return h;
-  const out = envelope(lift, ds, GRADE, steep);
+  const out = envelope(lift, ds, grade, steep);
   for (let i = 0; i < n; i++) if (pin[i] && out[i] > h[i] + 1e-9) return h;
-  return out;
-}
-
-// The lowest road at least as high as `floor` everywhere that never climbs
-// more steeply than GRADE (or, between samples i and i+1, steep[i] if given):
-// a ramp down from every high point, both ways.
-export function envelope(floor, ds, grade = GRADE, steep = null) {
-  const n = floor.length;
-  const h = Float64Array.from(floor);
-  const fall = (i) => (steep ? steep[i] : grade) * ds;
-  for (let i = 1; i < n; i++) if (h[i - 1] - fall(i - 1) > h[i]) h[i] = h[i - 1] - fall(i - 1);
-  for (let i = n - 2; i >= 0; i--) if (h[i + 1] - fall(i) > h[i]) h[i] = h[i + 1] - fall(i);
-  return h;
-}
-
-// A moving average along an open run, `half` samples either side (fewer at the ends).
-function smoothOpen(v, half) {
-  const n = v.length;
-  const out = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    let c = 0;
-    for (let o = -half; o <= half; o++) {
-      const k = i + o;
-      if (k < 0 || k >= n) continue;
-      sum += v[k];
-      c++;
-    }
-    out[i] = sum / c;
-  }
   return out;
 }
 
