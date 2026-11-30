@@ -17,6 +17,12 @@
 // The rays are packed close across the face, where that relief is, and
 // spread out at the back of the head, where the cap and hair are.
 //
+// The skin's colour carries its own modelling, baked in when it is made: the
+// hollows (sockets, nostrils, the folds by the nose and the mouth, under the
+// lip) are shaded and the ridges (the nose, cheekbones, brow) lit a little
+// (cavityShade), so a face has its form at any distance and in any light; and
+// a beard fades into a shadow of stubble past its edge, not a line.
+//
 // Hair is drawn as shells: copies of the skin where it grows, each further
 // out, which the shader cuts into the cross-sections of strands at that
 // height, so together they make a pile of strands thinning to their tips,
@@ -384,12 +390,14 @@ function browArea(L, p, ax) {
 // Where a beard grows, 0..1, at p (a round from the front, as in hairAt):
 // below the cheek line; not behind the ear except under the jaw, nor round
 // to the nape; not on the lips.
-function beardArea(L, p, a) {
+// (`edge`: over how far, m, it thins out at its upper edge: the hair's own is short,
+// the stubble's, round it, long)
+function beardArea(L, p, a, edge = HAIR_EDGE) {
   const m = L.mouth;
   const below = cheekLine(L, Math.min(a, 1.45)) - p.y;
   const behind = smoothstep(1.5, 1.62, a); // past the front of the ear
   const underJaw = smoothstep(-0.062, -0.085, p.y + 0.025 * (a - 1.5));
-  let beard = smoothstep(0, HAIR_EDGE, below) * lerp(1, underJaw, behind);
+  let beard = smoothstep(0, edge, below) * lerp(1, underJaw, behind);
   beard *= smoothstep(2.25, 2.0, a);
   // the lips are bare: the lower lip and the corners of the mouth
   const lip = (p.x / (m.w - 0.002)) ** 2 + ((p.y - mouthY(m, p.x) + m.parted + 0.003) / 0.0068) ** 2;
@@ -513,7 +521,7 @@ function skinColor(L, p, nrm, hair, base, out) {
     }
   }
   const S = L.hair.stubble;
-  if (S) out.lerp(S.colour, S.amount * beardArea(L, p, Math.atan2(ax, p.z)) * (0.8 + 0.4 * phash(p.x * 2600, p.y * 2600, p.z * 2600)));
+  if (S) out.lerp(S.colour, S.amount * beardArea(L, p, Math.atan2(ax, p.z), 0.022) * (0.8 + 0.4 * phash(p.x * 2600, p.y * 2600, p.z * 2600)));
   // faintly blotchy, as skin is
   out.multiplyScalar(0.97 + 0.06 * phash(p.x * 900, p.y * 900, p.z * 900));
   // dark under hair, so the gaps between strands don't show bare skin
@@ -539,6 +547,82 @@ function eyeSkin(L, p, out) {
   out.lerp(_lash, lash * (upper ? 0.85 : 0.35));
   out.lerp(_inner, smoothstep(-0.0003, -0.0012, gap));
   out.lerp(_corner, 0.8 * smoothstep(-0.7, -1.0, u / F.A) * smoothstep(0.0008, -0.0004, gap));
+}
+
+// How shut in each point of the skin is by what's round it: the sockets, the
+// nostrils, the corners of the mouth, the folds beside the nose, under the lip
+// and the chin; and how much it stands out (the bridge of the nose, the
+// cheekbones, the brow). Found from the skin's own shape, as its curvature:
+// a point whose neighbours (a few steps out) lie in front of the plane it
+// stands in is in a hollow, one whose neighbours lie behind it is on a hill.
+// Baked into the skin's colour as a soft contact shadow and a sheen of light,
+// so a face has its modelling at any distance, in any light, and not only
+// where the sun happens to rake across it.
+// (curvature in 1/m: a head is round to about -10; hollows go to +50, ridges to -60)
+const CAVITY = { steps: 3, dark: 0.75, light: 0.22, round: -10, hollow: [1, 22], hill: [6, 34] };
+function* cavityShade(skin, col) {
+  const p = skin.attributes.position;
+  const nrm = skin.attributes.normal;
+  const index = skin.index.array;
+  const n = p.count;
+  const near = Array.from({ length: n }, () => new Set());
+  for (let t = 0; t < index.length; t += 3) {
+    for (let k = 0; k < 3; k++) {
+      near[index[t + k]].add(index[t + ((k + 1) % 3)]);
+      near[index[t + k]].add(index[t + ((k + 2) % 3)]);
+    }
+  }
+  // the neighbours a few steps out, and their mean position and distance
+  let curv = new Float32Array(n);
+  const ring = [];
+  for (let i = 0; i < n; i++) {
+    let frontier = [i];
+    const seen = new Set([i]);
+    for (let s = 0; s < CAVITY.steps; s++) {
+      const next = [];
+      for (const v of frontier) for (const w of near[v]) if (!seen.has(w)) {
+        seen.add(w);
+        next.push(w);
+      }
+      frontier = next;
+    }
+    seen.delete(i);
+    ring[i] = [...seen];
+    if (i % 300 === 299) yield;
+  }
+  for (let i = 0; i < n; i++) {
+    _p.fromBufferAttribute(p, i);
+    _n.fromBufferAttribute(nrm, i);
+    const r = ring[i];
+    if (!r.length) continue;
+    let mx = 0;
+    let my = 0;
+    let mz = 0;
+    let h2 = 0;
+    for (const w of r) {
+      mx += p.getX(w);
+      my += p.getY(w);
+      mz += p.getZ(w);
+      h2 += (p.getX(w) - _p.x) ** 2 + (p.getY(w) - _p.y) ** 2 + (p.getZ(w) - _p.z) ** 2;
+    }
+    mx /= r.length;
+    my /= r.length;
+    mz /= r.length;
+    h2 /= r.length;
+    // how far in front of the plane the neighbours' middle lies, over how far off they are (squared)
+    curv[i] = (((mx - _p.x) * _n.x + (my - _p.y) * _n.y + (mz - _p.z) * _n.z) / Math.max(h2, 1e-8)) * 2;
+    if (i % 300 === 299) yield;
+  }
+  for (let i = 0; i < n; i++) {
+    const k = curv[i] - CAVITY.round;
+    const hollow = smoothstep(CAVITY.hollow[0], CAVITY.hollow[1], k);
+    const hill = smoothstep(CAVITY.hill[0], CAVITY.hill[1], -k);
+    const f = 1 - CAVITY.dark * hollow + CAVITY.light * hill;
+    // (a hollow is also a little redder: the light that gets in is the skin's own)
+    col[i * 3] *= f * (1 + 0.06 * hollow);
+    col[i * 3 + 1] *= f * (1 - 0.05 * hollow);
+    col[i * 3 + 2] *= f * (1 - 0.1 * hollow);
+  }
 }
 
 // ── Shaders ─────────────────────────────────────────────────────────────────
@@ -626,9 +710,13 @@ function hairMaterial() {
         if (cov < uAlphaCut) discard;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         diffuseColor.rgb *= tone * mix(0.3, 1.0, pow(vShell, 0.8)); // darker in among the roots
-        diffuseColor.a = clamp((cov - 0.5) * 1.5 + 0.5, 0.0, 1.0);`);
+        // the ends of the hair are lighter and warmer, where the sun has been at it
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.22, 1.02, 0.8), smoothstep(0.5, 1.0, vShell) * 0.65);
+        diffuseColor.a = clamp((cov - 0.5) * 1.5 + 0.5, 0.0, 1.0);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(0.85, 0.42, smoothstep(0.4, 1.0, vShell)); // glints off the outer strands`);
   };
-  mat.customProgramCacheKey = () => 'hiker-hair-v1';
+  mat.customProgramCacheKey = () => 'hiker-hair-v2';
   return mat;
 }
 
@@ -847,6 +935,7 @@ export function* shapeHead(L, skinHex) {
       skinColor(L, _p, _n, hairAt(L, _p, _n), base, _c).toArray(col, i * 3);
       if (i % STEP_POINTS === STEP_POINTS - 1) yield;
     }
+    yield* cavityShade(skin, col);
     skin.setAttribute('color', new THREE.BufferAttribute(col, 3));
   }
 
