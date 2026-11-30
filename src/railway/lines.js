@@ -105,6 +105,7 @@ const STATIONS = [3, 5]; // ...but at least and at most this many
 const TRAINS_PER = 1400; // m of line for each train going round, at least two
 const SALT = 0x5a11e;
 const SALT_TRUNK = 0x7a0c4;
+const TRUNK_NEAR = 700; // m round a rectangle that a trunk line's way between hubs is looked for in, for what keeps clear of the rails
 const TRUNK_CHANCE = 0.6; // that a hub has a trunk line each way (east, south), if the land takes one
 const TRAINS_PER_TRUNK = 3600; // m of trunk line for each train going round, at least two
 const TOWN_CELL = 1000; // (towns/towns.js CELL: the squares a hub square is made of)
@@ -264,6 +265,58 @@ export class Lines {
   // The trunk lines whose straight way between hubs comes within `near` m of
   // a rectangle, each found (a step at a time) if it hasn't been: for what is
   // surveyed round them. A generator.
+  _trunkChance(I, J, dir) {
+    const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+    return rng() <= TRUNK_CHANCE;
+  }
+
+  // The trunk lines whose straight way between hubs comes within `near` m of
+  // a rectangle, as { lines, complete }: all of them found now (wait), or those
+  // found so far with `complete` false until the rest are (they, and the hubs
+  // they need, are sent for). For what keeps clear of the rails.
+  _trunksBy(x0, z0, x1, z1, near, wait) {
+    const lines = [];
+    let complete = true;
+    if (!this.towns) return { lines, complete };
+    const hub = (I, J) => (wait ? this.hubSearch.get(`${I}:${J}`) : this.hubSearch.peek(`${I}:${J}`));
+    for (const [I, J, dir] of this._trunkLinks(x0 - near, z0 - near, x1 + near, z1 + near)) {
+      if (!this._trunkChance(I, J, dir)) continue;
+      const A = hub(I, J);
+      if (A === undefined) {
+        complete = false;
+        continue;
+      }
+      if (!A) continue;
+      const [di, dj] = dir === 'e' ? [1, 0] : [0, 1];
+      let B = hub(I + di, J + dj);
+      if (B === null) B = hub(I + 2 * di, J + 2 * dj);
+      if (B === undefined) {
+        complete = false;
+        continue;
+      }
+      if (!B || !segBox(A.x, A.z, B.x, B.z, x0 - near, z0 - near, x1 + near, z1 + near)) continue;
+      const line = wait ? this.trunk(I, J, dir) : this.peekTrunk(I, J, dir);
+      if (line === undefined) complete = false;
+      else if (line) lines.push(line);
+    }
+    return { lines, complete };
+  }
+
+  // Every line whose box overlaps a rectangle, the loops and the trunk lines,
+  // all found now: what a thing that keeps clear of the rails asks.
+  withinAll(x0, z0, x1, z1) {
+    return [...this.within(x0, z0, x1, z1).filter((l) => l.kind !== 'trunk'), ...this._trunksBy(x0, z0, x1, z1, TRUNK_NEAR, true).lines.filter((l) => l.box[0] <= x1 && l.box[2] >= x0 && l.box[1] <= z1 && l.box[3] >= z0)];
+  }
+
+  // Whether every line that could come within a rectangle has been found (and sent for if not).
+  allKnown(x0, z0, x1, z1) {
+    let known = true;
+    for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
+      for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) if (this.peek(i, j) === undefined) known = false;
+    }
+    return this._trunksBy(x0, z0, x1, z1, TRUNK_NEAR, false).complete && known;
+  }
+
   *trunksNear(x0, z0, x1, z1, near = 1500) {
     const out = [];
     if (!this.towns) return out;
@@ -347,7 +400,7 @@ export class Lines {
   // Whether what is being surveyed may wait for what it needs to be found (it
   // does not when it is wanted outright).
   get patient() {
-    return this.search.patient && this.trunkSearch.patient;
+    return this.search.patient && this.trunkSearch.patient && this.hubSearch.patient;
   }
 
   // The line in square (ci, cj), or null. Surveyed now if it hasn't been.
@@ -1190,13 +1243,7 @@ export const NEAR = {
 
 // Whether the railway in a box has been surveyed, asking for it if not: so
 // a search far off can wait for it rather than stall.
-export const surveyed = (lines) => (x0, z0, x1, z1) => {
-  let known = true;
-  for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
-    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) if (lines.peek(i, j) === undefined) known = false;
-  }
-  return known;
-};
+export const surveyed = (lines) => (x0, z0, x1, z1) => lines.allKnown(x0, z0, x1, z1);
 
 // ...or surveyed there by whoever asks, a step at a time: a generator for a
 // search to `yield*` when what it's looking for holds others up, and it
@@ -1206,6 +1253,7 @@ export const surveying = (lines) =>
     for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
       for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++) yield* lines.steps(i, j);
     }
+    yield* lines.trunksNear(x0, z0, x1, z1, TRUNK_NEAR);
   };
 
 export const railsNear = (lines, near) => ({
@@ -1213,7 +1261,7 @@ export const railsNear = (lines, near) => ({
     const cx = (x0 + x1) / 2;
     const cz = (z0 + z1) / 2;
     const r = near(x0, z0, x1, z1);
-    for (const line of lines.within(x0, z0, x1, z1)) {
+    for (const line of lines.withinAll(x0, z0, x1, z1)) {
       let found = false;
       samplesNear(line, cx, cz, r, () => (found = true));
       if (found) return true;

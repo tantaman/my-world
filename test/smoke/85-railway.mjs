@@ -4,13 +4,32 @@
 // F stands you up to walk the car and sit down again; at the next station
 // you walk out of an open door, and back in.
 //
-// Needs: nothing in particular (a line within reach of wherever you are).
+// Needs: nothing in particular (if no line is within reach of wherever the parts
+// before leave you, it walks you to one first).
 // Leaves: you on a station's platform, the train you came on pulling out.
 
 import assert from 'node:assert/strict';
 
 export default async function ({ page, step, key, frames, shot }) {
   await step('take the train', async () => {
+    // a line in reach: the stations of the nearest loop, if there are none by
+    const near = await page.evaluate(async () => {
+      if (world.railway.list(7000).some((st) => st.dist < 5000)) return null;
+      const p = world.player.pos;
+      const L = world.railway.lines;
+      let best = null;
+      for (let r = 1; r <= 6 && !best; r++) {
+        for (let dj = -r; dj <= r; dj++) {
+          for (let di = -r; di <= r; di++) {
+            const line = L.cell(Math.floor(p.x / 3000) + di, Math.floor(p.z / 3000) + dj);
+            if (line && (!best || Math.hypot(line.x[0] - p.x, line.z[0] - p.z) < best.d)) best = { d: Math.hypot(line.x[0] - p.x, line.z[0] - p.z), x: line.x[0], z: line.z[0] };
+          }
+        }
+      }
+      if (best) await world.teleport(best.x + 40, best.z);
+      return best;
+    });
+    if (near) await page.waitForFunction(() => world.chunks.isFullyLoaded(), null, { timeout: 120000 });
     await key('KeyY');
     assert.ok(await page.evaluate(() => world.map.isOpen && world.map.tab === 'rail'), 'Y opens the map on its stations');
     await page.waitForFunction(() => document.querySelectorAll('#rail-panel button[data-station]').length > 0, null, { timeout: 60000 });

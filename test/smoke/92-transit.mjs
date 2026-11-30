@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict';
 
 export default async function ({ page, step, key, frames }) {
+  const was = await page.evaluate(() => ({ x: world.player.pos.x, z: world.player.pos.z, yaw: world.player.yaw }));
   await step('a spur to the airfield, and a route over it', async () => {
     const field = await page.evaluate(() => {
       const s = world.airports.airports.site('home');
@@ -47,6 +48,25 @@ export default async function ({ page, step, key, frames }) {
       const e = a && world.railway.trains.get(`${a.line}#${a.train}`);
       return e && e.w.v > 12;
     }, null, { timeout: 120000 });
-    return { from: first.name };
+    const from = first.name;
+    // it runs on to the next stop, where F gets you off onto the platform...
+    await page.evaluate(() => {
+      const a = world.railway.aboard;
+      const e = world.railway.trains.get(`${a.line}#${a.train}`);
+      world.railway.wait(Math.max(0, e.w.due - 3));
+    });
+    await page.waitForFunction(() => {
+      const a = world.railway.aboard;
+      const e = a && world.railway.trains.get(`${a.line}#${a.train}`);
+      return e && e.w.at >= 0;
+    }, null, { timeout: 120000 });
+    await frames(10);
+    await key('KeyF');
+    await frames(10);
+    assert.ok(!(await page.evaluate(() => world.railway.aboard)), 'off the train');
+    // ...and back where the next part expects you
+    await page.evaluate(async (w) => void (await world.teleport(w.x, w.z, w.yaw)), was);
+    await page.waitForFunction(() => world.chunks.isFullyLoaded(), null, { timeout: 120000 });
+    return { from };
   });
 }
