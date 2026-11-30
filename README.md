@@ -285,6 +285,8 @@ place in that order, not at the end:
 | `ui/hud.js` | what a key would do here, whatever tool is in hand (yours to put up and take down, whoever else has one up) | `hud.cue({ html, progress }, 'yours')`, `hud.cue(null, 'yours')` |
 | `ui/hud.js` | somewhere the HUD points you to | `game.hud.guide(() => target)` |
 | `ui/hud.js` | a setting: a switch or a slider on the settings panel | `game.hud.setting({ id, group, label, get, set })` |
+| `wildlife/mammals.js` | the parts a four-legged animal is made of: its torso, legs, hooves, tail, ears and neck, in the proportions of its own table | `torso(r, sk, dims, …)`, `legs(r, sk, …)`, `hooves(color, rad, h)`, `tail(…)`, `ears(…)`, `neck(…)` |
+| `wildlife/quadruped.js` | an animal that lives somewhere else (a horse, a zoo's, a farm's cow) with the wildlife's four-legged skeleton and gaits, its proportions in a table of its own | `quadSkeleton(r, dims)`, `new Quad(mesh, sk, dims)`, `quad.update(dt, ground)`, with the parts in `wildlife/mammals.js` |
 | `wildlife/species.js` | a species | `defineSpecies(kind, def)` |
 | `wildlife/wildlife.js` | a new kind of creature altogether | `defineAnimalClass(name, make)` |
 | `wildlife/wildlife.js` | shooting at the animals, or startling them with a loud noise | `wildlife.aimed(o, d, far)`, `kill(hit)`, `startle(x, z, reach)` |

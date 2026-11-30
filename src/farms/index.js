@@ -11,6 +11,8 @@
 //                 festival.js the festival; crops.js, shapes.js, parts.js, signs.js
 //   tractor.js    the tractor and the wagon; ride.js the hay ride's way round
 //   picking.js    what's picked and what you have; folks.js the people
+//   animals.js    the cows, goats and hens; wander.js what they do; barnyard.js
+//                 what they live in
 //   sound.js      picking, the bonfire, the band; pictures.js what you have, in your pack
 //
 // Nothing about the land changes for a farm (farms.js), and nothing about it
@@ -22,7 +24,8 @@
 //   - the buildings, the stalls, the stage, the trees and the fences are solid
 //   - they're on the map, and found in Routes
 //   - what's at hand (act: F): pick fruit, weigh it at the stand, ride the
-//     hay wagon, drive a tractor, and at the festival, the stalls' wares
+//     hay wagon, drive a tractor, pet the goats and cows and feed them, scatter
+//     feed for the hens, and at the festival, the stalls' wares
 //
 // From the console:
 //   world.farms.list()               the farms found round you, nearest first
@@ -40,6 +43,8 @@ import { TractorModel, WagonModel, TRACTOR, PAINTS, WAGON_SEATS, WAGON } from '.
 import { Ride, lie } from './ride.js';
 import { makeFolk, sitDown, playing, Walker, SAYS } from './folks.js';
 import { bonfireSounds, festivalSounds } from './sound.js';
+import { Brain, KINDS as BRAIN } from './wander.js';
+import { bodyFor, nameOf } from './animals.js';
 import * as pictures from './pictures.js';
 import * as P from './plan.js';
 import { Car } from '../cars/drive.js';
@@ -279,6 +284,7 @@ export function installFarms(game) {
     placeRide(e);
     // the people
     peopleOf(e);
+    animalsOf(e);
     // the festival: its bonfire's flame
     if (built.fest) {
       const b = built.fest.spots.bonfire;
@@ -309,6 +315,10 @@ export function installFarms(game) {
     for (const p of e.people) {
       scene.remove(p.body.mesh);
       p.body.dispose();
+    }
+    for (const a of e.animals) {
+      scene.remove(a.body.mesh);
+      a.body.dispose();
     }
     for (const o of ownedOf(e)) if (o && o.dispose) o.dispose();
     for (const t of e.built.textures) t.dispose();
@@ -345,6 +355,113 @@ export function installFarms(game) {
     const W = e.ride.wagon;
     toWorld(e.site, W.x, W.z, _w);
     e.wagon.place({ x: _w.x, y: e.site.top + W.y, z: _w.z, yaw: e.site.yaw + W.yaw, pitch: W.pitch, roll: W.roll, spin: W.spin });
+  }
+
+  // ── The animals ───────────────────────────────────────────────────────────
+  // Hens and a rooster in the yard, goats in their pen and cows in their
+  // pasture, each a body (animals.js) and a brain (wander.js).
+  function animalsOf(e) {
+    const s = e.site;
+    e.animals = [];
+    e.lures = []; // feed thrown, and for how long the hens will come for it
+    e.fedAt = -1e9;
+    const A = P.animalsOf(s);
+    const make = (kind, a, rect, blocks, named) => {
+      const brain = new Brain(kind, { rect, blocks, x: a.x, z: a.z, seed: a.seed });
+      const body = bodyFor(kind, a);
+      toWorld(s, a.x, a.z, _w);
+      body.place(_w.x, _w.z, s.yaw + brain.yaw, (x, z) => surface(s, x, z));
+      scene.add(body.mesh);
+      e.animals.push({ kind: kind === 'rooster' ? 'hen' : kind, brain, body, coat: a.coat, kid: !!a.kid, name: named ? nameOf(kind, s.seed, named - 1) : '', calledAt: -1e9 });
+    };
+    for (const a of A.chickens) make(a.kind, a, P.CHICKEN_RANGE, P.CHICKEN_BLOCKS, 0);
+    A.goats.forEach((a, i) => make('goat', a, P.PENS.goat.rect, P.PENS.goat.blocks, i + 1));
+    A.cows.forEach((a, i) => make('cow', a, P.PENS.cow.rect, P.PENS.cow.blocks, i + 1));
+  }
+  // The animals a frame: where each goes, and what each says.
+  function updateAnimals(e, dt, p, nearby) {
+    const s = e.site;
+    const day = SKY.uNight.value < 0.5;
+    const me = nearby && p.y > -8 && p.y < 8 ? { x: p.x, z: p.z, speed: Math.hypot(player.vel.x, player.vel.z) } : null;
+    for (const l of e.lures) l.left -= dt;
+    while (e.lures.length && e.lures[0].left <= 0) e.lures.shift();
+    for (const a of e.animals) {
+      const b = a.brain;
+      b.update(dt, me, e.lures, day);
+      toWorld(s, b.x, b.z, _w);
+      const wx = _w.x;
+      const wz = _w.z;
+      a.body.pose(dt, { x: wx, z: wz, yaw: s.yaw + b.yaw, speed: b.speed, turn: b.turn, graze: b.graze, alert: b.alert, look: b.look, peck: b.peck, flap: b.flap, ground: (x, z) => surface(s, x, z) });
+      if (b.voice && nearby && clock - a.calledAt > 3) {
+        a.calledAt = clock;
+        const y = surface(s, wx, wz) + (a.kind === 'cow' ? 1.3 : a.kind === 'goat' ? 0.6 : 0.4);
+        sound.call(b.voice, wx, y, wz, b.voice === 'cluck' ? { alarm: b.mode === 'flee' } : b.voice === 'bleat' ? { pitch: a.kid ? 1.5 : 0.95 + (a.body.coat === 'black' ? 0.1 : 0), short: a.kid } : {});
+      }
+    }
+  }
+  // The animal you're beside, if you are: the nearest within reach (the
+  // chickens are asked for together: there's always another).
+  function animalAt(e, p) {
+    let best = null;
+    for (const a of e.animals) {
+      const K = BRAIN[a.brain.kind];
+      const d = Math.max(0, Math.hypot(p.x - a.brain.x, p.z - a.brain.z) - K.radius);
+      const reach = a.kind === 'hen' ? 3 : 1.3;
+      if (d < reach && (!best || d < best.d)) best = { a, d };
+    }
+    return best;
+  }
+  const FEEDS = ['apple', 'peach', 'strawberry', 'pumpkin']; // what a goat or a cow is given, if you have it
+  function animalDeed(e, hit, p) {
+    const { a, d } = hit;
+    const b = a.brain;
+    if (a.kind === 'hen') {
+      if (clock - e.fedAt < 6) return null;
+      return {
+        d,
+        word: 'scatter feed for the hens',
+        icon: pictures.CHICKEN,
+        cue: 'scatter feed for the hens',
+        run: () => {
+          e.fedAt = clock;
+          // a handful, thrown a little way ahead of you
+          const face = player.yaw - e.site.yaw;
+          const ahead = { x: p.x + Math.sin(face) * 1.6, z: p.z + Math.cos(face) * 1.6 };
+          e.lures.push({ x: ahead.x, z: ahead.z, left: 9 });
+          sound.sfx('farm-basket', { gain: 0.4 });
+          later(0.5, () => sound.call('cluck', player.pos.x, player.pos.y + 0.5, player.pos.z, {}));
+          hud.flash('chick, chick, chick…', 2200);
+        },
+      };
+    }
+    const food = FEEDS.find((k) => basket.has(k) > 0);
+    const pic = a.kind === 'cow' ? pictures.COW : pictures.GOAT;
+    if (food) {
+      return {
+        d,
+        word: `feed ${a.name}`,
+        icon: pic,
+        cue: `feed ${a.name} ${THINGS[food].one}`,
+        run: () => {
+          basket.take(food);
+          b.feed(p.x, p.z);
+          sound.sfx('farm-crunch');
+          save.touch();
+          hud.flash(`${a.name} takes ${THINGS[food].one} from your hand and crunches it`, 2600);
+          later(1.2, () => sound.call(a.kind === 'cow' ? 'moo' : 'bleat', player.pos.x, player.pos.y + 1, player.pos.z, { short: true }));
+        },
+      };
+    }
+    return {
+      d,
+      word: `pet ${a.name}`,
+      icon: pic,
+      cue: `pet ${a.name}${food ? '' : ' (an apple or a pumpkin would go down well)'}`,
+      run: () => {
+        b.touch(p.x, p.z);
+        hud.flash(a.kind === 'cow' ? `${a.name} blows warm on your hand and leans in` : `${a.name} nibbles your sleeve and nudges you`, 2400);
+      },
+    };
   }
 
   // ── The people ────────────────────────────────────────────────────────────
@@ -863,6 +980,12 @@ export function installFarms(game) {
         cue: `${word}${it.kind === 'apple' || it.kind === 'peach' ? ` (${it.variety})` : ''} · hold to keep picking${basket.has(it.kind) ? ` · ${basket.has(it.kind)} in your basket` : ''}`,
       });
     }
+    // the animals
+    const an = animalAt(e, p);
+    if (an) {
+      const ad = animalDeed(e, an, p);
+      if (ad) out.push(ad);
+    }
     out.sort((a, b) => a.d - b.d);
     return out[0] || null;
   }
@@ -1099,6 +1222,7 @@ export function installFarms(game) {
     const s = e.site;
     const p = handOf(e);
     const nearby = Math.hypot(s.x - player.pos.x, s.z - player.pos.z) < 260;
+    updateAnimals(e, dt, p, nearby);
     // the hay ride: the tractor and the wagon, and who's on it
     e.ride.update(dt);
     placeRide(e);
@@ -1264,6 +1388,19 @@ export function installFarms(game) {
       toWorld(e.site, it.x, it.z - (low ? 0.6 : 0.5), _w);
       await game.api.teleport(_w.x, _w.z, e.site.yaw);
       return { kind, x: it.x, z: it.z };
+    },
+    // the farm's animals: what each is, and where (in the farm's frame)
+    animals(e = nearestShown()) {
+      return e ? e.animals.map((a) => ({ kind: a.kind, name: a.name, coat: a.coat, kid: a.kid, x: +a.brain.x.toFixed(1), z: +a.brain.z.toFixed(1), mode: a.brain.mode })) : [];
+    },
+    // beside the first animal of a kind (cow, goat, hen): `gap` m off from it (a hen's shy of anyone nearer than two)
+    async toAnimal(kind = 'goat', gap = kind === 'hen' ? 2.4 : 1.2) {
+      const e = nearestShown();
+      const a = e && e.animals.find((x) => x.kind === kind);
+      if (!a) return null;
+      toWorld(e.site, a.brain.x, a.brain.z - gap, _w);
+      await game.api.teleport(_w.x, _w.z, e.site.yaw);
+      return { kind, name: a.name };
     },
     pickOne() {
       const e = nearestShown();

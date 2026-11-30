@@ -15,6 +15,8 @@
 //                 left, peaches (or a second kind of apple) to the right
 //   the back      strawberry beds (or a hay field) to the left, the pumpkin
 //                 patch to the right, and the ride's way round them
+//   the barnyard  down the west side, fenced pens for the goats and the cows;
+//                 and in the yard, the hens' coop and where they go
 //   the festival  some farms have a fall festival in a field beside the
 //                 yard: a lawn with stalls round a pole hung with lights, a
 //                 stage and a band, a bonfire and a corn maze
@@ -76,6 +78,87 @@ export const DOOR = { x: -16, z: 6.5, h: Math.PI };
 export const CLERK = { x: -16, z: -1.2, h: 0 }; // behind the counter
 export const COUNTER = { x0: -21.4, x1: -11.1, z: 1.6 }; // along the stand's front
 export const SCALE = { x: -18, z: 1.9 }; // where it's weighed
+
+// ── The barnyard ────────────────────────────────────────────────────────────
+// Down the west side of the farm, between the yard and its fence: a pen for
+// the goats (by the road, with the maple in it for shade) and a pasture for the
+// cows behind it. Each is fenced, and has what its animals need: a shed open
+// to the east, a trough, and for the goats some crates to stand on. The
+// chickens are free range: they have the front of the yard on the barn's side,
+// and their coop in it.
+//
+// `blocks` are what the animals keep out of (and what's built there):
+// { kind, rect: [x0, z0, x1, z1] } in the farm's frame.
+export const PENS = {
+  goat: {
+    rect: [-55, -2, -39, 12],
+    blocks: [
+      { kind: 'shed', rect: [-55, -1.6, -51.2, 2.0], h: 2.3 },
+      { kind: 'trough', rect: [-47.2, 10.2, -43.2, 11.3] },
+      { kind: 'crates', rect: [-46.4, 2.4, -44.8, 4.0] },
+      { kind: 'tree', rect: [-52.7, 7.3, -51.3, 8.7] },
+    ],
+  },
+  cow: {
+    rect: [-55, -28, -39, -6],
+    blocks: [
+      { kind: 'shed', rect: [-55, -26.5, -50.2, -14.5], h: 2.9 },
+      { kind: 'trough', rect: [-51.5, -8.7, -44.5, -7.7] },
+      { kind: 'tub', rect: [-43.2, -26, -41, -23.8] },
+    ],
+  },
+};
+export const PEN_NEAR = 0.9; // m an animal keeps in from its fence
+export const COOP = { x: 28.5, z: 12.5, w: 2.5, d: 1.8, up: 0.55, h: 1.25 };
+export const CHICKEN_RANGE = [12, 3, 33.2, 16.5];
+export const CHICKEN_BLOCKS = [
+  { kind: 'coop', rect: [COOP.x - COOP.w / 2 - 0.3, COOP.z - COOP.d / 2 - 0.3, COOP.x + COOP.w / 2 + 0.3, COOP.z + COOP.d / 2 + 0.3] },
+  { kind: 'table', rect: [18.8, 9.2, 21.2, 10.8] },
+];
+// Feed and water by the coop.
+export const FEEDERS = [[25.6, 14.8], [31.8, 10.4]];
+
+// The animals a farm has, from its seed: who and what they look like, and
+// where each begins. Nothing about them is saved: they're the farm's.
+//   chickens  [{ kind: 'hen' | 'rooster', coat, seed, x, z }]
+//   goats     [{ kid, coat, seed, x, z }]
+//   cows      [{ coat, seed, x, z }]
+export const CHICKEN_COATS = ['rust', 'white', 'barred', 'black', 'buff'];
+export const GOAT_COATS = ['white', 'brown', 'pied', 'black'];
+export const COW_COATS = ['holstein', 'jersey', 'angus', 'hereford'];
+const inRect = (x, z, [x0, z0, x1, z1], m = 0) => x > x0 - m && x < x1 + m && z > z0 - m && z < z1 + m;
+// A spot in a rectangle, kept in from its edges by `m`, out of the blocks.
+export function spotIn(rect, blocks, rnd, m = PEN_NEAR) {
+  for (let k = 0; k < 40; k++) {
+    const x = rect[0] + m + rnd() * (rect[2] - rect[0] - 2 * m);
+    const z = rect[1] + m + rnd() * (rect[3] - rect[1] - 2 * m);
+    if (!blocks.some((b) => inRect(x, z, b.rect, 0.8))) return { x, z };
+  }
+  return { x: (rect[0] + rect[2]) / 2, z: (rect[1] + rect[3]) / 2 };
+}
+export function animalsOf(farm) {
+  const rnd = mulberry32((farm.seed ^ 0xa11a5) >>> 0);
+  const seed = () => Math.floor(rnd() * 1e9);
+  const chickens = [];
+  const nh = 5 + Math.floor(rnd() * 4);
+  for (let i = 0; i < nh; i++) {
+    const at = spotIn(CHICKEN_RANGE, CHICKEN_BLOCKS, rnd, 1);
+    chickens.push({ kind: i === 0 ? 'rooster' : 'hen', coat: CHICKEN_COATS[Math.floor(rnd() * CHICKEN_COATS.length)], seed: seed(), ...at });
+  }
+  const goats = [];
+  const ng = 3 + Math.floor(rnd() * 2);
+  for (let i = 0; i < ng; i++) {
+    const at = spotIn(PENS.goat.rect, PENS.goat.blocks, rnd);
+    goats.push({ kid: i === ng - 1 && rnd() < 0.7, coat: GOAT_COATS[Math.floor(rnd() * GOAT_COATS.length)], seed: seed(), ...at });
+  }
+  const cows = [];
+  const nc = 2 + Math.floor(rnd() * 2);
+  for (let i = 0; i < nc; i++) {
+    const at = spotIn(PENS.cow.rect, PENS.cow.blocks, rnd, 1.6);
+    cows.push({ coat: COW_COATS[Math.floor(rnd() * COW_COATS.length)], seed: seed(), ...at });
+  }
+  return { chickens, goats, cows };
+}
 
 // ── The way round: the hay ride ─────────────────────────────────────────────
 // A loop of the lane and the back of the farm, in corners of radius RIDE_R.

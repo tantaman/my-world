@@ -33,6 +33,8 @@ import * as P from './plan.js';
 import { Kit, PAL, col, wall, walls, blocker, gable } from './parts.js';
 import { farmSign, chalkboard, banner } from './signs.js';
 import { buildGrounds } from './grounds.js';
+import { buildBarnyard } from './barnyard.js';
+import { Shapes } from './shapes.js';
 import { buildFestival } from './festival.js';
 
 const LIFT = 0.012;
@@ -360,6 +362,9 @@ export function buildFarm(site, ground, materials) {
   farmStand(out, solids, blockers, textures, signs, objects, mats);
   roadSign(out, site, textures, signs, objects, mats, solids);
   for (const [x, z, yaw] of [[-27, 8, 0.2], [-22, 12, -0.4], [20, 10, 0.1]]) picnicTable(out, x, z, yaw);
+  // the animals' coop, pens and what's in them
+  const soft = new Shapes();
+  buildBarnyard(out, soft, (u, v) => g(u, v) - top, solids, blockers);
   bales(out, solids);
 
   const object = new THREE.Group();
@@ -368,6 +373,14 @@ export function buildFarm(site, ground, materials) {
   object.rotation.y = site.yaw;
   const mesh = out.mesh(materials.out);
   if (mesh) object.add(mesh);
+  if (!soft.empty) {
+    const geo = soft.build();
+    owned.push(geo);
+    const sm = new THREE.Mesh(geo, materials.plain);
+    sm.castShadow = true;
+    sm.receiveShadow = true;
+    object.add(sm);
+  }
   for (const o of objects) object.add(o);
 
   // what grows, and the way round

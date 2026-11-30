@@ -6,6 +6,8 @@
 //                basket; a bite of apple; a sip; the stand's bell and its
 //                scale; the splash of bobbing for apples; a ring on a bottle;
 //                a crowd cheering
+//   the animals  (sound.call, placed where each stands) a cow's moo, a goat's
+//                bleat, a hen's cluck and a rooster's crow
 //   the bonfire  a layer: the roar of it and its pops and crackle, heard from
 //                where it burns
 //   the festival a layer: a band on the stage, heard from where the stage is
@@ -18,6 +20,7 @@
 //   source.fest   null, or { x, y, z (the stage), lawn: { x, y, z }, crowd (0..1), playing }
 
 import { defineSfx } from '../audio/sfx.js';
+import { defineCall } from '../audio/calls.js';
 import { SILENT, envelope, setPos } from '../audio/kit.js';
 
 const BUS = 'farms';
@@ -131,6 +134,41 @@ defineSfx(
   },
   { reverb: 0.4 },
 );
+
+// ── The animals ─────────────────────────────────────────────────────────────
+// A cow: a long low moo, rising a little, then easing off, with a waver in it.
+defineCall('moo', 70, ({ t, voice, opts }) => {
+  const f = 105 * (opts.pitch ?? 1);
+  voice('sawtooth', t, [[0, f * 0.9], [0.25, f * 1.25], [1.2, f * 1.15], [1.9, f * 0.82]], [[0, 0], [0.18, 0.5], [1.3, 0.45], [1.95, 0]], { filter: [['bandpass', 560, 1.4], ['lowpass', 1400]], vib: 4.5, vibDepth: 3 });
+  voice('triangle', t, [[0, f * 0.45], [1.9, f * 0.41]], [[0, 0], [0.3, 0.35], [1.4, 0.3], [1.95, 0]], { filter: [['lowpass', 300]] });
+});
+// A goat: a bleat, wobbling hard, as if through a tremolo.
+defineCall('bleat', 45, ({ t, voice, opts }) => {
+  const f = 360 * (opts.pitch ?? 1);
+  const n = opts.short ? 1 : 2;
+  for (let i = 0; i < n; i++) {
+    const at = t + i * 0.78;
+    voice('sawtooth', at, [[0, f * 0.9], [0.12, f * 1.15], [0.55, f], [0.7, f * 0.8]], [[0, 0], [0.06, 0.45], [0.55, 0.4], [0.72, 0]], { filter: [['bandpass', 1250, 1.8]], vib: 26, vibDepth: f * 0.07, harm: 0.15 });
+  }
+});
+// A hen: a short run of clucks, the last one dropping away.
+defineCall('cluck', 22, ({ t, voice, noise, s, opts }) => {
+  const n = opts.alarm ? 5 : 2 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < n; i++) {
+    const at = t + i * (opts.alarm ? 0.11 : 0.17);
+    const f = (opts.alarm ? 760 : 520) * (0.9 + Math.random() * 0.2);
+    voice('square', at, [[0, f], [0.05, f * 0.7]], [[0, 0], [0.01, 0.16], [0.06, 0]], { filter: [['bandpass', 1500, 2]] });
+    noise(s.white, at, 0.04, [['bandpass', 2600, 2]], 0.06, 0.002, 0.03);
+  }
+});
+// A rooster: cock-a-doodle-doo, the third syllable held and wavering.
+defineCall('crow', 140, ({ t, voice }) => {
+  const seg = (at, f0, f1, len, g) => voice('sawtooth', at, [[0, f0], [len, f1]], [[0, 0], [0.03, g], [len * 0.85, g * 0.8], [len, 0]], { filter: [['bandpass', 1500, 1.3], ['lowpass', 3200]], vib: 14, vibDepth: 25, harm: 0.1 });
+  seg(t, 520, 760, 0.22, 0.34);
+  seg(t + 0.3, 600, 600, 0.13, 0.28);
+  seg(t + 0.5, 640, 980, 0.5, 0.38);
+  seg(t + 1.08, 900, 540, 0.62, 0.34);
+});
 
 // ── The bonfire ─────────────────────────────────────────────────────────────
 export function bonfireSounds(source) {
