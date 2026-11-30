@@ -1,0 +1,167 @@
+[
+ {
+  "id": "dive:-18:-10",
+  "name": "Wreck of the Kittiwake",
+  "kind": "wreck",
+  "salt": false,
+  "x": -6382,
+  "z": -3382,
+  "depth": 10.202660638055896,
+  "yaw": 0.7348456701174759,
+  "size": 1.0768928801291622
+ },
+ {
+  "id": "dive:-20:-9",
+  "name": "Trout Landing",
+  "kind": "pilings",
+  "salt": false,
+  "x": -6910,
+  "z": -3022,
+  "depth": 4.649830856203618,
+  "yaw": 5.970538799763333,
+  "size": 0.9428358501987532
+ },
+ {
+  "id": "dive:12:-9",
+  "name": "Wreck of the Gannet",
+  "kind": "wreck",
+  "salt": false,
+  "x": 4490,
+  "z": -2950,
+  "depth": 9.455346692341756,
+  "yaw": 1.578177017681726,
+  "size": 1.0733178124180995
+ },
+ {
+  "id": "dive:2:-4",
+  "name": "Wreck of the Lena May",
+  "kind": "wreck",
+  "salt": false,
+  "x": 890,
+  "z": -1318,
+  "depth": 6.14056973070776,
+  "yaw": 0.5661958160083934,
+  "size": 0.9380239984835498
+ },
+ {
+  "id": "dive:16:-4",
+  "name": "Wreck of the Cormorant",
+  "kind": "wreck",
+  "salt": false,
+  "x": 5906,
+  "z": -1222,
+  "depth": 7.982354849654513,
+  "yaw": 4.97430773254632,
+  "size": 0.9395225865184329
+ },
+ {
+  "id": "dive:0:-1",
+  "name": "Cattail Landing",
+  "kind": "pilings",
+  "salt": false,
+  "x": 218,
+  "z": -166,
+  "depth": 9.91793017466539,
+  "yaw": 5.163278029334833,
+  "size": 0.8853985583758913
+ },
+ {
+  "id": "dive:-22:5",
+  "name": "Wreck of the Northern Light",
+  "kind": "wreck",
+  "salt": true,
+  "x": -7726,
+  "z": 1970,
+  "depth": 4.79130327996085,
+  "yaw": 4.897611199130708,
+  "size": 0.932258866878692
+ },
+ {
+  "id": "dive:-18:6",
+  "name": "Wreck of the Kittiwake",
+  "kind": "wreck",
+  "salt": false,
+  "x": -6382,
+  "z": 2354,
+  "depth": 10.438643849695836,
+  "yaw": 0.16864298863453656,
+  "size": 1.097879088006448
+ },
+ {
+  "id": "dive:18:6",
+  "name": "Bullhead Sunken Forest",
+  "kind": "timber",
+  "salt": false,
+  "x": 6554,
+  "z": 2426,
+  "depth": 10.185617859956608,
+  "yaw": 3.5878682835839477,
+  "size": 1.1832263467018493
+ },
+ {
+  "id": "dive:-20:7",
+  "name": "Wreck of the Gannet",
+  "kind": "wreck",
+  "salt": true,
+  "x": -7102,
+  "z": 2810,
+  "depth": 4.372521312636216,
+  "yaw": 1.329984470368766,
+  "size": 1.1109316433547065
+ },
+ {
+  "id": "dive:-3:7",
+  "name": "Merganser Drowned Wood",
+  "kind": "timber",
+  "salt": false,
+  "x": -910,
+  "z": 2570,
+  "depth": 8.46837647342132,
+  "yaw": 1.073850614165558,
+  "size": 1.1719751747208647
+ },
+ {
+  "id": "dive:-19:8",
+  "name": "Beaver Snags",
+  "kind": "timber",
+  "salt": false,
+  "x": -6646,
+  "z": 3146,
+  "depth": 6.838744483609531,
+  "yaw": 1.170788935007151,
+  "size": 0.8767639156198129
+ },
+ {
+  "id": "dive:7:9",
+  "name": "Wreck of the Bessie Lou",
+  "kind": "wreck",
+  "salt": false,
+  "x": 2714,
+  "z": 3362,
+  "depth": 10.593017623049768,
+  "yaw": 6.166496675018251,
+  "size": 1.1124459036858751
+ },
+ {
+  "id": "dive:-22:11",
+  "name": "Wreck of the Kittiwake",
+  "kind": "wreck",
+  "salt": true,
+  "x": -7774,
+  "z": 4226,
+  "depth": 4.272451138636107,
+  "yaw": 3.811712702642492,
+  "size": 0.9543074398417957
+ },
+ {
+  "id": "dive:-22:12",
+  "name": "Cormorant Pinnacle",
+  "kind": "reef",
+  "salt": true,
+  "x": -7870,
+  "z": 4610,
+  "depth": 4.029895985152017,
+  "yaw": 5.457434871679463,
+  "size": 1.1935435056453572
+ }
+]
