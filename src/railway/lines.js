@@ -66,7 +66,7 @@ import { Searches } from '../core/searches.ts';
 import { SURNAMES } from '../core/names.js';
 import { wrapAngle as wrap } from '../core/geom.js';
 import { hubIn, HUB } from '../towns/hubs.js';
-import { surveyTrunk, SPEED as TRUNK_SPEED } from './trunks.js';
+import { surveyWay, buildChain, legEnds, bypassEnds, SPEED as TRUNK_SPEED, BALLOON_KEEP } from './trunks.js';
 
 export const CELL = 3000; // m, the side of the square each line has to itself
 const CHANCE = 0.62; // that a square has a line at all (if one can be surveyed)
@@ -105,8 +105,10 @@ const STATIONS = [3, 5]; // ...but at least and at most this many
 const TRAINS_PER = 1400; // m of line for each train going round, at least two
 const SALT = 0x5a11e;
 const SALT_TRUNK = 0x7a0c4;
-const TRUNK_NEAR = 700; // m round a rectangle that a trunk line's way between hubs is looked for in, for what keeps clear of the rails
+const TRUNK_NEAR = 1100; // m round a rectangle that a trunk line's way between hubs is looked for in, for what keeps clear of the rails (the bypass round a hub's town is that far from the way between)
 const TRUNK_CHANCE = 0.6; // that a hub has a trunk line each way (east, south), if the land takes one
+const TRUNK_CUT = 0.07; // that a trunk line going east ends at a hub rather than running on through it (the land ends most)
+const MAX_LEGS = 8; // the most hub-to-hub legs a trunk line has
 const TRAINS_PER_TRUNK = 3600; // m of trunk line for each train going round, at least two
 const TOWN_CELL = 1000; // (towns/towns.js CELL: the squares a hub square is made of)
 const OFFSET = [7919, -104729];
@@ -214,6 +216,13 @@ export class Lines {
       },
     });
     this.trunks = this.trunkSearch.known;
+    // The pieces a trunk line is made of (trunks.js), each found on its own:
+    // the legs between hubs, keyed `I:J:dir` by the square they set out from,
+    // and the ways round the town of a hub a line runs through, keyed `I:J`.
+    this.legSearch = new Searches({ grow: (k) => this._growLeg(k) });
+    this.bypassSearch = new Searches({ grow: (k) => this._growBypass(k) });
+    // The trunk line a leg is part of (`I:J:dir`), or null if it has none.
+    this.lineSearch = new Searches({ grow: (k) => this._growLine(k) });
     // The hubs of the hub squares (towns/hubs.js): `I:J` -> the hub town, or null.
     this.hubSearch = new Searches({ grow: (key) => hubIn(this.towns, ...key.split(':').map(Number), () => this.patient) });
     this.hubs = this.hubSearch.known;
@@ -262,9 +271,7 @@ export class Lines {
     return B ? [A, B] : null;
   }
 
-  // The trunk lines whose straight way between hubs comes within `near` m of
-  // a rectangle, each found (a step at a time) if it hasn't been: for what is
-  // surveyed round them. A generator.
+  // Whether the link of a hub square has a chance of a trunk line: drawn from the seed.
   _trunkChance(I, J, dir) {
     const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
     return rng() <= TRUNK_CHANCE;
@@ -295,9 +302,10 @@ export class Lines {
         continue;
       }
       if (!B || !segBox(A.x, A.z, B.x, B.z, x0 - near, z0 - near, x1 + near, z1 + near)) continue;
-      const line = wait ? this.trunk(I, J, dir) : this.peekTrunk(I, J, dir);
+      const k = `${I}:${J}:${dir}`;
+      const line = wait ? this.lineSearch.get(k) : this.lineSearch.peek(k);
       if (line === undefined) complete = false;
-      else if (line) lines.push(line);
+      else if (line && !lines.includes(line)) lines.push(line);
     }
     return { lines, complete };
   }
@@ -327,9 +335,10 @@ export class Lines {
       if (!hubs) continue;
       const [A, B] = hubs;
       if (!segBox(A.x, A.z, B.x, B.z, x0 - near, z0 - near, x1 + near, z1 + near)) continue;
-      while (this.patient && this.peekTrunk(I, J, dir) === undefined) yield 'wait';
-      const line = this.trunk(I, J, dir);
-      if (line) out.push(line);
+      const k = `${I}:${J}:${dir}`;
+      while (this.patient && this.lineSearch.peek(k) === undefined) yield 'wait';
+      const line = this.lineSearch.get(k);
+      if (line && !out.includes(line)) out.push(line);
     }
     return out;
   }
@@ -344,32 +353,139 @@ export class Lines {
     return this.within(x0, z0, x1, z1);
   }
 
+  // ── What a trunk line is made of ───────────────────────────────────────────
+  // A line is a run of legs between hubs. Going south it is one leg. Going
+  // east it runs on through a hub, on a bypass round its town, to the leg
+  // after, until a hub where it ends (_cut, drawn from the seed) or where the
+  // land won't take the bypass or the next leg. Where one ends another may
+  // begin: two lines meet at the hub, a balloon either side of the town.
+  // (Not going south too, for two lines through a hub would cross.)
+
+  // The hub after (I, J) going dir: [I, J, town], or null. A generator.
+  *_nextHub(I, J, dir) {
+    const [di, dj] = dir === 'e' ? [1, 0] : [0, 1];
+    for (const n of [1, 2]) {
+      const hub = yield* this._hub(I + n * di, J + n * dj);
+      if (hub) return [I + n * di, J + n * dj, hub];
+    }
+    return null;
+  }
+
+  // ...and the hub before it: the one whose next is it.
+  *_prevHub(I, J, dir) {
+    const [di, dj] = dir === 'e' ? [1, 0] : [0, 1];
+    for (const n of [1, 2]) {
+      const hub = yield* this._hub(I - n * di, J - n * dj);
+      if (hub) return [I - n * di, J - n * dj, hub];
+    }
+    return null;
+  }
+
+  // Whether a line going east ends at the hub of square (I, J) whatever the land says.
+  _cut(I, J) {
+    const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ 0x5bd1e9) >>> 0));
+    return rng() < TRUNK_CUT;
+  }
+
+  // The leg that sets out from the hub of (I, J), `I:J:dir`: { way, avoid, shapes, length, A, B, to: [I, J] } or null.
+  *_growLeg(k) {
+    if (!this.towns) return null;
+    const [I, J, dir] = k.split(':').map((v, q) => (q < 2 ? Number(v) : v));
+    if (!this._trunkChance(I, J, dir)) return null;
+    const A = yield* this._hub(I, J);
+    if (!A) return null;
+    const next = yield* this._nextHub(I, J, dir);
+    if (!next) return null;
+    const found = yield* surveyWay(this, this.towns, legEnds(this.gen, A, next[2]));
+    return found ? { ...found, A, B: next[2], to: [next[0], next[1]] } : null;
+  }
+
+  // The way round the town of the hub of (I, J) for a line running east through it, or null.
+  *_growBypass(k) {
+    if (!this.towns) return null;
+    const [I, J] = k.split(':').map(Number);
+    const P = yield* this._hub(I, J);
+    if (!P) return null;
+    const before = yield* this._prevHub(I, J, 'e');
+    const after = yield* this._nextHub(I, J, 'e');
+    if (!before || !after) return null;
+    const ends = bypassEnds(this.gen, P, before[2], after[2]);
+    if (!ends) return null;
+    // (it keeps out of the balloons of the lines going south and arriving from the north)
+    const keep = [];
+    if (this._trunkChance(I, J, 's')) {
+      const s = yield* this._nextHub(I, J, 's');
+      if (s) keep.push({ ...legEnds(this.gen, P, s[2]).a, r: BALLOON_KEEP });
+    }
+    const n = yield* this._prevHub(I, J, 's');
+    if (n && this._trunkChance(n[0], n[1], 's')) keep.push({ ...legEnds(this.gen, n[2], P).b, r: BALLOON_KEEP });
+    const found = yield* surveyWay(this, this.towns, ends, keep);
+    return found ? { ...found, P } : null;
+  }
+
+  // Whether a line going east that has come to the hub of (I, J) runs on through it.
+  *_runsOn(I, J) {
+    if (this._cut(I, J)) return false;
+    if (!(yield* this.bypassSearch.steps(`${I}:${J}`))) return false;
+    return !!(yield* this.legSearch.steps(`${I}:${J}:e`));
+  }
+
+  // Whether the leg setting out from (I, J) going east begins a line (it
+  // does if no line runs through the hub to it).
+  *_begins(I, J) {
+    const before = yield* this._prevHub(I, J, 'e');
+    if (!before) return true;
+    if (!(yield* this.legSearch.steps(`${before[0]}:${J}:e`))) return true;
+    return !(yield* this._runsOn(I, J));
+  }
+
+  // The line a leg is part of, or null: found from the leg its run begins with.
+  *_growLine(k) {
+    const [I, J, dir] = k.split(':').map((v, q) => (q < 2 ? Number(v) : v));
+    if (dir === 's') return yield* this.trunkSearch.steps(k);
+    let at = I;
+    for (let n = 0; n < MAX_LEGS; n++) {
+      if (!(yield* this.legSearch.steps(`${at}:${J}:e`))) return null;
+      if (yield* this._begins(at, J)) break;
+      at = (yield* this._prevHub(at, J, 'e'))[0];
+    }
+    return yield* this.trunkSearch.steps(`${at}:${J}:e`);
+  }
+
+  // The trunk line that begins with the leg `I:J:dir`, or null.
   *_growTrunk(k) {
     if (!this.towns) return null;
-    const [I, J, dir] = k.split(':');
-    const rng = mulberry32(hash2i(Number(I) + OFFSET[0], Number(J) + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
+    const [I, J, dir] = k.split(':').map((v, q) => (q < 2 ? Number(v) : v));
+    const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
     if (rng() > TRUNK_CHANCE) return null;
-    const hubs = yield* this._trunkHubs(Number(I), Number(J), dir);
-    if (!hubs) return null;
-    const [A, B] = hubs;
-    const done = yield* surveyTrunk(this, A, B, this.towns);
+    let leg = yield* this.legSearch.steps(k);
+    if (!leg) return null;
+    if (dir === 'e' && !(yield* this._begins(I, J))) return null;
+    const parts = [leg];
+    const hubs = [{ hub: leg.A }];
+    while (dir === 'e' && parts.length < 2 * MAX_LEGS) {
+      const [ni, nj] = leg.to;
+      if (!(yield* this._runsOn(ni, nj))) break;
+      const by = yield* this.bypassSearch.steps(`${ni}:${nj}`);
+      leg = yield* this.legSearch.steps(`${ni}:${nj}:e`);
+      parts.push(by, leg);
+      hubs.push({ hub: by.P });
+    }
+    hubs.push({ hub: leg.B });
+    const done = yield* buildChain(this, parts, hubs);
     if (!done) return null;
-    const { curve, avoid, spots, length } = done;
+    const { curve, avoid, spots, places } = done;
     const families = [];
     while (families.length < spots.length / 2 + 2) {
       const f = SURNAMES[Math.floor(rng() * SURNAMES.length)];
       if (!families.includes(f)) families.push(f);
     }
     const forms = Array.from({ length: spots.length / 2 }, () => FORMS[Math.floor(rng() * FORMS.length)]);
-    // the first and last places are the hubs'
-    const names = Array.from({ length: spots.length / 2 }, (_, q) => (q === 0 ? A.name : q === spots.length / 2 - 1 ? B.name : null));
-    names.forEach((nm, q) => {
-      if (nm === null) names[q] = named(forms[q], families[q + 2]);
-      else names[q] = nm + (nm.endsWith('Junction') ? '' : ' Junction');
-    });
+    // the places at the hubs have the hubs' names
+    const names = places.map((hub, q) => (hub ? hub.name + (hub.name.endsWith('Junction') ? '' : ' Junction') : named(forms[q], families[q + 2])));
     return yield* this._finish(curve, {
-      ci: Number(I),
-      cj: Number(J),
+      ci: I,
+      cj: J,
       id: `trunk:${I}:${J}:${dir}`,
       prefix: `t${I}:${J}:${dir}`,
       kind: 'trunk',
@@ -381,14 +497,13 @@ export class Lines {
       // (the outside of the two tracks, which are close together)
       sides: [1],
       lineForm: '',
-      name: `the ${A.name} & ${B.name} line`,
-      hubs: [A.id, B.id],
+      name: `the ${hubs[0].hub.name} & ${leg.B.name} line`,
+      hubs: hubs.map((h) => h.hub.id),
       phase: rng(),
       pace: TRUNK_SPEED,
       trainsPer: TRAINS_PER_TRUNK,
-      minStations: spots.length,
+      minStations: Math.max(4, Math.floor(spots.length * 0.6)),
       targets: () => spots,
-      length,
     });
   }
 
@@ -400,7 +515,7 @@ export class Lines {
   // Whether what is being surveyed may wait for what it needs to be found (it
   // does not when it is wanted outright).
   get patient() {
-    return this.search.patient && this.trunkSearch.patient && this.hubSearch.patient;
+    return this.search.patient && this.trunkSearch.patient && this.hubSearch.patient && this.legSearch.patient && this.bypassSearch.patient && this.lineSearch.patient;
   }
 
   // The line in square (ci, cj), or null. Surveyed now if it hasn't been.
@@ -468,7 +583,7 @@ export class Lines {
     const links = [];
     for (const [I, J, dir] of this._trunkLinks(x - near, z - near, x + near, z + near)) {
       const k = `${I}:${J}:${dir}`;
-      if (this.trunks.has(k)) continue;
+      if (this.lineSearch.known.has(k)) continue;
       const rng = mulberry32(hash2i(I + OFFSET[0], J + OFFSET[1], (this.gen.seed ^ SALT_TRUNK ^ (dir === 's' ? 0x9e3779 : 0)) >>> 0));
       if (rng() > TRUNK_CHANCE) continue;
       const A = this.hubSearch.peek(`${I}:${J}`);
@@ -480,7 +595,7 @@ export class Lines {
       if (segBox(A.x, A.z, B.x, B.z, x - near, z - near, x + near, z + near)) links.push([Math.hypot((A.x + B.x) / 2 - x, (A.z + B.z) / 2 - z), k]);
     }
     links.sort((a, b) => a[0] - b[0]);
-    for (const [, k] of links) this.trunkSearch.queue.add(k);
+    for (const [, k] of links) this.lineSearch.queue.add(k);
   }
 
   // Survey queued squares for up to `ms` milliseconds, nearest-asked first.
@@ -490,9 +605,12 @@ export class Lines {
     const t0 = performance.now();
     const left = this.search.pump(ms);
     const rest = ms - (performance.now() - t0);
-    const mid = rest > 0.3 ? this.hubSearch.pump(rest) : this.hubSearch.size;
-    const rest2 = ms - (performance.now() - t0);
-    return left + mid + (rest2 > 0.3 ? this.trunkSearch.pump(rest2) : this.trunkSearch.size);
+    let more = left;
+    for (const searches of [this.hubSearch, this.lineSearch, this.trunkSearch]) {
+      const spare = ms - (performance.now() - t0);
+      more += spare > 0.3 ? searches.pump(spare) : searches.size;
+    }
+    return more;
   }
 
   // The line or station with this id, or null.

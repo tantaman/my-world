@@ -6,55 +6,55 @@
    "town:-2:8",
    "town:3:6"
   ],
-  "length": 11019.42293930182,
-  "high": 4.050507654568644,
+  "length": 10373.484419828383,
+  "high": 3.9726096444834944,
   "trains": 3,
   "stations": [
    [
     "station:t-1:1:e:0",
     "Sorrelhaven Junction",
-    47,
+    46,
     1
    ],
    [
     "station:t-1:1:e:1",
     "Ostrander Halt",
-    668,
+    624,
     1
    ],
    [
     "station:t-1:1:e:2",
     "Brookhurst Junction",
-    1291,
+    1217,
     1
    ],
    [
     "station:t-1:1:e:3",
     "Brookhurst Junction",
-    1419,
+    1329,
     1
    ],
    [
     "station:t-1:1:e:4",
     "Ostrander Halt",
-    2041,
+    1927,
     1
    ],
    [
     "station:t-1:1:e:5",
     "Sorrelhaven Junction",
-    2634,
+    2506,
     1
    ]
   ],
   "start": [
-   -1239.7180059507048,
-   8489.078533557045
+   -1088.5721232110282,
+   8436.591182240494
   ],
   "middle": [
-   3100.6996145879993,
-   6854.771172543689,
-   -8.918221938598762
+   2950.0363643756305,
+   6907.105481498391,
+   -8.492874600335348
   ]
  },
  {
@@ -64,55 +64,55 @@
    "town:-2:8",
    "town:-1:13"
   ],
-  "length": 10117.368474454304,
-  "high": 4.072727910982637,
+  "length": 9636.998251565039,
+  "high": 4.090492275643131,
   "trains": 3,
   "stations": [
    [
     "station:t-1:1:s:0",
     "Sorrelhaven Junction",
-    31,
+    27,
     1
    ],
    [
     "station:t-1:1:s:1",
     "Kessler Siding",
-    591,
+    553,
     1
    ],
    [
     "station:t-1:1:s:2",
     "Little Cloverfield Junction",
-    1177,
+    1129,
     1
    ],
    [
     "station:t-1:1:s:3",
     "Little Cloverfield Junction",
-    1305,
+    1256,
     1
    ],
    [
     "station:t-1:1:s:4",
     "Kessler Siding",
-    1882,
+    1804,
     1
    ],
    [
     "station:t-1:1:s:5",
     "Sorrelhaven Junction",
-    2423,
+    2305,
     1
    ]
   ],
   "start": [
-   -1523.644511107009,
-   8811.65431703487
+   -1489.6560639547183,
+   8968.002599649379
   ],
   "middle": [
-   -473.9170991714253,
-   13075.47165914237,
-   -7.662811216552788
+   -507.88360585779935,
+   12919.233954789754,
+   -5.168763123457609
   ]
  },
  {
@@ -122,55 +122,162 @@
    "town:10:10",
    "town:8:13"
   ],
-  "length": 10103.814403946719,
-  "high": 10.250881161559278,
+  "length": 9145.608395241263,
+  "high": 11.73573339245447,
   "trains": 3,
   "stations": [
    [
     "station:t1:1:s:0",
     "Hollis's Camp Junction",
-    47,
+    72,
     1
    ],
    [
     "station:t1:1:s:1",
     "Quimby Siding",
-    589,
+    556,
     1
    ],
    [
     "station:t1:1:s:2",
     "Calico Junction",
-    1167,
+    1058,
     1
    ],
    [
     "station:t1:1:s:3",
     "Calico Junction",
-    1290,
+    1172,
     1
    ],
    [
     "station:t1:1:s:4",
     "Quimby Siding",
-    1891,
+    1684,
     1
    ],
    [
     "station:t1:1:s:5",
     "Hollis's Camp Junction",
-    2444,
+    2219,
     1
    ]
   ],
   "start": [
-   10378.58769223523,
-   10368.223354406266
+   10282.43858122133,
+   10496.111384911283
   ],
   "middle": [
-   8393.748285881513,
-   13208.020277274445,
-   0.8432186231818674
+   8487.557655008379,
+   13083.01756045036,
+   0.5817594052324296
+  ]
+ },
+ {
+  "id": "trunk:4:2:e",
+  "name": "the Elderford & Mosshaven line",
+  "hubs": [
+   "town:24:12",
+   "town:33:12",
+   "town:37:16"
+  ],
+  "length": 34829.258831685016,
+  "high": 20.938749164178063,
+  "trains": 10,
+  "stations": [
+   [
+    "station:t4:2:e:0",
+    "Elderford Junction",
+    33,
+    1
+   ],
+   [
+    "station:t4:2:e:1",
+    "Sorensen Flats",
+    746,
+    1
+   ],
+   [
+    "station:t4:2:e:2",
+    "Ellery Siding",
+    1423,
+    1
+   ],
+   [
+    "station:t4:2:e:3",
+    "Calloway Camp",
+    2140,
+    1
+   ],
+   [
+    "station:t4:2:e:4",
+    "Little Brookdale Junction",
+    2869,
+    1
+   ],
+   [
+    "station:t4:2:e:5",
+    "Corliss Siding",
+    3515,
+    1
+   ],
+   [
+    "station:t4:2:e:6",
+    "Mosshaven Junction",
+    4259,
+    1
+   ],
+   [
+    "station:t4:2:e:7",
+    "Mosshaven Junction",
+    4401,
+    1
+   ],
+   [
+    "station:t4:2:e:8",
+    "Corliss Siding",
+    5100,
+    1
+   ],
+   [
+    "station:t4:2:e:9",
+    "Little Brookdale Junction",
+    5790,
+    1
+   ],
+   [
+    "station:t4:2:e:10",
+    "Calloway Camp",
+    6521,
+    1
+   ],
+   [
+    "station:t4:2:e:11",
+    "Ellery Siding",
+    7242,
+    1
+   ],
+   [
+    "station:t4:2:e:12",
+    "Sorensen Flats",
+    7904,
+    1
+   ],
+   [
+    "station:t4:2:e:13",
+    "Elderford Junction",
+    8628,
+    1
+   ]
+  ],
+  "start": [
+   24765.38541426541,
+   12293.757924287464
+  ],
+  "middle": [
+   36948.86837843858,
+   15960.450549789046,
+   180.18619053948524
   ]
  }
 ]
