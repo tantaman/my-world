@@ -60,11 +60,16 @@ worse; a gravel road badly, and at speed a stone in it stops a wheel and
 throws you. Roll off the edge onto the grass or the dirt, or into the water,
 and the wheels dig in: slowly, you step off and run it out; any faster,
 you're thrown. A step up higher than the wheels can roll over (a curb, a
-porch, a deck) stops them too: ollie up onto it. Roll off the end of
-something and you drop off it, and land.
+porch, a deck) stops them too: ollie up onto it. A road is the exception:
+a bump or a seam in it (where two roads overlap and don't quite agree how
+high it is) is rolled over with a jolt, and a dip in it is followed down.
+Roll off the end of something higher and you drop off it, and land.
 
 **In the air** a key counts once it has been pressed since you left the
-ground, so pushing or carving into an ollie doesn't flip the board. A tap of
+ground, so pushing or carving into an ollie doesn't flip the board. A hop
+that is no air yet (a bump, a kerb: under a third of a second and a quarter
+of a metre) takes no keys at all, so a tap to stay on the road can't spin you
+into a bail. A tap of
 **W** is a kickflip; hold it for a double. **shift** turns the board half
 way round under you (a pop shove-it); hold it for a 360. Together they're a
 varial kickflip, a 360 flip, a laser flip. **A D** turn you round with the

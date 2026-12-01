@@ -35,7 +35,7 @@
 import type { Game } from '../game/game.ts';
 import type { Placed } from '../player/rides.ts';
 import type { RoadsAround } from '../roads/services.d.ts';
-import { Skater, rolls, setsOff, DECK, REACH } from './skater.js';
+import { Skater, rolls, setsOff, DECK, REACH, SEAM } from './skater.js';
 import { Session } from './session.js';
 import { Pose } from './pose.js';
 import { makeBoard } from './board.js';
@@ -91,6 +91,15 @@ const BURIED = 0.25;
 // solids are short pieces, wide enough to overlap, and where it rises and
 // falls the ends of the next ones stand a little over the road where you are.
 const ROAD_OVER = 0.5;
+// ...and a piece of the road itself (a solid marked `road`) this much (m) over
+// it: up a ramp of 17% the end of the next piece is 0.7 over you, and where the
+// road bends or two roads overlap, more.
+const ROAD_RISE = 1.2;
+// Where two roads overlap (or one road's top is found off its own line) they
+// don't quite agree on how high the road is, by a hand or so. A road that much
+// over the wheels is still the road: it's rolled up onto, with a jolt, not
+// fallen through to the land under it (skater.js SEAM).
+const ROAD_SEAM = SEAM;
 // m round you within which the roads are looked at, each frame
 const AROUND = 30;
 const ROAD_SURFACE = { paved: 'tarmac', gravel: 'gravel' };
@@ -128,13 +137,15 @@ export function installSkateboarding(game: Game) {
   const ground = {
     // the top of the road there, or of the highest thing laid there, no
     // higher than `reach`; or the land
-    at(x: number, z: number, reach: number, out: { y: number; surface: string; what: string; water: number }) {
+    at(x: number, z: number, reach: number, out: { y: number; surface: string; what: string; water: number; seam: number }) {
       let top = -Infinity;
       let surface = '';
+      out.seam = 0;
       const road = roads.under(x, z, here);
-      if (road && road.top <= reach) {
+      if (road && road.top <= reach + ROAD_SEAM) {
         top = road.top;
         surface = ROAD_SURFACE[road.surface] || 'gravel';
+        out.seam = ROAD_SEAM;
       }
       const over = road ? road.top + ROAD_OVER : -Infinity;
       solids.forEachNear(x, z, 1, (s: Solid) => {
@@ -180,14 +191,16 @@ export function installSkateboarding(game: Game) {
         out.depth = depth;
         out.what = boulder ? 'a boulder' : 'a tree';
       });
-      const over = roadTop(x, z) + ROAD_OVER;
+      const onRoad = roadTop(x, z);
+      const over = onRoad + ROAD_OVER;
+      const overPiece = onRoad + ROAD_RISE;
       solids.forEachNear(x, z, 1.2 + r, (s: Solid) => {
         segDist(x, z, s.ax, s.az, s.bx, s.bz, _seg);
         const depth = s.r + r - _seg.d;
         if (depth <= best) return;
         const top = s.topA + (s.topB - s.topA) * _seg.t;
         // (the road itself, where it is, is ridden on: see at())
-        if (top <= y + REACH || top <= over || y + 1.6 < s.bottom) return;
+        if (top <= y + REACH || top <= over || (s.road && top <= overPiece) || y + 1.6 < s.bottom) return;
         best = depth;
         out.nx = _seg.nx;
         out.nz = _seg.nz;
@@ -528,4 +541,5 @@ interface Solid {
   topB: number;
   bottom: number;
   surface?: string;
+  road?: boolean;
 }

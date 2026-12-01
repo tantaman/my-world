@@ -359,6 +359,42 @@ test('roll off a ledge and drop to the ground; a step up stops the wheels, so ol
   assert.ok(up.grounded && Math.abs(up.y - 0.3) < 1e-6 && up.down < 0, 'ollied up onto it');
 });
 
+test('a bump or a dip in the road is rolled over: you stay on the board, whatever you do with the keys', () => {
+  const hump = (h, z0, len) => (x, z) => (z >= z0 && z < z0 + len ? h : 0);
+  const dip = (h, z0, len) => (x, z) => (z >= z0 && z < z0 + len ? -h : 0);
+  const weave = (t) => ({ steer: Math.sin(t * 14) > 0 ? 1 : -1, push: true, crouch: Math.sin(t * 9) > 0 });
+  for (const [what, height] of [['a hump', hump(0.06, 20, 0.3)], ['a hump with a drop after', hump(0.09, 20, 1.2)], ['a dip', dip(0.05, 20, 0.5)], ['a seam', hump(0.2, 20, 100)]]) {
+    for (const v of [4, 7, 10]) {
+      const sk = new Skater(ground({ height, surface: () => 'tarmac' }));
+      // (the ground says a seam is something to roll up, as a road's does)
+      const g = sk.ground.at;
+      sk.ground.at = (x, z, reach, out) => {
+        g(x, z, reach, out);
+        out.seam = 0.3;
+        return out;
+      };
+      sk.start(0, 0, 0, v);
+      // steering, pushing and crouching all the way over it, as someone staying on a road would
+      const e = ride(sk, 20 / v + 1.5, (t) => (Math.abs(sk.z - 20) < 4 ? weave(t) : {}));
+      assert.equal(named(e, 'crash').length, 0, `${what} at ${v} m/s: no bail (${named(e, 'crash')[0]?.[1]})`);
+      assert.ok(sk.grounded && sk.down < 0 && sk.z > 20, `${what} at ${v} m/s: rolling on`);
+    }
+  }
+});
+
+test('a hop that is no air takes no tricks, but a real air still does', () => {
+  // off a 0.4 m ledge: an air, with a spin allowed in it once it's long enough
+  const ledge = (x, z) => (z < 2 ? 0.4 : 0);
+  const sk = new Skater(ground({ height: ledge }));
+  sk.start(0, 0, 0, 5);
+  let spun = 0;
+  ride(sk, 1.5, () => {
+    spun = Math.max(spun, Math.abs(sk.air.spin));
+    return { steer: sk.grounded ? 0 : 1 };
+  });
+  assert.ok(spun > 0.5, `a drop is long enough to turn in (${spun.toFixed(2)} rad)`);
+});
+
 test('what a trick is called and what it is worth', () => {
   const air = (o) => ({ time: 0.6, height: 0.5, spin: 0, flip: 0, shove: 0, popped: true, fakie: false, ...o });
   const T = Math.PI * 2;

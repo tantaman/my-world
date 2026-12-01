@@ -63,6 +63,12 @@ const GREET_AGAIN = 120; // s before they say it again
 const SAY = 4200; // ms a sentence stays up
 const BEAM = 40; // the headlights' brightness, after dark (candela)
 const DRIVE_UP = 0.6; // m: built things no higher than this over its wheels, a car drives up onto
+// Where a car is on a road it rides the road (roads.under), and the road's own
+// pieces (solids marked `road`) no more than this (m) over it aren't in its
+// way. They are short and wide enough to overlap, and where the road climbs the
+// ends of the ones ahead stand over the car: up a ramp of 17% a piece's end
+// 5 m on is 0.85 m over, which would be a wall at DRIVE_UP.
+const ROAD_RISE = 1.2;
 const BAY_CLEAR = 3.5; // m: your car this close to a bay, its car on display isn't there
 // Sitting at the wheel: knees up, feet forward to the pedals, hands on the wheel.
 const DRIVE = { spread: 0.18, hang: 0.38, fwd: 0.55, lean: -0.12, reins: 0.85 };
@@ -260,14 +266,16 @@ export function installCars(game) {
         out.depth = depth;
         out.what = cr >= 0.5 ? 'a boulder' : 'a tree';
       });
+      const road = roads.under(x, z, here);
+      const over = road ? road.top + ROAD_RISE : -Infinity;
       solids.forEachNear(x, z, 1.5 + r, (s) => {
         if (s === parkedSolid) return;
         segDist(x, z, s.ax, s.az, s.bx, s.bz, _seg);
         const depth = s.r + r - _seg.d;
         if (depth <= best) return;
         const top = s.topA + (s.topB - s.topA) * _seg.t;
-        // (low enough, it's driven up onto: see at())
-        if (top <= y + DRIVE_UP || y + 1.4 < s.bottom) return;
+        // (low enough, it's driven up onto: see at(); and the road you're on is ridden, not hit)
+        if (top <= y + DRIVE_UP || y + 1.4 < s.bottom || (s.road && top <= over)) return;
         best = depth;
         out.nx = _seg.nx;
         out.nz = _seg.nz;
