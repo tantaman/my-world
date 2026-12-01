@@ -51,7 +51,9 @@
 //                          `reach`, or else the land), out.surface ('tarmac',
 //                          'boards', 'gravel'... or 'ground', the land itself),
 //                          out.what (to say so: 'the grass'), out.water (how
-//                          deep the water is over it, m) -> out
+//                          deep the water is over it, m), out.seam (how much
+//                          higher than `reach` it may be, m, and still be
+//                          rolled up onto: a road's seam; 0 if not) -> out
 //   hit(x, y, z, r, out)   is anything solid within r of (x, z), standing
 //                          higher than the wheels roll up onto (they're at
 //                          y)? If so, fill out: nx, nz (the way out of it),
@@ -106,6 +108,11 @@ export const DECK = 0.09;
 const STEP = 1 / 120; // s: the most one step of the sum takes
 const STEP_FAR = 0.2; // m: ...and the furthest it may take you, so that at jet speeds a trunk still comes between two of them
 export const REACH = 0.1; // m: the wheels roll up onto something no higher than this over them (with a bump)
+// m: ...and up onto a seam in the road, the ground saying so (`seam`), this much more
+export const SEAM = 0.3;
+// The ground falling away under the wheels by less than this (m) is a dip, not
+// an edge: the wheels follow it down, and you stay on the board.
+const STICK = 0.1;
 const SPAN = 0.35; // m either way along the board to find how the ground slopes
 const GRADE_MOST = 0.45; // rise over run: no steeper than this is felt (an edge between samples)
 // 1/m: the air's drag, standing, crouched, and flying.
@@ -164,8 +171,8 @@ const TUMBLE = { friction: 7, more: 0.4, roll: 1.8, up: 1.4, most: 4.5 };
 // fall it bounces back.
 const LOOSE = { stop: 7, shoot: 0.9, bounce: 0.3 };
 
-const _g = { y: 0, surface: 'ground', what: '', water: 0 };
-const _a = { y: 0, surface: 'ground', what: '', water: 0 };
+const _g = { y: 0, surface: 'ground', what: '', water: 0, seam: 0 };
+const _a = { y: 0, surface: 'ground', what: '', water: 0, seam: 0 };
 const _hit = { nx: 0, nz: 0, depth: 0, what: '' };
 const sign = (v) => (v < 0 ? -1 : 1);
 
@@ -385,7 +392,7 @@ export class Skater extends Emitter {
 
     const g = this.ground.at(this.x, this.z, this.y + REACH, _g);
     // rising ground the wheels can't roll up onto: a bank, a step
-    if (g.y > this.y + REACH) {
+    if (g.y > this.y + REACH + (g.seam || 0)) {
       this.x = wasX;
       this.z = wasZ;
       if (Math.abs(this.v) > CRASH_HIT) return this._fall(`into ${g.what || 'the bank'}`);
@@ -393,8 +400,9 @@ export class Skater extends Emitter {
       return;
     }
     const vy = (g.y - this.y) / h;
-    // the ground falling away faster than you were going down with it: off the edge
-    if (vy < this.vy - LAUNCH) return this._leave(false);
+    // the ground falling away faster than you were going down with it, and
+    // by more than a dip: off the edge
+    if (vy < this.vy - LAUNCH && this.y - g.y > STICK) return this._leave(false);
     // the ground coming up at you: a bump, over a seam or up a kerb, or the
     // foot of a slope (going up which, you soon rise as fast as it does)
     if (vy - this.vy > BUMP) {
@@ -404,7 +412,7 @@ export class Skater extends Emitter {
         this.emit('bump', s);
       }
       this.vy += BUMP;
-    } else this.vy = vy;
+    } else this.vy = Math.max(vy, -BUMP); // (a dip isn't a bump when the ground comes back)
     this.y = g.y;
     this._onto(g);
     if (this.down >= 0 || !this.grounded) return;
@@ -455,9 +463,13 @@ export class Skater extends Emitter {
   // ── In the air ────────────────────────────────────────────────────────────
   _fly(h, c) {
     const air = this.air;
-    const steer = this._fresh('steer', c.steer);
-    const flip = this._fresh('flip', c.flip);
-    const shove = this._fresh('shove', c.shove ? 1 : 0);
+    // a hop over a bump or off a kerb, not yet an air, isn't for tricks: a
+    // tap to stay on the road or to push on would spin you or flip the board
+    // in it, and bail you on landing
+    const trick = air.popped || counts(air);
+    const steer = trick ? this._fresh('steer', c.steer) : 0;
+    const flip = trick ? this._fresh('flip', c.flip) : 0;
+    const shove = trick ? this._fresh('shove', c.shove ? 1 : 0) : 0;
 
     // you and the board, turning together
     this.spinRate += (-steer * SPIN - this.spinRate) * (1 - Math.exp(-h * SPIN_EASE[steer ? 0 : 1]));

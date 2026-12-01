@@ -257,6 +257,8 @@ test('what a road looks like: every piece of it, and the gates at its ends, can 
       const pos = object.children[0].geometry.attributes.position.array;
       assert.ok(pos.length > 0 && pos.every(Number.isFinite), `${r.id} piece ${p} has no holes in it`);
       assert.ok(solids.length > 0 && solids.every((sd) => Number.isFinite(sd.topA) && Number.isFinite(sd.topB) && Number.isFinite(sd.bottom) && sd.surface), `${r.id} piece ${p} can be walked on`);
+      // (so that what drives on a road rides it, and doesn't run into the ends of the pieces ahead)
+      assert.ok(solids.every((sd) => sd.road === true), `${r.id} piece ${p}'s solids say they are the road`);
       object.children[0].geometry.dispose();
     }
     for (const id of [r.from, r.to]) {
@@ -264,6 +266,7 @@ test('what a road looks like: every piece of it, and the gates at its ends, can 
       const { object, solids } = buildGate(gate, r.surface === 'paved', ground, material);
       assert.ok(object.children[0].geometry.attributes.position.array.every(Number.isFinite));
       assert.ok(solids.some((sd) => Math.abs(sd.topA - gate.h - 0.02) < 1e-6), 'the round where its roads meet, to stand on');
+      assert.ok(solids.every((sd) => sd.road === true), 'and it is the road');
     }
   }
 });

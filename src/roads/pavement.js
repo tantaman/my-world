@@ -271,6 +271,7 @@ export function buildPiece(road, p, ground, material) {
       bottom: bridge ? Math.min(prev.h, cur.h) - DECK - 0.3 : Math.min(prev.h - prev.up, cur.h - cur.up) - 1,
       step: bridge ? undefined : Math.min(Math.max(lowest, 0) + 0.12, 1.1),
       surface: bridge && !paved ? UNDERFOOT.timber : UNDERFOOT[road.surface],
+      road: true,
     });
     prev = cur;
     ps = cs;
@@ -441,7 +442,7 @@ export function buildGate(gate, paved, ground, material, over = material) {
       quad(m, ps.lt, cs.lt, cs.top[0], ps.top[0], [foot, foot, lip, lip]);
       const last = offs.length - 1;
       quad(m, ps.top[last], cs.top[last], cs.rt, ps.rt, [lip, lip, foot, foot]);
-      solids.push({ ax: prev.x, az: prev.z, bx: cur.x, bz: cur.z, r: WIDE + 0.1, topA: prev.h, topB: cur.h, bottom: Math.min(prev.h - prev.up, cur.h - cur.up) - 1, step: Math.min(Math.max(Math.min(prev.up, cur.up), 0) + 0.12, 1.1), surface: UNDERFOOT[paved ? 'paved' : 'gravel'] });
+      solids.push({ ax: prev.x, az: prev.z, bx: cur.x, bz: cur.z, r: WIDE + 0.1, topA: prev.h, topB: cur.h, bottom: Math.min(prev.h - prev.up, cur.h - cur.up) - 1, step: Math.min(Math.max(Math.min(prev.up, cur.up), 0) + 0.12, 1.1), surface: UNDERFOOT[paved ? 'paved' : 'gravel'], road: true });
     }
     ps = cs;
     prev = cur;
@@ -476,6 +477,6 @@ export function buildGate(gate, paved, ground, material, over = material) {
     const toe = (q) => [q.x + Math.cos(q.a) * q.out, Math.min(q.g, q.y) - 0.25, q.z + Math.sin(q.a) * q.out];
     quad(r, at(edge[k]), at(edge[k1]), toe(edge[k1]), toe(edge[k]), [PAL.shoulder, PAL.shoulder, foot, foot]);
   }
-  solids.push({ ax: gate.x, az: gate.z, bx: gate.x + 0.01, bz: gate.z, r: JUNCTION, topA: top, topB: top, bottom: top - 2, step: 1.1, surface: UNDERFOOT[paved ? 'paved' : 'gravel'] });
+  solids.push({ ax: gate.x, az: gate.z, bx: gate.x + 0.01, bz: gate.z, r: JUNCTION, topA: top, topB: top, bottom: top - 2, step: 1.1, surface: UNDERFOOT[paved ? 'paved' : 'gravel'], road: true });
   return { object: place([[m, material], [r, over]], ox, oy, oz), solids };
 }

@@ -3,10 +3,13 @@
 // segment a→b with a radius) with a bottom height and a top height that can
 // slope from a to b (a felled trunk lying down a hillside).
 //
-//   { ax, az, bx, bz, r, bottom, topA, topB, step? }
+//   { ax, az, bx, bz, r, bottom, topA, topB, step?, road? }
 //
 // `step` is how far below its top you can be and still walk up onto it
 // (defaults to the player's usual step height).
+// `road` marks a short piece of a road's own surface: wide enough to overlap
+// the next, so where the road climbs, its neighbours' ends stand over you.
+// Whatever drives on the road rides it (roads.under) and doesn't run into it.
 // Owners (a building, a stump...) replace their whole list at once.
 //
 // There is one of these for the whole world. The player, the animals and the

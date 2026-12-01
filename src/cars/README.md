@@ -29,7 +29,8 @@ are put away. It's quickest on tarmac, a little slower on gravel and the
 towns' streets, and off the road it goes only as fast as it can take the
 rough (the Bramble much faster than the Meridian), climbs only so steep a
 slope before it rolls back, and won't drive into water deeper than it can
-wade. It stops dead against a tree, a boulder or a wall. After dark its
+wade. It stops dead against a tree, a boulder or a wall, but not against the
+road it is on, however steeply that climbs. After dark its
 headlights light the road ahead.
 
 **Leaving it.** Stopped, **F** gets you out beside the driver's door. It
