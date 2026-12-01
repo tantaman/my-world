@@ -102,8 +102,14 @@ kilometres or more. A trunk line is double track, the trains going out on one
 side and back on the other, and round a wide balloon loop at each end, so it
 is a loop like the others and runs like them, but its trains are quicker
 (about 70 km/h), it has a pair of stations at each place along it, one
-on each track and the platforms on the outside, and its ends are named for
-the hubs it joins: *Honeydale Junction*. A station has a road to the nearest
+on each track and the platforms on the outside, and its stations at the hubs
+are named for them: *Honeydale Junction*. Going east a trunk line may run on
+through a hub, round its town's edge, and on to the next, and the next, until
+a hub where it ends (a few in a hundred end at each, and it ends at any the
+land won't take it past): a ride can be thirty kilometres and more without changing
+trains, and where one line ends another may begin, a balloon either side of
+the town, so you change there. Going south each is one stretch from hub to
+hub. A station has a road to the nearest
 town like any other (see [Transit](../transit/README.md)), so the junction is
 where you change from the road to the rail. Like the rest, it is grown from
 the seed (`trunks.js`), kept clear of towns, the loops and everything else
@@ -158,7 +164,7 @@ world.railway.soon('station:0:-1:2')  // (to try it out) the next train there in
 ```
 index.ts              plugs it into the game: Y and the stations tab, riding and walking about, the map, what's kept clear
 lines.js              where the lines run, grown from the seed: the survey, the rail's height, stations
-trunks.js             the trunk lines: the way between two hubs, and the loop made of it
+trunks.js             the trunk lines: the way between two hubs, the way round a hub's town, and the loop made of them
 timetable.js          where every train is, by the clock on the wall
 track.js              ballast banks, ties and rails, trestles, platforms and station houses
 trains.js             the engine and tender, a train and its cars (seats, doors, the insides fitted), the smoke and sparks
