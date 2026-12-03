@@ -98,7 +98,7 @@ const LIVE_DEBOUNCE_MS = 220;
 const DEFAULT_REPL_SNIPPET =
   `;; Live SCL REPL — run arbitrary scripts mid-fight (⌘↵)\n` +
   `;; Switch to the 1P or 2P tab above to live-edit a fighter's full blueprint.\n` +
-  `(world/spawn :being/frame-spider {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
+  `(world/spawn :being/shutter-bug {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
 
 let screenMode: ScreenMode = 'select';
 let aiVsAi = startAiVsAi;
