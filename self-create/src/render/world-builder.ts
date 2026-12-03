@@ -3,6 +3,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   CanvasTexture,
+  CircleGeometry,
   Color,
   CylinderGeometry,
   Euler,
@@ -377,6 +378,15 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
       (b.style.castShadow ? bodyCast : bodyNoCast).append(c.geo, mat4, normalMat, b.style);
       if (b.style.outline > 0) {
         outlineBatch.append(c.geo, c.miter, mat4, quat, b.style.ink, b.style.outline);
+      }
+      if (b.shadowPlane && b.radiusTop > 0) {
+        const spGeo = new CircleGeometry(b.radiusTop, b.sides);
+        ownedGeos.push(spGeo);
+        const sp = new Mesh(spGeo, shadowMat);
+        sp.rotation.x = -Math.PI / 2;
+        sp.position.set(b.pos[0], b.pos[1] + b.height * 0.5 + 0.024, b.pos[2]);
+        sp.receiveShadow = true;
+        group.add(sp);
       }
       continue;
     }

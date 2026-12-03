@@ -7,7 +7,11 @@ import {
   renderHighlightedHtml,
   tokenizeScl,
 } from '../src/ui/scl-highlight.ts';
-import { ROSTER } from '../src/roster.ts';
+import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
+import { buildFighterReadme, buildWorldReadme } from '../src/scl-readme.ts';
+import { EMPTY_PLAYER_INPUT, GameWorld, meshSdfParts } from '../src/sim/index.ts';
+import { formatDiagnostic } from '../src/lang/index.ts';
+import type { CompiledRigPart } from '../src/ir/index.ts';
 
 test('tokenizeScl strictly preserves exact source text across all roster scripts', () => {
   for (const entry of ROSTER) {
@@ -73,4 +77,52 @@ test('extractPrimaryHexColor skips comments and returns first rgb hex literal', 
   const src = `;; (rgb "#000000")\n(def body {:color (rgb "#f0a")})\n(def alt {:color (rgb "#112233")})`;
   assert.equal(extractPrimaryHexColor(src), '#ff00aa');
   assert.equal(extractPrimaryHexColor('(sphere 1)'), null);
+});
+
+function extractLastClojureBlock(md: string): string {
+  const matches = [...md.matchAll(/```clojure\n([\s\S]*?)```/g)];
+  assert.ok(matches.length > 0, 'expected at least one ```clojure code block');
+  return matches[matches.length - 1][1];
+}
+
+test('LLM fighter & world README example templates compile, mesh, and simulate cleanly', () => {
+  const fighterMd = buildFighterReadme({ targetId: 'being/sprocket-frog', targetName: 'Sprocket Frog' });
+  assert.ok(fighterMd.includes('(defbeing :being/sprocket-frog'));
+  const fighterCode = extractLastClojureBlock(fighterMd);
+  assert.equal(tokenizeScl(fighterCode).map((t) => t.text).join(''), fighterCode);
+
+  const world = new GameWorld({ seed: 123 });
+  assert.equal(world.evalScript(SHARED_AUDIO_SCL).ok, true);
+  assert.equal(world.evalScript(ROSTER[1].source).ok, true);
+  const fRes = world.evalScript(fighterCode, 'readme-fighter.scl');
+  assert.equal(fRes.ok, true, fRes.ok ? '' : formatDiagnostic(fRes.error));
+
+  const bp = world.blueprints.beings.get('being/sprocket-frog');
+  assert.ok(bp, 'expected starter fighter blueprint registered under target slot');
+  assert.equal(bp.abilities.length, 4);
+
+  // Verify every articulated SDF part meshes with triangles
+  const checkPart = (p: CompiledRigPart) => {
+    const meshes = meshSdfParts(p.sdfParts, { resolution: 18 });
+    assert.ok(meshes.some((m) => m.triangleCount > 0), `part ${p.id} produced empty mesh`);
+    for (const j of p.joints) checkPart(j.child);
+  };
+  checkPart(bp.body);
+
+  // Also run 60 ticks of AI combat inside the README example world!
+  const worldMd = buildWorldReadme({ targetId: 'world/corner-market', targetName: 'Corner Market Plaza' });
+  assert.ok(worldMd.includes('(defworld :world/corner-market'));
+  const worldCode = extractLastClojureBlock(worldMd);
+  const wRes = world.evalScript(worldCode, 'readme-world.scl');
+  assert.equal(wRes.ok, true, wRes.ok ? '' : formatDiagnostic(wRes.error));
+  assert.equal(world.activeWorld?.id, 'world/corner-market');
+  assert.ok(world.activeWorld!.blocks.some((b) => b.kind === 'sign' && b.text === 'CAFE'));
+
+  world.spawnBeing('being/sprocket-frog', { at: [-3, 0, 0], yawDeg: 90, faction: 'player' });
+  world.spawnBeing(ROSTER[1].id, { at: [3, 0, 0], yawDeg: -90, faction: 'enemy' });
+  for (let i = 0; i < 60; i++) {
+    world.step(EMPTY_PLAYER_INPUT);
+    world.drainEvents();
+  }
+  assert.equal(world.warnings.length, 0, `warnings: ${world.warnings.join('; ')}`);
 });
