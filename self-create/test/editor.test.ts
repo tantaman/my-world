@@ -9,7 +9,7 @@ import {
 } from '../src/ui/scl-highlight.ts';
 import { ROSTER } from '../src/roster.ts';
 
-test('tokenizeScl strictly preserves exact source text across all 8 roster scripts', () => {
+test('tokenizeScl strictly preserves exact source text across all roster scripts', () => {
   for (const entry of ROSTER) {
     const tokens = tokenizeScl(entry.source);
     const rebuilt = tokens.map((t) => t.text).join('');

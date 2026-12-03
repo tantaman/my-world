@@ -438,7 +438,7 @@ function updateDeckNarrowClass(): void {
 
 function syncStageSize(): void {
   updateDeckNarrowClass();
-  renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 12.6 : 10.6;
+  renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 13.0 : 11.1;
   renderer.resize();
 }
 

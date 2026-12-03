@@ -1,3 +1,5 @@
+import { EXTRA_ROSTER } from './roster-extra.ts';
+
 export interface RosterEntry {
   readonly id: string;
   readonly name: string;
@@ -76,9 +78,30 @@ export const SHARED_AUDIO_SCL = `
   {:duration 0.30
    :layers [{:osc :sine :freq [180 460] :curve :exp :env {:a 0.01 :d 0.22 :s 0.0} :gain 0.55}
             {:osc :noise :filter {:type :lowpass :freq [700 220]} :env {:a 0.01 :d 0.24 :s 0.0} :gain 0.35}]})
+
+(defsound :sound/toaster-ding
+  {:duration 0.42
+   :layers [{:osc :sine :freq [1320 1310] :curve :linear :env {:a 0.002 :d 0.38 :s 0.0} :gain 0.55}
+            {:osc :triangle :freq [2640 2600] :curve :linear :env {:a 0.002 :d 0.22 :s 0.0} :gain 0.25}]})
+
+(defsound :sound/bubble-pop
+  {:duration 0.22
+   :layers [{:osc :sine :freq [240 880] :curve :exp :env {:a 0.004 :d 0.14 :s 0.0} :gain 0.62}
+            {:osc :noise :filter {:type :bandpass :freq [1400 900]} :env {:a 0.004 :d 0.06 :s 0.0} :gain 0.28}]})
+
+(defsound :sound/owl-chime
+  {:duration 0.48
+   :layers [{:osc :triangle :freq [660 880] :curve :exp :env {:a 0.006 :d 0.40 :s 0.0} :gain 0.50}
+            {:osc :sine :freq [1320 1320] :curve :linear :env {:a 0.01 :d 0.35 :s 0.0} :gain 0.24}]})
+
+(defsound :sound/bass-drop
+  {:duration 0.80
+   :layers [{:osc :sine :freq [150 32] :curve :exp :env {:a 0.005 :d 0.68 :s 0.0} :gain 0.95}
+            {:osc :saw :freq [95 36] :curve :exp :filter {:type :lowpass :freq [620 140]}
+             :env {:a 0.008 :d 0.45 :s 0.0} :gain 0.45}]})
 `;
 
-export const ROSTER: readonly RosterEntry[] = [
+const BASE_ROSTER: readonly RosterEntry[] = [
   // ── 1. Tinkerer Goblin ─────────────────────────────────────────────────
   {
     id: 'being/tinker-goblin',
@@ -1430,6 +1453,8 @@ export const ROSTER: readonly RosterEntry[] = [
 `,
   },
 ];
+
+export const ROSTER: readonly RosterEntry[] = [...BASE_ROSTER, ...EXTRA_ROSTER];
 
 export function findRosterEntry(id: string): RosterEntry | undefined {
   return ROSTER.find((r) => r.id === id);
