@@ -38,6 +38,7 @@ const randomBtn = document.getElementById('random-btn') as HTMLButtonElement;
 
 const hudTopEl = document.getElementById('hud-top')!;
 const hudBottomEl = document.getElementById('hud-bottom')!;
+const abilityBarEl = document.getElementById('ability-bar')!;
 const statusEl = document.getElementById('status')!;
 const controlsHintEl = document.getElementById('controls-hint')!;
 const p1HudAvatarEl = document.getElementById('p1-hud-avatar') as HTMLImageElement;
@@ -45,11 +46,13 @@ const p1NameEl = document.getElementById('p1-name')!;
 const p1BadgeEl = document.getElementById('p1-badge')!;
 const p1HpFill = document.getElementById('p1-hp-fill')!;
 const p1PoiseFill = document.getElementById('p1-poise-fill')!;
+const p1MiniCdsEl = document.getElementById('p1-mini-cds')!;
 const p2HudAvatarEl = document.getElementById('p2-hud-avatar') as HTMLImageElement;
 const p2NameEl = document.getElementById('p2-name')!;
 const p2BadgeEl = document.getElementById('p2-badge')!;
 const p2HpFill = document.getElementById('p2-hp-fill')!;
 const p2PoiseFill = document.getElementById('p2-poise-fill')!;
+const p2MiniCdsEl = document.getElementById('p2-mini-cds')!;
 
 const victoryBannerEl = document.getElementById('victory-banner')!;
 const victoryAvatarEl = document.getElementById('victory-avatar') as HTMLImageElement;
@@ -350,12 +353,9 @@ function syncFightHeaderMeta(): void {
   p2HpFill.style.background = v2.color;
   if (!aiVsAi) {
     controlsHintEl.innerHTML =
-      `<kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; ` +
-      `<kbd>LMB</kbd>/<kbd>J</kbd> ${escapeHtml(v1.moves.primary)} &nbsp; ` +
-      `<kbd>RMB</kbd>/<kbd>K</kbd> ${escapeHtml(v1.moves.secondary)} &nbsp; ` +
-      `<kbd>Shift</kbd> ${escapeHtml(v1.moves.dash)} &nbsp; ` +
-      `<kbd>E</kbd> Taunt &nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
+      `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Jump &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
   }
+  resetAbilityHudCaches();
 }
 
 // ── Live Editor Evaluation & Panel Management ────────────────────────────
@@ -1218,7 +1218,247 @@ function samplePlayerInput(dt: number): PlayerInput {
   return input;
 }
 
-// ── HUD & Victory Sync ───────────────────────────────────────────────────
+// ── HUD, Ability Cooldowns & Victory Sync ────────────────────────────────
+
+type AbilitySlotAction = 'primary' | 'secondary' | 'dash' | 'use';
+
+interface PlayerAbilitySlotDom {
+  readonly abilityId: string;
+  readonly el: HTMLButtonElement;
+  readonly metaEl: HTMLElement;
+  readonly nameEl: HTMLElement;
+  readonly curtainEl: HTMLElement;
+  readonly numEl: HTMLElement;
+  readonly fillEl: HTMLElement;
+  prevRemaining: number;
+}
+
+interface MiniCdChipDom {
+  readonly abilityId: string;
+  readonly el: HTMLElement;
+  readonly fillEl: HTMLElement;
+  readonly labelEl: HTMLElement;
+  readonly timeEl: HTMLElement;
+}
+
+let builtPlayerBarBlueprint: Entity['blueprint'] | null = null;
+let builtPlayerBarColor = '';
+let playerAbilitySlots: PlayerAbilitySlotDom[] = [];
+const miniCdCache = new WeakMap<HTMLElement, { blueprint: Entity['blueprint'] | null; chips: MiniCdChipDom[] }>();
+
+function resetAbilityHudCaches(): void {
+  builtPlayerBarBlueprint = null;
+  miniCdCache.delete(p1MiniCdsEl);
+  miniCdCache.delete(p2MiniCdsEl);
+}
+
+function formatCdSeconds(sec: number): string {
+  if (sec >= 10) return `${Math.ceil(sec)}s`;
+  const rounded = Math.max(0.1, Math.ceil(sec * 10) / 10);
+  return `${rounded.toFixed(1)}s`;
+}
+
+function formatBaseCd(sec: number): string {
+  if (sec <= 0) return '0s';
+  if (sec >= 10) return `${Math.round(sec)}s`;
+  const rounded = Math.round((sec + 1e-9) * 10) / 10;
+  return `${rounded}s`;
+}
+
+function resolveAbilityBindings(ent: Entity): { id: string; key: string; action: AbilitySlotAction }[] {
+  const ids = ent.blueprint.abilities;
+  const findByVerb = (...verbs: string[]): string | undefined =>
+    ids.find((id) => {
+      const ab = world.blueprints.abilities.get(id);
+      return ab !== undefined && verbs.includes(ab.verb);
+    });
+
+  const primary = ids[0];
+  const secondary = ids[1];
+  const dash = findByVerb('dash') ?? ids[2];
+  const use = findByVerb('use', 'emote') ?? ids[3];
+
+  const out: { id: string; key: string; action: AbilitySlotAction }[] = [];
+  const seen = new Set<string>();
+  const add = (id: string | undefined, key: string, action: AbilitySlotAction) => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, key, action });
+  };
+  add(primary, 'LMB·J', 'primary');
+  add(secondary, 'RMB·K', 'secondary');
+  add(dash, 'SHIFT', 'dash');
+  add(use, 'E', 'use');
+  return out;
+}
+
+function triggerSlotAction(action: AbilitySlotAction): void {
+  if (screenMode !== 'fight' || aiVsAi) return;
+  audio.unlock();
+  if (action === 'primary') queuedPrimary = true;
+  else if (action === 'secondary') queuedSecondary = true;
+  else if (action === 'dash') queuedDash = true;
+  else queuedUse = true;
+}
+
+function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): void {
+  if (aiVsAi || !ent) {
+    abilityBarEl.hidden = true;
+    return;
+  }
+  abilityBarEl.hidden = false;
+
+  if (builtPlayerBarBlueprint !== ent.blueprint || builtPlayerBarColor !== accentColor) {
+    builtPlayerBarBlueprint = ent.blueprint;
+    builtPlayerBarColor = accentColor;
+    playerAbilitySlots = [];
+    abilityBarEl.innerHTML = '';
+
+    for (const binding of resolveAbilityBindings(ent)) {
+      const ab = world.blueprints.abilities.get(binding.id);
+      const label = ab?.name ?? binding.id;
+      const baseCd = ab ? formatBaseCd(ab.cooldown) : '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ab-slot';
+      btn.dataset.abilityId = binding.id;
+      btn.title = `${label}${baseCd ? ` (${baseCd} cooldown)` : ''}`;
+      btn.innerHTML = `
+        <div class="ab-top">
+          <span class="ab-key">${binding.key}</span>
+          <span class="ab-meta">${baseCd}</span>
+        </div>
+        <div class="ab-name">${escapeHtml(label)}</div>
+        <div class="ab-cd-curtain" hidden></div>
+        <div class="ab-cd-num" hidden></div>
+        <div class="ab-bar-track"><div class="ab-bar-fill" style="background:${accentColor}"></div></div>
+      `;
+      btn.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        triggerSlotAction(binding.action);
+      });
+      abilityBarEl.appendChild(btn);
+
+      playerAbilitySlots.push({
+        abilityId: binding.id,
+        el: btn,
+        metaEl: btn.querySelector('.ab-meta') as HTMLElement,
+        nameEl: btn.querySelector('.ab-name') as HTMLElement,
+        curtainEl: btn.querySelector('.ab-cd-curtain') as HTMLElement,
+        numEl: btn.querySelector('.ab-cd-num') as HTMLElement,
+        fillEl: btn.querySelector('.ab-bar-fill') as HTMLElement,
+        prevRemaining: 0,
+      });
+    }
+  }
+
+  const locked = !ent.alive || ent.staggerTimer > 0;
+  for (const slot of playerAbilitySlots) {
+    const ab = world.blueprints.abilities.get(slot.abilityId);
+    const total = ab?.cooldown ?? 0;
+    const rem = Math.max(0, ent.cooldowns.get(slot.abilityId) ?? 0);
+    const onCd = rem > 0.001;
+    const isCasting = ent.activeAbility?.ability.id === slot.abilityId;
+    const stageKind = isCasting ? ent.activeAbility!.ability.stages[ent.activeAbility!.stageIdx]?.kind : null;
+
+    if (ab && slot.nameEl.textContent !== ab.name) {
+      slot.nameEl.textContent = ab.name;
+    }
+
+    slot.el.classList.toggle('on-cd', onCd);
+    slot.el.classList.toggle('casting', isCasting);
+    slot.el.classList.toggle('locked', locked);
+
+    if (slot.prevRemaining > 0.001 && !onCd && ent.alive) {
+      slot.el.classList.remove('just-ready');
+      void slot.el.offsetWidth;
+      slot.el.classList.add('just-ready');
+    }
+    slot.prevRemaining = rem;
+
+    if (isCasting) {
+      slot.metaEl.textContent = stageKind === 'telegraph' ? 'WINDUP' : stageKind === 'active' ? 'ACTIVE' : 'RECOV';
+    } else if (locked) {
+      slot.metaEl.textContent = !ent.alive ? 'KO' : 'STUN';
+    } else {
+      slot.metaEl.textContent = formatBaseCd(total);
+    }
+
+    if (onCd) {
+      const ratio = total > 0 ? Math.min(1, rem / total) : 1;
+      slot.curtainEl.hidden = false;
+      slot.curtainEl.style.height = `calc((100% - 5px) * ${ratio.toFixed(4)})`;
+      slot.numEl.hidden = false;
+      slot.numEl.textContent = formatCdSeconds(rem);
+      slot.fillEl.style.width = `${((1 - ratio) * 100).toFixed(2)}%`;
+    } else {
+      slot.curtainEl.hidden = true;
+      slot.curtainEl.style.height = '0%';
+      slot.numEl.hidden = true;
+      slot.fillEl.style.width = '100%';
+    }
+  }
+}
+
+function updateMiniCooldownChips(container: HTMLElement, ent: Entity | undefined): void {
+  if (!aiVsAi || !ent) {
+    container.hidden = true;
+    return;
+  }
+  container.hidden = false;
+
+  let cached = miniCdCache.get(container);
+  if (!cached || cached.blueprint !== ent.blueprint) {
+    container.innerHTML = '';
+    const chips: MiniCdChipDom[] = [];
+    for (const id of ent.blueprint.abilities.slice(0, 4)) {
+      const ab = world.blueprints.abilities.get(id);
+      const name = ab?.name ?? id;
+      const shortName = name.split(' ')[0] ?? name;
+      const chip = document.createElement('div');
+      chip.className = 'mini-cd';
+      chip.title = `${name}${ab ? ` (${formatBaseCd(ab.cooldown)} cd)` : ''}`;
+      chip.innerHTML = `
+        <div class="mini-cd-fill"></div>
+        <span class="mini-cd-label">${escapeHtml(shortName)}</span>
+        <span class="mini-cd-time"></span>
+      `;
+      container.appendChild(chip);
+      chips.push({
+        abilityId: id,
+        el: chip,
+        fillEl: chip.querySelector('.mini-cd-fill') as HTMLElement,
+        labelEl: chip.querySelector('.mini-cd-label') as HTMLElement,
+        timeEl: chip.querySelector('.mini-cd-time') as HTMLElement,
+      });
+    }
+    cached = { blueprint: ent.blueprint, chips };
+    miniCdCache.set(container, cached);
+  }
+
+  for (const chip of cached.chips) {
+    const ab = world.blueprints.abilities.get(chip.abilityId);
+    const total = ab?.cooldown ?? 0;
+    const rem = Math.max(0, ent.cooldowns.get(chip.abilityId) ?? 0);
+    const onCd = rem > 0.001;
+    const isCasting = ent.activeAbility?.ability.id === chip.abilityId;
+    if (ab) {
+      const shortName = ab.name.split(' ')[0] ?? ab.name;
+      if (chip.labelEl.textContent !== shortName) chip.labelEl.textContent = shortName;
+    }
+    chip.el.classList.toggle('on-cd', onCd);
+    chip.el.classList.toggle('casting', isCasting);
+    if (onCd) {
+      const ratio = total > 0 ? Math.min(1, rem / total) : 1;
+      chip.fillEl.style.width = `${(ratio * 100).toFixed(1)}%`;
+      chip.timeEl.textContent = formatCdSeconds(rem);
+    } else {
+      chip.fillEl.style.width = '0%';
+      chip.timeEl.textContent = '';
+    }
+  }
+}
 
 function updateFighterHud(
   ent: Entity | undefined,
@@ -1257,6 +1497,9 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
 
   updateFighterHud(f1, p1HpFill, p1PoiseFill, p1BadgeEl, aiVsAi ? 'AI 1' : 'YOU');
   updateFighterHud(f2, p2HpFill, p2PoiseFill, p2BadgeEl, 'AI 2');
+  updatePlayerAbilityBar(f1, getLiveEntryView(p1Entry).color);
+  updateMiniCooldownChips(p1MiniCdsEl, f1);
+  updateMiniCooldownChips(p2MiniCdsEl, f2);
 
   if (!matchEnded && f1 && f2 && (!f1.alive || !f2.alive)) {
     matchEnded = true;
