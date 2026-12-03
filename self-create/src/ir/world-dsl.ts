@@ -65,6 +65,7 @@ export type CompiledWorldBlock =
       readonly height: number;
       readonly sides: number;
       readonly style: WorldBlockStyle;
+      readonly shadowPlane: boolean;
     }
   | {
       readonly kind: 'sphere';
@@ -114,6 +115,8 @@ export interface CompiledWorld {
   readonly outlineScale: number;
   /** Playable half-extents [minX, maxX, minZ, maxZ]. */
   readonly bounds: readonly [number, number, number, number];
+  /** Optional circular playable boundary radius (overrides rectangular bounds when set). */
+  readonly radius: number | null;
   readonly spawns: {
     readonly p1: CompiledWorldSpawn;
     readonly p2: CompiledWorldSpawn;
@@ -489,7 +492,7 @@ export function compileWorldNodes(
       const r = optNumVal(opts, 'r', 0.5, 'wcyl', span);
       const rt = optNumVal(opts, 'rt', r, 'wcyl', span);
       const h = optNumVal(opts, 'h', 1.0, 'wcyl', span);
-      const sides = Math.max(6, Math.min(36, Math.round(optNumVal(opts, 'sides', 16, 'wcyl', span))));
+      const sides = Math.max(6, Math.min(64, Math.round(optNumVal(opts, 'sides', 16, 'wcyl', span))));
       if (r < 0 || rt < 0 || (r === 0 && rt === 0) || h <= 0) {
         throw new SclError({ code: 'err/domain', phase: 'validate', message: 'wcyl radius/height must be positive', span });
       }
@@ -497,6 +500,7 @@ export function compileWorldNodes(
       const [rx, ry, rz] = localRotRad(opts, 'wcyl', span);
       const bxf = composeXform(xf, lx, ly, lz, rx, ry, rz);
       const style = finalizeStyle(opts, mat, 'wcyl', span);
+      const shadowPlane = optBool(opts, 'shadow-plane', false);
 
       blocks.push({
         kind: 'cyl',
@@ -507,6 +511,7 @@ export function compileWorldNodes(
         height: h,
         sides,
         style,
+        shadowPlane,
       });
 
       if (optBool(opts, 'solid', false)) {
@@ -681,6 +686,18 @@ export function compileWorld(id: string, opts: MapVal, sdfLimits?: Partial<SdfLi
     }
   }
 
+  let radius: number | null = null;
+  if (mapHas(opts, makeKey('radius'))) {
+    const rv = asNum(mapGet(opts, makeKey('radius')), 'defworld :radius', span);
+    if (rv < 3) {
+      throw new SclError({ code: 'err/domain', phase: 'validate', message: 'defworld :radius must be >= 3', span });
+    }
+    radius = rv;
+    if (!mapHas(opts, makeKey('bounds'))) {
+      bounds = [-rv, rv, -rv, rv];
+    }
+  }
+
   const spVal = mapGet(opts, makeKey('spawns'), NIL);
   const spMap = spVal.tag === 'map' ? spVal : null;
   const spawns = {
@@ -704,6 +721,7 @@ export function compileWorld(id: string, opts: MapVal, sdfLimits?: Partial<SdfLi
     shadowOpacity,
     outlineScale,
     bounds,
+    radius,
     spawns,
     blocks,
     colliders,

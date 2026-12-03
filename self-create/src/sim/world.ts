@@ -1520,13 +1520,14 @@ export class GameWorld {
       }
       ent.faceTargetPos = null;
 
-      // Keep inside active world rectangle bounds (or circular fallback arena when no defworld loaded)
-      if (this.activeWorld) {
+      // Keep inside active world circular radius or rectangle bounds (or fallback circular arena)
+      if (this.activeWorld && this.activeWorld.radius === null) {
         const [minX, maxX, minZ, maxZ] = this.activeWorld.bounds;
         ent.x = clamp(ent.x, minX + entR, maxX - entR);
         ent.z = clamp(ent.z, minZ + entR, maxZ - entR);
       } else {
-        const maxR = Math.max(1.0, this.arenaRadius - entR);
+        const boundR = this.activeWorld?.radius ?? this.arenaRadius;
+        const maxR = Math.max(1.0, boundR - entR);
         const r = Math.hypot(ent.x, ent.z);
         if (r > maxR) {
           ent.x = (ent.x / r) * maxR;
@@ -1719,6 +1720,7 @@ export class GameWorld {
         shadowOpacity: 0.20,
         outlineScale: 0.62,
         bounds: [-this.arenaRadius, this.arenaRadius, -this.arenaRadius, this.arenaRadius],
+        radius: null,
         spawns: {
           p1: { at: [0, 0, 5], yawDeg: 180 },
           p2: { at: [0, 0, -4], yawDeg: 0 },

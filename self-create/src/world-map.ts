@@ -1,18 +1,24 @@
 export interface WorldPreset {
   readonly id: string;
   readonly name: string;
+  readonly label: string;
+  readonly shortName: string;
+  readonly swatch: string;
   readonly source: string;
 }
 
 /**
  * Hero playable 3D diorama world — authored 100% in pure SCL!
- * Edit live via the WORLD tab in the code editor (supports live color tweaks,
+ * Edit live via the MAP tab in the code editor (supports live color tweaks,
  * renaming the rooftop signboard, moving cars/trees/crates, adding jumpable
  * platforms, or dropping custom Form-DSL SDF sculptures with `wform`).
  */
-export const DEFAULT_WORLD_PRESET: WorldPreset = {
+export const CORNER_MARKET_PRESET: WorldPreset = {
   id: 'world/corner-market',
   name: 'Corner Market Plaza',
+  label: 'Corner Market',
+  shortName: 'Market',
+  swatch: '#f0947c',
   source: `(ns workshop.market)
 
 ;; ── Warm Sunlit Diorama Palette (edit any hex for instant live preview!) ─
@@ -402,3 +408,84 @@ export const DEFAULT_WORLD_PRESET: WorldPreset = {
     (townhouse [22.6  -0.65 -8.2]  -90 15.2 8.8 7.0 4 wall-cream)]})
 `,
 };
+
+/**
+ * The original clean circular studio fighting ring — now authored in pure SCL
+ * so you can live-edit its radius, colors, post count, or drop custom props right
+ * from the MAP code tab!
+ */
+export const WORKSHOP_ARENA_PRESET: WorldPreset = {
+  id: 'world/workshop-arena',
+  name: 'Classic Arena',
+  label: 'Classic Arena',
+  shortName: 'Arena',
+  swatch: '#88b4e8',
+  source: `(ns workshop.arena)
+
+;; ── Classic Studio Ring Palette (edit any hex for instant live preview!) ─
+(def arena-r    15.0)
+(def post-count 8)
+(def sky-col    (rgb "#edf3fb"))
+(def floor-mat  {:color (rgb "#f7f8fc") :shade (rgb "#f7f8fc") :outline false :cast-shadow false})
+(def ring-mat   {:color (rgb "#dce5f4") :shade (rgb "#dce5f4") :outline false :cast-shadow false})
+(def rim-mat    {:color (rgb "#28324a") :shade (rgb "#28324a") :outline false :cast-shadow false})
+(def side-mat   {:color (rgb "#dbe3f0") :shade (rgb "#c2cde0") :ink (rgb "#28324a") :outline false :cast-shadow false})
+(def post-mat   {:color (rgb "#88b4e8") :shade (rgb "#6695d1") :ink (rgb "#1f365c") :rim 0.18})
+(def cap-mat    {:color (rgb "#ff9b26") :shade (rgb "#e07b12") :ink (rgb "#1f365c") :rim 0.25})
+
+(defworld :world/workshop-arena
+  {:name "Classic Arena"
+   :sky sky-col
+   :shadow-color (rgb "#46526b")
+   :shadow-opacity 0.18
+   :outline-scale 0.85
+   :radius arena-r
+   :spawns
+   {:p1           {:at [0 0 6.0]     :yaw 180}
+    :p2           {:at [0 0 -2.4]    :yaw 0}
+    :ai1          {:at [-4.8 0 0]    :yaw 90}
+    :ai2          {:at [4.8 0 0]     :yaw -90}
+    :preview1     {:at [-2.6 0 0.2]  :yaw 28}
+    :preview2     {:at [2.6 0 0.2]   :yaw -28}
+    :preview-solo {:at [0 0 0.2]     :yaw 20}}
+
+   :blocks
+   [;; ── Circular Cel-Shaded Slab & Concentric Guide Rings ──────────────
+    (wcyl {:r (+ arena-r 0.35) :rt arena-r :h 0.86 :sides 64 :base [0 -0.90 0] :mat side-mat})
+    ; Outer navy ink rim + directional shadow receiver at y = +0.004
+    (wcyl {:r (+ arena-r 0.06) :h 0.020 :sides 64 :base [0 -0.040 0] :mat rim-mat :shadow-plane true})
+    ; Crisp layered discs (4mm vertical separation -> zero z-fighting!)
+    (wcyl {:r (- arena-r 0.16) :h 0.008 :sides 64 :base [0 -0.024 0] :mat floor-mat})
+    (wcyl {:r (+ (* arena-r 0.66) 0.06) :h 0.008 :sides 64 :base [0 -0.020 0] :mat ring-mat})
+    (wcyl {:r (- (* arena-r 0.66) 0.06) :h 0.008 :sides 64 :base [0 -0.016 0] :mat floor-mat})
+    (wcyl {:r (+ (* arena-r 0.33) 0.06) :h 0.008 :sides 64 :base [0 -0.012 0] :mat ring-mat})
+    (wcyl {:r (- (* arena-r 0.33) 0.06) :h 0.008 :sides 64 :base [0 -0.008 0] :mat floor-mat})
+
+    ;; ── 8 Sky-Blue & Orange Perimeter Bumper Posts ─────────────────────
+    (for [i (range post-count)
+          :let [deg (+ (* (/ i post-count) 360.0) (/ 180.0 post-count))
+                rad (* deg (/ pi 180.0))
+                pr  (- arena-r 0.55)
+                px  (* (cos rad) pr)
+                pz  (* (sin rad) pr)]]
+      (wgroup {:at [px 0 pz] :rot [0 (- deg) 0]}
+        (wbox [0.70 1.00 0.70] {:base [0 0 0] :mat post-mat :solid true :outline 1.0 :tag :post})
+        (wbox [0.84 0.24 0.84] {:base [0 0.96 0] :mat cap-mat :outline 1.0})))]})
+`,
+};
+
+export const WORLD_PRESETS: readonly WorldPreset[] = [
+  CORNER_MARKET_PRESET,
+  WORKSHOP_ARENA_PRESET,
+];
+
+export const DEFAULT_WORLD_PRESET: WorldPreset = CORNER_MARKET_PRESET;
+
+export function findWorldPreset(query: string | null | undefined): WorldPreset | undefined {
+  if (!query) return undefined;
+  const q = query.trim().toLowerCase();
+  if (!q) return undefined;
+  if (q === 'arena' || q === 'classic' || q === 'original') return WORKSHOP_ARENA_PRESET;
+  if (q === 'market' || q === 'world' || q === 'plaza') return CORNER_MARKET_PRESET;
+  return WORLD_PRESETS.find((w) => w.id === q || w.id === `world/${q}`);
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EMPTY_PLAYER_INPUT, GameWorld } from '../src/sim/index.ts';
 import { formatDiagnostic } from '../src/lang/index.ts';
-import { DEFAULT_WORLD_PRESET } from '../src/world-map.ts';
+import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, WORKSHOP_ARENA_PRESET, findWorldPreset } from '../src/world-map.ts';
 import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
 import { tokenizeScl } from '../src/ui/scl-highlight.ts';
 
@@ -129,4 +129,36 @@ test('AI-vs-AI battle runs cleanly inside Corner Market Plaza with zero warnings
   }
   assert.equal(world.warnings.length, 0, `warnings: ${world.warnings.join('; ')}`);
   assert.ok(f1.hp < f1.maxHp || f2.hp < f2.maxHp, 'expected fighters to deal damage inside Corner Market Plaza');
+});
+
+test('Classic Arena SCL preset compiles with circular bounds and switches cleanly with Corner Market Plaza', () => {
+  const tokens = tokenizeScl(WORKSHOP_ARENA_PRESET.source);
+  assert.equal(tokens.map((t) => t.text).join(''), WORKSHOP_ARENA_PRESET.source);
+  assert.equal(findWorldPreset('arena')?.id, 'world/workshop-arena');
+  assert.equal(findWorldPreset('market')?.id, 'world/corner-market');
+
+  const world = new GameWorld({ seed: 42 });
+  assert.equal(world.evalScript(SHARED_AUDIO_SCL).ok, true);
+  assert.equal(world.evalScript(ROSTER[0].source).ok, true);
+
+  for (const preset of WORLD_PRESETS) {
+    const res = world.evalScript(preset.source, `${preset.id}.scl`);
+    assert.equal(res.ok, true, res.ok ? '' : formatDiagnostic(res.error));
+  }
+  assert.equal(world.setActiveWorld(WORKSHOP_ARENA_PRESET.id), true);
+  assert.equal(world.activeWorld?.id, 'world/workshop-arena');
+  assert.equal(world.activeWorld?.radius, 15);
+  assert.equal(world.activeWorld?.colliders.length, 8);
+  assert.equal(world.terrainHeightAt(0, 0), 0);
+
+  // Verify true circular ring containment (diagonal corner (15, 15) must clamp to radius - entR!)
+  const frog = world.spawnBeing(ROSTER[0].id, { at: [14, 0, 14], yawDeg: 0, isPlayer: true, faction: 'player' });
+  world.step(EMPTY_PLAYER_INPUT);
+  const distFromCenter = Math.hypot(frog.x, frog.z);
+  assert.ok(distFromCenter <= 15 - frog.blueprint.stats.radius + 0.01, `expected circular clamp, got r=${distFromCenter}`);
+
+  // Switch cleanly back to Corner Market Plaza
+  assert.equal(world.setActiveWorld(DEFAULT_WORLD_PRESET.id), true);
+  assert.equal(world.activeWorld?.id, 'world/corner-market');
+  assert.equal(world.activeWorld?.radius, null);
 });

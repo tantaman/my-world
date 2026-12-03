@@ -6,7 +6,9 @@ import { ArenaRenderer } from './render/index.ts';
 import { ProceduralAudio } from './audio/synth.ts';
 import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
-import { DEFAULT_WORLD_PRESET } from './world-map.ts';
+import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
+import type { WorldPreset } from './world-map.ts';
+import { buildFighterReadme, buildWorldReadme } from './scl-readme.ts';
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 
@@ -16,7 +18,8 @@ const startInFight = params.has('fight');
 const startAiVsAi = params.has('ai');
 const paramP1 = params.get('p1');
 const paramP2 = params.get('p2');
-const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'repl'
+const paramMap = params.get('map');
+const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'world' | 'repl'
 const paramView = params.get('view'); // 'vs' | 'solo'
 const simTicksParam = Number(params.get('ticks') ?? '0');
 
@@ -25,6 +28,7 @@ const stageWrapEl = document.getElementById('stage-wrap')!;
 const viewportEl = document.getElementById('viewport')!;
 const overlayEl = document.getElementById('overlays')!;
 const selectTopEl = document.getElementById('select-top')!;
+const mapSwitchEl = document.getElementById('map-switch')!;
 const selectEditBtn = document.getElementById('select-edit-btn') as HTMLButtonElement;
 const previewOrbitHintEl = document.getElementById('preview-orbit-hint')!;
 const vsBadgeEl = document.getElementById('vs-badge')!;
@@ -76,6 +80,8 @@ const tabConsoleBtn = document.getElementById('tab-console') as HTMLButtonElemen
 const sidebarCloseBtn = document.getElementById('sidebar-close') as HTMLButtonElement;
 const liveToggleBtn = document.getElementById('live-toggle-btn') as HTMLButtonElement;
 const previewViewBtn = document.getElementById('preview-view-btn') as HTMLButtonElement;
+const copyReadmeBtn = document.getElementById('copy-readme-btn') as HTMLButtonElement;
+const copyReadmeLabelEl = copyReadmeBtn.querySelector('.copy-readme-label') as HTMLSpanElement;
 const resetSclBtn = document.getElementById('reset-scl-btn') as HTMLButtonElement;
 const runBtn = document.getElementById('run-btn') as HTMLButtonElement;
 const editorHostEl = document.getElementById('editor-host')!;
@@ -122,8 +128,12 @@ let editorFocusSolo = paramView !== 'vs';
 let liveDebounceTimer: number | null = null;
 let lastErrorSpan: Span | null = null;
 let replDraft = DEFAULT_REPL_SNIPPET;
-let editedWorldSource: string | null = null;
-let draftWorldSource: string | null = null;
+let selectedWorld: WorldPreset = findWorldPreset(paramMap) ?? DEFAULT_WORLD_PRESET;
+
+/** Last successfully evaluated custom source per map preset ID. */
+const editedWorldSources = new Map<string, string>();
+/** Unsaved/in-progress editor buffer per map preset ID. */
+const draftWorldSources = new Map<string, string>();
 
 /** Last successfully evaluated custom source per fighter blueprint ID. */
 const editedSources = new Map<string, string>();
@@ -188,17 +198,56 @@ function isPreviewOrbitable(): boolean {
   return isSoloPreview() || isWorldOverview();
 }
 
-function defaultWorldSource(): string {
-  return DEFAULT_WORLD_PRESET.source.trimStart();
+function defaultWorldSource(preset: WorldPreset = selectedWorld): string {
+  return preset.source.trimStart();
 }
 
-function currentSavedWorldSource(): string {
-  return editedWorldSource ?? defaultWorldSource();
+function currentSavedWorldSource(preset: WorldPreset = selectedWorld): string {
+  return editedWorldSources.get(preset.id) ?? defaultWorldSource(preset);
 }
 
-function hasAnyWorldChange(): boolean {
-  const def = defaultWorldSource();
-  return editedWorldSource !== null || (draftWorldSource !== null && draftWorldSource !== def);
+function hasAnyWorldChange(preset: WorldPreset = selectedWorld): boolean {
+  const def = defaultWorldSource(preset);
+  const draft = draftWorldSources.get(preset.id);
+  return editedWorldSources.has(preset.id) || (draft !== undefined && draft !== def);
+}
+
+function renderMapSwitch(): void {
+  mapSwitchEl.innerHTML = WORLD_PRESETS.map((preset) => {
+    const active = preset.id === selectedWorld.id;
+    const mod = hasAnyWorldChange(preset);
+    return (
+      `<button class="map-btn${active ? ' active' : ''}" type="button" data-map-id="${escapeHtml(preset.id)}" aria-pressed="${active}">` +
+      `<span class="map-dot" style="background:${escapeHtml(preset.swatch)}"></span>` +
+      `<span>${escapeHtml(preset.label)}</span>` +
+      (mod ? `<span class="map-mod" title="Modified"></span>` : '') +
+      `</button>`
+    );
+  }).join('');
+}
+
+function selectWorldMap(preset: WorldPreset): void {
+  if (preset.id === selectedWorld.id && world.activeWorld?.id === preset.id) return;
+  if (editorOpen) {
+    cancelLiveDebounce();
+    saveActiveDraft();
+  }
+  selectedWorld = preset;
+  if (!world.setActiveWorld(preset.id)) {
+    world.evalScript(currentSavedWorldSource(preset), `${preset.id}.scl`);
+    world.setActiveWorld(preset.id);
+  }
+  world.drainEvents();
+  renderMapSwitch();
+  if (editorOpen && editorTarget === 'world') {
+    loadEditorForCurrentTarget({ resetScroll: true });
+  } else {
+    updateSidebarChrome();
+  }
+  if (screenMode === 'select') {
+    if (isWorldOverview()) resetPreviewOrbit();
+    spawnPreviewStage();
+  }
 }
 
 interface LiveEntryView {
@@ -324,11 +373,15 @@ function loadAllRosterBlueprints(): void {
       console.error(`Failed loading ${entry.id}:`, formatDiagnostic(res.error));
     }
   }
-  const wRes = world.evalScript(defaultWorldSource(), `${DEFAULT_WORLD_PRESET.id}.scl`);
-  if (!wRes.ok) {
-    console.error(`Failed loading ${DEFAULT_WORLD_PRESET.id}:`, formatDiagnostic(wRes.error));
+  for (const preset of WORLD_PRESETS) {
+    const wRes = world.evalScript(defaultWorldSource(preset), `${preset.id}.scl`);
+    if (!wRes.ok) {
+      console.error(`Failed loading ${preset.id}:`, formatDiagnostic(wRes.error));
+    }
   }
+  world.setActiveWorld(selectedWorld.id);
   world.drainEvents();
+  renderMapSwitch();
 }
 
 function capturePortrait(entry: RosterEntry, force = false): string | null {
@@ -404,8 +457,8 @@ function saveActiveDraft(): void {
     return;
   }
   if (editorTarget === 'world') {
-    if (text === currentSavedWorldSource()) draftWorldSource = null;
-    else draftWorldSource = text;
+    if (text === currentSavedWorldSource()) draftWorldSources.delete(selectedWorld.id);
+    else draftWorldSources.set(selectedWorld.id, text);
     return;
   }
   const entry = activeEditedEntry();
@@ -438,8 +491,9 @@ function updateSidebarChrome(): void {
   tabWorldBtn.className = 'ed-tab' + (editorTarget === 'world' ? ' active-world' : '');
   tabWorldBtn.innerHTML =
     `<span class="ed-tab-chip world">MAP</span>` +
-    `<span class="ed-tab-name">World</span>` +
+    `<span class="ed-tab-name">${escapeHtml(selectedWorld.shortName)}</span>` +
     (hasAnyWorldChange() ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+  renderMapSwitch();
 
   tabConsoleBtn.hidden = screenMode !== 'fight';
   tabConsoleBtn.className = 'ed-tab' + (editorTarget === 'repl' ? ' active-repl' : '');
@@ -456,6 +510,11 @@ function updateSidebarChrome(): void {
 
   const entry = activeEditedEntry();
   const changed = isWorld ? hasAnyWorldChange() : entry ? hasAnyChangeFor(entry) : false;
+  copyReadmeBtn.title = isWorld
+    ? `Copy LLM-ready SCL 3D world guide targeting :${selectedWorld.id}`
+    : entry
+      ? `Copy LLM-ready SCL character guide targeting :${entry.id}`
+      : 'Copy LLM-ready SCL character authoring guide';
   resetSclBtn.hidden = isRepl;
   resetSclBtn.disabled = !changed;
   resetSclBtn.className = 'sm-btn' + (changed ? ' modified' : '');
@@ -497,18 +556,20 @@ function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void 
   }
 
   if (editorTarget === 'world') {
-    const code = draftWorldSource ?? currentSavedWorldSource();
+    const draft = draftWorldSources.get(selectedWorld.id);
+    const saved = currentSavedWorldSource();
+    const code = draft ?? saved;
     editor.setValue(code, opts);
-    if (draftWorldSource !== null && draftWorldSource !== currentSavedWorldSource()) {
+    if (draft !== undefined && draft !== saved) {
       evaluateCurrentBuffer(code, 'live');
-    } else if (editedWorldSource !== null) {
-      setEditorStatus('ok', `Live • ${world.activeWorld?.name ?? DEFAULT_WORLD_PRESET.name} (modified)`);
+    } else if (editedWorldSources.has(selectedWorld.id)) {
+      setEditorStatus('ok', `Live • ${world.activeWorld?.name ?? selectedWorld.name} (modified)`);
     } else {
       const blocks = world.activeWorld?.blocks.length ?? 0;
       setEditorStatus(
         'ok',
         livePreviewEnabled
-          ? `Live • ${DEFAULT_WORLD_PRESET.name} (${blocks} blocks)`
+          ? `Live • ${selectedWorld.name} (${blocks} blocks)`
           : 'Manual • press ⌘↵ to apply',
       );
     }
@@ -600,7 +661,8 @@ function handleEditorInput(code: string): void {
     return;
   }
   if (editorTarget === 'world') {
-    draftWorldSource = code === currentSavedWorldSource() ? null : code;
+    if (code === currentSavedWorldSource()) draftWorldSources.delete(selectedWorld.id);
+    else draftWorldSources.set(selectedWorld.id, code);
     updateSidebarChrome();
     if (!livePreviewEnabled) {
       setEditorStatus('pending', 'Unsaved world edits — press ⌘↵ to apply');
@@ -665,7 +727,7 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
 
   if (editorTarget === 'world') {
     if (screenMode === 'select') world.drainEvents();
-    const res = world.evalScript(source, `${DEFAULT_WORLD_PRESET.id}.scl`);
+    const res = world.evalScript(source, `${selectedWorld.id}.scl`);
     const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
     if (!res.ok) {
       editor.setErrorLine(res.error.span?.line ?? null);
@@ -681,8 +743,9 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
     editor.setErrorLine(null);
     world.drainEvents();
     const def = defaultWorldSource();
-    editedWorldSource = source === def ? null : source;
-    draftWorldSource = null;
+    if (source === def) editedWorldSources.delete(selectedWorld.id);
+    else editedWorldSources.set(selectedWorld.id, source);
+    draftWorldSources.delete(selectedWorld.id);
     updateSidebarChrome();
     const blocks = world.activeWorld?.blocks.length ?? 0;
     const cols = world.activeWorld?.colliders.length ?? 0;
@@ -773,14 +836,15 @@ function resetCurrentFighter(): void {
   if (editorTarget === 'world') {
     cancelLiveDebounce();
     const def = defaultWorldSource();
-    editedWorldSource = null;
-    draftWorldSource = null;
-    world.evalScript(def, `${DEFAULT_WORLD_PRESET.id}.scl`);
+    editedWorldSources.delete(selectedWorld.id);
+    draftWorldSources.delete(selectedWorld.id);
+    world.evalScript(def, `${selectedWorld.id}.scl`);
+    world.setActiveWorld(selectedWorld.id);
     world.drainEvents();
     editor.setErrorLine(null);
     editor.setValue(def, { resetScroll: false });
     updateSidebarChrome();
-    setEditorStatus('ok', `Restored default ${DEFAULT_WORLD_PRESET.name}`);
+    setEditorStatus('ok', `Restored default ${selectedWorld.name}`);
     return;
   }
   const entry = activeEditedEntry();
@@ -1141,6 +1205,12 @@ slotP2El.addEventListener('click', () => {
 });
 mode1pBtn.addEventListener('click', () => { aiVsAi = false; updateSidebarChrome(); renderRosterUi(); });
 modeAiBtn.addEventListener('click', () => { aiVsAi = true; updateSidebarChrome(); renderRosterUi(); });
+mapSwitchEl.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.map-btn');
+  const id = btn?.dataset.mapId;
+  const preset = findWorldPreset(id);
+  if (preset) selectWorldMap(preset);
+});
 fightBtn.addEventListener('click', () => startMatch());
 randomBtn.addEventListener('click', () => {
   if (editorOpen) saveActiveDraft();
@@ -1201,6 +1271,64 @@ previewViewBtn.addEventListener('click', () => {
   if (editorFocusSolo) resetPreviewOrbit();
   updateSidebarChrome();
   spawnPreviewStage();
+});
+
+let copyFeedbackTimer: number | null = null;
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy fallback
+    }
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.top = '-9999px';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    ok = false;
+  }
+  document.body.removeChild(ta);
+  return ok;
+}
+
+copyReadmeBtn.addEventListener('click', () => {
+  const isWorld = editorTarget === 'world';
+  const entry = activeEditedEntry();
+  const markdown = isWorld
+    ? buildWorldReadme({ targetId: selectedWorld.id, targetName: selectedWorld.name })
+    : entry
+      ? buildFighterReadme({ targetId: entry.id, targetName: getLiveEntryView(entry).name })
+      : buildFighterReadme();
+  const targetLabel = isWorld ? `:${selectedWorld.id}` : entry ? `:${entry.id}` : 'SCL character';
+  const kb = (markdown.length / 1024).toFixed(1);
+
+  void copyTextToClipboard(markdown).then((ok) => {
+    if (copyFeedbackTimer !== null) window.clearTimeout(copyFeedbackTimer);
+    if (ok) {
+      copyReadmeBtn.classList.add('copied');
+      copyReadmeLabelEl.textContent = 'Copied!';
+      setEditorStatus('ok', `Copied README for ${targetLabel} (${kb} KB)`);
+    } else {
+      copyReadmeLabelEl.textContent = 'Copy failed';
+      setEditorStatus('warn', 'Clipboard blocked by browser — try copying manually');
+    }
+    copyFeedbackTimer = window.setTimeout(() => {
+      copyFeedbackTimer = null;
+      copyReadmeBtn.classList.remove('copied');
+      copyReadmeLabelEl.textContent = 'Copy README';
+    }, 1800);
+  });
 });
 
 resetSclBtn.addEventListener('click', () => {

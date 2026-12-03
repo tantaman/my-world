@@ -43,7 +43,7 @@
     /* ── Street Fighter Character Select Overlay ──────────────────────── */
     #select-top {
       position: absolute; top: 12px; left: 12px; right: 12px;
-      display: flex; align-items: center; justify-content: center; gap: 10px;
+      display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
       pointer-events: none; z-index: 8;
     }
     #select-top > * { pointer-events: auto; }
@@ -78,6 +78,37 @@
     #select-edit-btn .code-glyph {
       font: 900 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--accent);
+    }
+
+    .map-switch {
+      display: inline-flex; align-items: center; gap: 2px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 3px solid var(--ink);
+      border-radius: 999px;
+      padding: 3px;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+    .map-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 0; border-radius: 999px;
+      padding: 4px 11px;
+      background: transparent;
+      color: var(--muted);
+      font: 900 11.5px/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.01em;
+      cursor: pointer; white-space: nowrap;
+      transition: background 0.1s, color 0.1s;
+    }
+    .map-btn:hover { color: var(--ink); background: #edf2f7; }
+    .map-btn.active { background: var(--ink); color: #fff; }
+    .map-dot {
+      width: 8px; height: 8px; border-radius: 999px;
+      border: 1.5px solid var(--ink); flex-shrink: 0;
+    }
+    .map-btn.active .map-dot { border-color: rgba(255, 255, 255, 0.85); }
+    .map-mod {
+      width: 5px; height: 5px; border-radius: 999px;
+      background: #f59e0b; flex-shrink: 0;
     }
 
     #preview-orbit-hint {
@@ -746,18 +777,19 @@
 
     #sidebar-toolbar {
       flex: 0 0 auto;
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      padding: 6px 10px;
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+      padding: 6px 8px;
       background: #fff;
       border-bottom: 2px solid var(--ink);
       flex-wrap: wrap;
     }
-    .tb-group { display: flex; align-items: center; gap: 5px; }
+    .tb-group { display: flex; align-items: center; gap: 4px; }
     .sm-btn {
-      font: 800 11px/1 ui-sans-serif, system-ui, sans-serif;
+      font: 800 10.5px/1 ui-sans-serif, system-ui, sans-serif;
       background: #eef2fa; color: var(--ink); border: 1.5px solid var(--ink);
-      border-radius: 7px; padding: 5px 8.5px; cursor: pointer;
+      border-radius: 7px; padding: 5px 7px; cursor: pointer;
       display: inline-flex; align-items: center; gap: 4px;
+      white-space: nowrap;
     }
     .sm-btn:hover:not(:disabled) { background: #e1e8f5; }
     .sm-btn:disabled { opacity: 0.42; cursor: default; }
@@ -767,6 +799,8 @@
     #live-toggle-btn.on { background: #dcfce7; color: #166534; border-color: #16a34a; }
     #live-toggle-btn.on .live-dot { background: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22); }
     #preview-view-btn.vs { background: #fff4e8; color: var(--accent-dark); border-color: var(--accent-dark); }
+    #copy-readme-btn svg { width: 12px; height: 12px; flex-shrink: 0; }
+    #copy-readme-btn.copied { background: #dcfce7; color: #166534; border-color: #16a34a; }
     #reset-scl-btn.modified { background: #fef3c7; border-color: #b45309; color: #78350f; }
     #run-btn {
       font: 900 11.5px/1 ui-sans-serif, system-ui, sans-serif;
@@ -928,7 +962,8 @@
           <span>self-create</span>
           <span class="title-sub">Player Select</span>
         </div>
-        <button id="select-edit-btn" type="button" title="Open live SCL fighter code editor">
+        <div id="map-switch" class="map-switch" role="group" aria-label="Choose stage map"></div>
+        <button id="select-edit-btn" type="button" title="Open live SCL fighter & map code editor">
           <span class="code-glyph">&lt;/&gt;</span>
           <span>Edit Code</span>
         </button>
@@ -1028,6 +1063,13 @@
           <button id="preview-view-btn" class="sm-btn" type="button" title="Toggle between solo turntable focus and side-by-side VS view">Solo</button>
         </div>
         <div class="tb-group">
+          <button id="copy-readme-btn" class="sm-btn" type="button" title="Copy LLM-ready SCL authoring README">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="5" width="8.5" height="9" rx="1.5"/>
+              <path d="M3.5 11H3a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 3 1h7a1.5 1.5 0 0 1 1.5 1.5V3"/>
+            </svg>
+            <span class="copy-readme-label">Copy README</span>
+          </button>
           <button id="reset-scl-btn" class="sm-btn" type="button" title="Restore original built-in fighter code" disabled>Reset</button>
           <button id="run-btn" type="button">Apply (⌘↵)</button>
         </div>
