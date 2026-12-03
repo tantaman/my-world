@@ -1,4 +1,37 @@
 export { installFormDsl } from './form-dsl.ts';
+export { installBeingDsl } from './being-dsl.ts';
+export type { BeingDslHooks } from './being-dsl.ts';
+export {
+  BlueprintStore,
+  compileAbility,
+  compileBeing,
+  compileProjectile,
+  compileSound,
+} from './being-ir.ts';
+export type {
+  ActionStyle,
+  ActionVerb,
+  BlueprintSnapshot,
+  CompiledAbility,
+  CompiledAbilityStage,
+  CompiledBeing,
+  CompiledBeingStats,
+  CompiledBrain,
+  CompiledBrainState,
+  CompiledBrainTransition,
+  CompiledLocomotion,
+  CompiledProjectile,
+  CompiledRigJoint,
+  CompiledRigPart,
+  CompiledSocket,
+  CompiledSound,
+  CompiledSoundLayer,
+  CompiledWeakpoint,
+  GaitKind,
+  MovePolicy,
+  RigRole,
+  SpringSpec,
+} from './being-ir.ts';
 export {
   DEFAULT_SDF_LIMITS,
   NoiseKind,

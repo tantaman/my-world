@@ -303,12 +303,26 @@ To turn static SDF forms into animated beings or mechanical contraptions, forms 
       (socket :weapon-tip {:at [0 -2.1 0] :dir [0 -1 0]}))))
 ```
 
-- **Why Rigged SDF Parts?** Each `part`'s SDF is meshed once by `src/sim/` (via Surface Nets in a Web Worker) and attached to its joint transform. Moving a limb at 60 FPS is a single matrix update — no per-frame remeshing!
-- **Procedural Gaits**: Tag leg chains with `:role :leg` (and wings with `:role :wing`, tails with `:role :tail`) and choose a built-in engine gait (`:biped`, `:quadruped`, `:hexapod`, `:arachnid`, `:slither`, `:hover`, `:fly`, `:roll`). The simulation automatically drives procedural IK stepping, body bob, banking, and tail follow-through, blended seamlessly with explicit **Poses** during attacks!
+- **Why Rigid Hierarchical SDF Parts?** Each `part`'s SDF is meshed once by `src/sim/` (via Surface Nets) and attached to its joint transform with its own color-tinted comic ink outline. Moving a limb at 60 FPS is a single matrix update — no per-frame remeshing or skinning overhead!
+- **Semantic Rig Roles & 4-Layer Procedural Animation**:
+  Every `(joint ...)` and `(part ...)` can declare a semantic `:role` (`:torso`, `:head`, `:eye`, `:arm-left`, `:arm-right`, `:arm`, `:leg`, `:wing`, `:wheel`, `:tread`, `:antenna`, `:ear`, `:tail`, `:grate`, `:jaw`) plus optional `:side` (`:left` | `:right`), `:phase` (`0..1`), and `:spring` parameters. At 60 FPS, `src/sim/anim.ts` blends four procedural layers automatically so any agent-created creature comes alive without hand-authored keyframes:
+  1. **Idle & Look-At**: rhythmic breathing bob, subtle sway, head tracking toward target.
+  2. **Procedural Locomotion**: driven from velocity & `:locomotion {:gait :biped | :quadruped | :spider | :hover | :tread}` (alternating leg stride, torso waddle/roll, forward lean, turn bank, arm counter-swing, jump stretch & landing squash).
+  3. **Phased Action Choreography**: built-in cartoon motion recipes bound to semantic roles for every Action Verb (`:melee` `:swing`/`:slam`/`:thrust`/`:spin`, `:ranged` `:shoot`/`:lob`/`:volley`/`:cone`, `:aoe`, `:dash`, `:block`, `:use`, `:roar`, `:flinch`, `:stagger`, `:die`), overridable via custom `:poses` with snappy overshoot easing.
+  4. **Secondary Springs & Cartoon Juice**: 2nd-order spring-damper lag on `:ear`, `:antenna`, `:tail`, volume-preserving squash-and-stretch, hitstop (2–4 frames on heavy hits), and brief white cel hit-flash on damage.
+
+### 4.2 World Action Verbs & Player Parity
+
+Every entity in the world — **both the Player and AI beings** — acts through the same two-channel Action Verb system:
+
+- **Locomotion Channel (continuous)**: `idle`, `move` (`:walk` / `:run` / `:strafe`), `face`, `jump` / `leap`, `dash` / `lunge`.
+- **Action Channel (phased `anticipation → active → recovery`, with `:move-policy` `:free` | `:slow` | `:locked`)**: `melee`, `ranged`, `aoe`, `block`, `use`, `pickup` / `drop` / `equip`, `tinker` (`:repair` / `:place` / `:carve`), `summon`, `emote` (`:roar` / `:taunt` / `:say`), plus engine-triggered reactions (`flinch`, `stagger`, `die`).
+
+Player inputs map directly to the same verbs and `:abilities` as AI `:brain` intents, so agents can reskin the player, grant new abilities, or build companions and bosses with identical `.scl` primitives.
 
 ---
 
-### 4.2 Being DSL (`defbeing`)
+### 4.3 Being DSL (`defbeing`)
 
 Defines a reusable living entity blueprint (monster, boss, NPC, wildlife, minion, construct):
 
@@ -383,7 +397,9 @@ Handlers return a vector of **Intents** (or `nil` / `[]`). The simulation valida
 | `[:impulse [vx vy vz]]` | Applies bounded physics impulse (leaps, lunges, knockback) |
 | `[:pose :pose-name & {:blend 0.25}]` | Smoothly blends joint targets to named pose |
 | `[:cast :ability/id & {:target pos}]` | Starts an ability timeline if off cooldown |
+| `[:action :verb & opts]` | Triggers a core world action verb (`:jump`, `:dash`, `:roar`, `:use`, `:block`) |
 | `[:damage/sphere {:at pos :radius r :amount dmg ...}]` | Deals AoE damage/knockback within sphere |
+| `[:damage/cone {:at pos :dir dir :range r :angle deg :amount dmg ...}]` | Deals melee/breath cone damage |
 | `[:projectile/fire :proj/id {:at pos :dir dir :owner id}]` | Fires a projectile blueprint |
 | `[:spawn :being/id {:at pos :tag :minion}]` | Spawns another being (subject to per-owner entity cap!) |
 | `[:fx/emit kind opts]` | Spawns visual effect (`:burst`, `:ring`, `:beam`, `:trail`, `:aura`, `:shake`) |

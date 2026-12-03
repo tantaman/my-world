@@ -1,0 +1,1492 @@
+import {
+  DEFAULT_HANDLER_BUDGET,
+  EMPTY_MAP,
+  NIL,
+  SclError,
+  SclRuntime,
+  SeededRng,
+  asNum,
+  asVec3,
+  fullName,
+  makeBool,
+  makeFloat,
+  makeHandle,
+  makeInt,
+  makeKey,
+  makeList,
+  makeMap,
+  makeStr,
+  makeVec,
+  makeVec3,
+  mapAssoc,
+  mapGet,
+  mapHas,
+  prStr,
+} from '../lang/index.ts';
+import type { EvalResult, MapEntry, MapVal, Val } from '../lang/index.ts';
+import { BlueprintStore, installBeingDsl, installFormDsl } from '../ir/index.ts';
+import type { CompiledAbility, CompiledBeing, CompiledProjectile } from '../ir/index.ts';
+import { createAnimState, stepAnimation, triggerHitFlash, triggerSquash } from './anim.ts';
+import type { ActiveActionAnim, AnimState } from './anim.ts';
+
+export const SIM_DT = 1 / 60;
+const GRAVITY = -22.0;
+
+export interface ActiveAbilityState {
+  readonly ability: CompiledAbility;
+  stageIdx: number;
+  stageTime: number;
+  targetPos: [number, number, number] | null;
+  invulnerable: boolean;
+}
+
+export interface Entity {
+  readonly id: number;
+  blueprintId: string;
+  blueprint: CompiledBeing;
+  name: string;
+  tags: Set<string>;
+  faction: 'player' | 'enemy' | 'neutral';
+
+  // Transform & Physics
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  yaw: number; // radians; local +Z is forward
+  grounded: boolean;
+
+  // Combat & Stats
+  hp: number;
+  maxHp: number;
+  poise: number;
+  maxPoise: number;
+  speedMult: number;
+  speedBuffTimer: number;
+  alive: boolean;
+  deathTime: number;
+  staggerTimer: number;
+  poiseRegenDelay: number;
+
+  // Locomotion & Action Channels
+  moveDirX: number;
+  moveDirZ: number;
+  moveSpeedFactor: number;
+  faceTargetPos: [number, number, number] | null;
+  activeAbility: ActiveAbilityState | null;
+  cooldowns: Map<string, number>;
+  manualPose: string | null;
+
+  // AI Brain State
+  blackboard: MapVal;
+  fsmState: string;
+  fsmStateTime: number;
+  aiAccum: number;
+  targetId: number | null;
+
+  // Speech & Visual Animation State
+  speech: { text: string; timer: number } | null;
+  anim: AnimState;
+}
+
+export interface ProjectileEntity {
+  readonly id: number;
+  readonly blueprintId: string;
+  readonly blueprint: CompiledProjectile;
+  readonly ownerId: number;
+  readonly faction: 'player' | 'enemy' | 'neutral';
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  age: number;
+  alive: boolean;
+}
+
+export interface PlayerInput {
+  readonly moveX: number;
+  readonly moveZ: number;
+  readonly sprint: boolean;
+  readonly aimYaw: number | null;
+  readonly jump: boolean;
+  readonly dash: boolean;
+  readonly primary: boolean;
+  readonly secondary: boolean;
+  readonly use: boolean;
+}
+
+export const EMPTY_PLAYER_INPUT: PlayerInput = Object.freeze({
+  moveX: 0,
+  moveZ: 0,
+  sprint: false,
+  aimYaw: null,
+  jump: false,
+  dash: false,
+  primary: false,
+  secondary: false,
+  use: false,
+});
+
+export type WorldEvent =
+  | {
+      readonly kind: 'telegraph-ring';
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly radius: number; readonly duration: number;
+      readonly color: readonly [number, number, number];
+    }
+  | {
+      readonly kind: 'shockwave';
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly radius: number;
+      readonly color: readonly [number, number, number];
+    }
+  | {
+      readonly kind: 'burst';
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly count: number;
+      readonly color: readonly [number, number, number];
+    }
+  | {
+      readonly kind: 'smoke';
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly count: number;
+    }
+  | {
+      readonly kind: 'shake';
+      readonly intensity: number;
+      readonly duration: number;
+    }
+  | {
+      readonly kind: 'damage-number';
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly amount: number;
+      readonly crit: boolean;
+    }
+  | {
+      readonly kind: 'sound';
+      readonly soundId: string;
+      readonly x: number; readonly y: number; readonly z: number;
+      readonly pitch: number;
+      readonly gain: number;
+    }
+  | {
+      readonly kind: 'blueprint-updated';
+      readonly blueprintKind: 'being' | 'ability' | 'projectile' | 'sound';
+      readonly id: string;
+    };
+
+function wrapAngle(a: number): number {
+  let d = a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function clamp(x: number, lo: number, hi: number): number {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+const MAX_ENTITIES = 64;
+const MAX_PROJECTILES = 128;
+
+export class GameWorld {
+  readonly runtime: SclRuntime;
+  readonly blueprints: BlueprintStore;
+  readonly entities = new Map<number, Entity>();
+  readonly projectiles = new Map<number, ProjectileEntity>();
+  readonly seed: number;
+  readonly arenaRadius: number;
+
+  playerId: number | null = null;
+  tick = 0;
+  hitstopTicks = 0;
+  warnings: string[] = [];
+
+  private nextEntityId = 1;
+  private nextProjId = 1;
+  private pendingEvents: WorldEvent[] = [];
+  private readonly rng: SeededRng;
+
+  constructor(opts: { seed?: number; arenaRadius?: number } = {}) {
+    this.seed = opts.seed ?? 2026;
+    this.arenaRadius = opts.arenaRadius ?? 15.0;
+    this.rng = new SeededRng(this.seed);
+    this.blueprints = new BlueprintStore();
+    this.runtime = new SclRuntime({ seed: this.seed });
+
+    installFormDsl(this.runtime);
+    installBeingDsl(this.runtime, {
+      store: this.blueprints,
+      onDefine: (blueprintKind, id) => {
+        this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind, id });
+      },
+    });
+    this.installWorldBuiltins();
+  }
+
+  get time(): number {
+    return this.tick * SIM_DT;
+  }
+
+  drainEvents(): WorldEvent[] {
+    if (this.pendingEvents.length === 0) return [];
+    const out = this.pendingEvents;
+    this.pendingEvents = [];
+    return out;
+  }
+
+  /** Evaluates an SCL script transactionally (rolls back namespaces & blueprints on error). */
+  evalScript(source: string, file = '<eval>'): EvalResult {
+    const bpSnap = this.blueprints.snapshot();
+    const res = this.runtime.eval(source, { file, transactional: true });
+    if (!res.ok) {
+      this.blueprints.restore(bpSnap);
+    }
+    return res;
+  }
+
+  getPlayer(): Entity | null {
+    if (this.playerId === null) return null;
+    return this.entities.get(this.playerId) ?? null;
+  }
+
+  spawnBeing(
+    blueprintId: string,
+    opts: {
+      at?: readonly [number, number, number];
+      yawDeg?: number;
+      tag?: string;
+      isPlayer?: boolean;
+    } = {},
+  ): Entity {
+    if (this.entities.size >= MAX_ENTITIES) {
+      throw new SclError({
+        code: 'err/domain',
+        message: `Maximum entity cap (${MAX_ENTITIES}) reached`,
+      });
+    }
+    const bp = this.blueprints.beings.get(blueprintId);
+    if (!bp) {
+      throw new SclError({
+        code: 'err/domain',
+        message: `Unknown being blueprint :${blueprintId}`,
+        hint: `Define it first with (defbeing :${blueprintId} {...}).`,
+      });
+    }
+
+    const id = this.nextEntityId++;
+    const at = opts.at ?? [0, 0, 0];
+    const yaw = ((opts.yawDeg ?? 0) * Math.PI) / 180;
+    const tags = new Set<string>(bp.tags);
+    if (opts.tag) tags.add(opts.tag);
+    if (opts.isPlayer) tags.add('player');
+
+    const entity: Entity = {
+      id,
+      blueprintId,
+      blueprint: bp,
+      name: bp.name,
+      tags,
+      faction: opts.isPlayer ? 'player' : bp.stats.faction,
+      x: at[0], y: Math.max(0, at[1]), z: at[2],
+      vx: 0, vy: 0, vz: 0,
+      yaw,
+      grounded: at[1] <= 0.01,
+      hp: bp.stats.hp,
+      maxHp: bp.stats.hp,
+      poise: bp.stats.poise,
+      maxPoise: bp.stats.poise,
+      speedMult: 1.0,
+      speedBuffTimer: 0,
+      alive: true,
+      deathTime: 0,
+      staggerTimer: 0,
+      poiseRegenDelay: 0,
+      moveDirX: 0,
+      moveDirZ: 0,
+      moveSpeedFactor: 1.0,
+      faceTargetPos: null,
+      activeAbility: null,
+      cooldowns: new Map(),
+      manualPose: null,
+      blackboard: bp.initialState,
+      fsmState: bp.brain?.initial ?? 'idle',
+      fsmStateTime: 0,
+      aiAccum: 0,
+      targetId: null,
+      speech: null,
+      anim: createAnimState(),
+    };
+
+    this.entities.set(id, entity);
+    if (opts.isPlayer) {
+      this.playerId = id;
+    }
+
+    // Run :on :spawn and initial state :enter handlers if present
+    if (bp.brain) {
+      const onSpawn = bp.brain.on.get('spawn');
+      if (onSpawn) this.runHandler(entity, onSpawn, { kind: 'spawn' });
+      const initSt = bp.brain.states.get(entity.fsmState);
+      if (initSt?.enter) this.runHandler(entity, initSt.enter, null);
+    }
+
+    return entity;
+  }
+
+  hotReloadBlueprint(blueprintId: string): number {
+    const bp = this.blueprints.beings.get(blueprintId);
+    if (!bp) return 0;
+    let updated = 0;
+    for (const ent of this.entities.values()) {
+      if (ent.blueprintId !== blueprintId) continue;
+      const ratio = ent.maxHp > 0 ? ent.hp / ent.maxHp : 1;
+      ent.blueprint = bp;
+      ent.name = bp.name;
+      ent.maxHp = bp.stats.hp;
+      ent.hp = Math.max(1, Math.round(bp.stats.hp * ratio));
+      ent.maxPoise = bp.stats.poise;
+      ent.poise = Math.min(ent.poise, bp.stats.poise);
+      updated++;
+    }
+    return updated;
+  }
+
+  /** Applies player controls through the exact same Action Verb / Locomotion pipeline as AI. */
+  applyPlayerInput(input: PlayerInput): void {
+    const player = this.getPlayer();
+    if (!player || !player.alive || player.staggerTimer > 0) return;
+
+    const len = Math.hypot(input.moveX, input.moveZ);
+    if (len > 0.01) {
+      player.moveDirX = input.moveX / len;
+      player.moveDirZ = input.moveZ / len;
+      player.moveSpeedFactor = input.sprint ? player.blueprint.stats.runMult : 1.0;
+    } else {
+      player.moveDirX = 0;
+      player.moveDirZ = 0;
+      player.moveSpeedFactor = 0;
+    }
+
+    if (input.jump) {
+      this.triggerJump(player);
+    }
+
+    const forwardPos: [number, number, number] = [
+      player.x + Math.sin(input.aimYaw ?? player.yaw) * 6,
+      player.y + 0.9,
+      player.z + Math.cos(input.aimYaw ?? player.yaw) * 6,
+    ];
+
+    if (input.dash) {
+      const dashAbility = this.findAbilityByVerb(player, 'dash');
+      if (dashAbility) {
+        this.startAbility(player, dashAbility, forwardPos);
+      } else {
+        this.triggerDash(player);
+      }
+    } else if (input.primary && player.blueprint.abilities.length > 0) {
+      if (input.aimYaw !== null) player.yaw = input.aimYaw;
+      this.startAbility(player, player.blueprint.abilities[0], forwardPos);
+    } else if (input.secondary && player.blueprint.abilities.length > 1) {
+      if (input.aimYaw !== null) player.yaw = input.aimYaw;
+      this.startAbility(player, player.blueprint.abilities[1], forwardPos);
+    } else if (input.use) {
+      const useAb = this.findAbilityByVerb(player, 'use') ?? this.findAbilityByVerb(player, 'emote');
+      if (useAb) {
+        this.startAbility(player, useAb, forwardPos);
+      }
+    }
+  }
+
+  private findAbilityByVerb(ent: Entity, verb: string): string | null {
+    for (const id of ent.blueprint.abilities) {
+      const ab = this.blueprints.abilities.get(id);
+      if (ab && ab.verb === verb) return id;
+    }
+    return null;
+  }
+
+  /** Advances the deterministic world simulation by exactly one 60Hz tick. */
+  step(playerInput: PlayerInput = EMPTY_PLAYER_INPUT): void {
+    this.tick++;
+
+    // Brief hitstop freezes physics/actions for tactile impact juice while keeping hit-flash alive
+    if (this.hitstopTicks > 0) {
+      this.hitstopTicks--;
+      for (const ent of this.entities.values()) {
+        if (ent.anim.hitFlash > 0) ent.anim.hitFlash = Math.max(0, ent.anim.hitFlash - SIM_DT);
+      }
+      return;
+    }
+
+    this.applyPlayerInput(playerInput);
+
+    // 1. Update timers, cooldowns, AI brains, and active ability stages
+    for (const ent of this.entities.values()) {
+      this.stepEntityLogic(ent);
+    }
+
+    // 2. Integrate physics, gravity, arena containment, and entity separation
+    this.stepPhysics();
+
+    // 3. Step projectiles & check collisions
+    this.stepProjectiles();
+
+    // 4. Advance 4-layer procedural animation for every entity
+    for (const ent of this.entities.values()) {
+      let lookYawOffset = 0;
+      const target = ent.targetId !== null ? this.entities.get(ent.targetId) : null;
+      if (target && target.alive) {
+        const desiredYaw = Math.atan2(target.x - ent.x, target.z - ent.z);
+        lookYawOffset = wrapAngle(desiredYaw - ent.yaw);
+      }
+      const activeAction: ActiveActionAnim | null = ent.activeAbility
+        ? (() => {
+            const st = ent.activeAbility.ability.stages[ent.activeAbility.stageIdx];
+            return {
+              verb: ent.activeAbility.ability.verb,
+              style: ent.activeAbility.ability.style,
+              stageKind: st.kind,
+              stageProgress: clamp(ent.activeAbility.stageTime / Math.max(0.01, st.duration), 0, 1),
+              poseName: st.pose,
+            };
+          })()
+        : null;
+
+      stepAnimation(ent.anim, {
+        dt: SIM_DT,
+        being: ent.blueprint,
+        velX: ent.vx,
+        velY: ent.vy,
+        velZ: ent.vz,
+        yaw: ent.yaw,
+        grounded: ent.grounded,
+        alive: ent.alive,
+        deathTime: ent.deathTime,
+        staggered: ent.staggerTimer > 0,
+        lookYawOffset,
+        activeAction,
+        manualPose: ent.manualPose,
+      });
+    }
+  }
+
+  private stepEntityLogic(ent: Entity): void {
+    if (ent.speech) {
+      ent.speech.timer -= SIM_DT;
+      if (ent.speech.timer <= 0) ent.speech = null;
+    }
+
+    if (!ent.alive) {
+      ent.deathTime += SIM_DT;
+      ent.moveDirX = 0;
+      ent.moveDirZ = 0;
+      return;
+    }
+
+    // Cooldowns & buffs
+    for (const [k, v] of ent.cooldowns) {
+      const next = v - SIM_DT;
+      if (next <= 0) ent.cooldowns.delete(k);
+      else ent.cooldowns.set(k, next);
+    }
+
+    if (ent.speedBuffTimer > 0) {
+      ent.speedBuffTimer -= SIM_DT;
+      if (ent.speedBuffTimer <= 0) ent.speedMult = 1.0;
+    }
+
+    if (ent.poiseRegenDelay > 0) {
+      ent.poiseRegenDelay -= SIM_DT;
+    } else if (ent.poise < ent.maxPoise && ent.staggerTimer <= 0) {
+      ent.poise = Math.min(ent.maxPoise, ent.poise + ent.maxPoise * 0.15 * SIM_DT);
+    }
+
+    if (ent.staggerTimer > 0) {
+      ent.staggerTimer -= SIM_DT;
+      ent.moveDirX = 0;
+      ent.moveDirZ = 0;
+      ent.activeAbility = null;
+      return;
+    }
+
+    // Active phased ability execution
+    if (ent.activeAbility) {
+      const active = ent.activeAbility;
+      active.stageTime += SIM_DT;
+      const curStage = active.ability.stages[active.stageIdx];
+      if (active.stageTime >= curStage.duration) {
+        active.stageIdx++;
+        active.stageTime = 0;
+        if (active.stageIdx >= active.ability.stages.length) {
+          ent.activeAbility = null;
+        } else {
+          this.enterAbilityStage(ent, active);
+        }
+      }
+    }
+
+    // AI Brain (skip for player-controlled entity)
+    if (ent.id !== this.playerId && ent.blueprint.brain) {
+      const brain = ent.blueprint.brain;
+      ent.fsmStateTime += SIM_DT;
+      ent.aiAccum += SIM_DT;
+      const interval = 1 / brain.tickRate;
+      if (ent.aiAccum >= interval) {
+        ent.aiAccum -= interval;
+        this.stepEntityBrain(ent);
+      }
+    }
+  }
+
+  private findNearestHostile(ent: Entity): Entity | null {
+    const rangeSq = ent.blueprint.senses.aggroRadius * ent.blueprint.senses.aggroRadius;
+    let best: Entity | null = null;
+    let bestDistSq = rangeSq;
+    for (const other of this.entities.values()) {
+      if (other.id === ent.id || !other.alive) continue;
+      if (other.faction === ent.faction || other.faction === 'neutral') continue;
+      const dx = other.x - ent.x;
+      const dz = other.z - ent.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq <= bestDistSq) {
+        bestDistSq = dSq;
+        best = other;
+      }
+    }
+    return best;
+  }
+
+  private stepEntityBrain(ent: Entity): void {
+    const brain = ent.blueprint.brain;
+    if (!brain) return;
+
+    const target = this.findNearestHostile(ent);
+    ent.targetId = target ? target.id : null;
+
+    const state = brain.states.get(ent.fsmState);
+    if (!state) return;
+
+    // 1. Evaluate transitions in order
+    for (const tr of state.transitions) {
+      const res = this.invokeBeingFn(ent, tr.when, null);
+      if (res && !(res.tag === 'nil' || (res.tag === 'bool' && !res.value))) {
+        this.transitionFsm(ent, tr.to);
+        return;
+      }
+    }
+
+    // 2. Run state's :tick handler if not locked in a non-interruptible ability
+    if (state.tick && !ent.activeAbility) {
+      this.runHandler(ent, state.tick, null);
+    }
+  }
+
+  private transitionFsm(ent: Entity, nextStateName: string): void {
+    const brain = ent.blueprint.brain;
+    if (!brain || ent.fsmState === nextStateName) return;
+    const prev = brain.states.get(ent.fsmState);
+    if (prev?.exit) this.runHandler(ent, prev.exit, null);
+    ent.fsmState = nextStateName;
+    ent.fsmStateTime = 0;
+    const next = brain.states.get(nextStateName);
+    if (next?.enter) this.runHandler(ent, next.enter, null);
+  }
+
+  private startAbility(ent: Entity, abilityId: string, targetPos: [number, number, number] | null): boolean {
+    if (!ent.alive || ent.staggerTimer > 0) return false;
+    if (ent.activeAbility && !ent.activeAbility.ability.interruptible) return false;
+    if (ent.activeAbility && ent.activeAbility.ability.id === abilityId) return false;
+    if ((ent.cooldowns.get(abilityId) ?? 0) > 0) return false;
+
+    const ability = this.blueprints.abilities.get(abilityId);
+    if (!ability) return false;
+
+    ent.cooldowns.set(abilityId, ability.cooldown);
+    const active: ActiveAbilityState = {
+      ability,
+      stageIdx: 0,
+      stageTime: 0,
+      targetPos,
+      invulnerable: ability.verb === 'dash' && ability.style === 'dodge',
+    };
+    ent.activeAbility = active;
+    if (targetPos) {
+      ent.faceTargetPos = targetPos;
+    }
+    this.enterAbilityStage(ent, active);
+    return true;
+  }
+
+  private enterAbilityStage(ent: Entity, active: ActiveAbilityState): void {
+    const stage = active.ability.stages[active.stageIdx];
+    if (!stage) return;
+
+    // Built-in cartoon juice on active impact stages
+    if (stage.kind === 'active') {
+      if (active.ability.verb === 'melee' && active.ability.style === 'slam') {
+        triggerSquash(ent.anim, 0.76, -2.5);
+      } else if (active.ability.verb === 'dash') {
+        const dashSpeed = ent.blueprint.stats.speed * 2.9;
+        const dirX = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirX : Math.sin(ent.yaw);
+        const dirZ = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirZ : Math.cos(ent.yaw);
+        ent.vx = dirX * dashSpeed;
+        ent.vz = dirZ * dashSpeed;
+        triggerSquash(ent.anim, 1.18, 1.8);
+        this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: ent.y + 0.3, z: ent.z, count: 4 });
+      } else if (active.ability.verb === 'emote' && active.ability.style === 'roar') {
+        triggerSquash(ent.anim, 1.18, 2.0);
+      }
+    }
+
+    if (stage.onStart) {
+      this.runHandler(ent, stage.onStart, { kind: 'stage-start', stage: stage.name });
+    }
+  }
+
+  private triggerJump(ent: Entity): void {
+    if (!ent.grounded || !ent.alive) return;
+    ent.vy = ent.blueprint.stats.jumpSpeed;
+    ent.grounded = false;
+    triggerSquash(ent.anim, 1.24, 2.2);
+    this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: ent.y + 0.1, z: ent.z, count: 4 });
+  }
+
+  private triggerDash(ent: Entity): void {
+    if (!ent.alive) return;
+    if ((ent.cooldowns.get('_dash') ?? 0) > 0) return;
+    ent.cooldowns.set('_dash', 1.1);
+    const dirX = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirX : Math.sin(ent.yaw);
+    const dirZ = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirZ : Math.cos(ent.yaw);
+    ent.vx = dirX * ent.blueprint.stats.speed * 2.8;
+    ent.vz = dirZ * ent.blueprint.stats.speed * 2.8;
+    triggerSquash(ent.anim, 1.16, 1.5);
+    this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: ent.y + 0.25, z: ent.z, count: 5 });
+  }
+
+  // ── Pure-Intent Handler Execution ──────────────────────────────────────
+
+  private buildEntitySnapshot(ent: Entity): MapVal {
+    const cdPairs: MapEntry[] = [];
+    for (const [k, v] of ent.cooldowns) {
+      const parts = k.includes('/') ? k.split('/') : [null, k];
+      cdPairs.push([makeKey(parts[1] as string, parts[0] as string | null), makeFloat(v)]);
+    }
+    return makeMap([
+      [makeKey('id'), makeHandle('entity', ent.id)],
+      [makeKey('name'), makeStr(ent.name)],
+      [makeKey('pos'), makeVec3(ent.x, ent.y, ent.z)],
+      [makeKey('vel'), makeVec3(ent.vx, ent.vy, ent.vz)],
+      [makeKey('yaw'), makeFloat((ent.yaw * 180) / Math.PI)],
+      [makeKey('hp'), makeFloat(ent.hp)],
+      [makeKey('max-hp'), makeFloat(ent.maxHp)],
+      [makeKey('hp-ratio'), makeFloat(ent.maxHp > 0 ? ent.hp / ent.maxHp : 0)],
+      [makeKey('poise'), makeFloat(ent.poise)],
+      [makeKey('alive?'), makeBool(ent.alive)],
+      [makeKey('state-name'), makeKey(ent.fsmState)],
+      [makeKey('state-time'), makeFloat(ent.fsmStateTime)],
+      [makeKey('casting?'), makeBool(ent.activeAbility !== null)],
+      [makeKey('cooldowns'), makeMap(cdPairs)],
+    ]);
+  }
+
+  private buildHandlerCtx(ent: Entity, eventInfo: Record<string, unknown> | null): MapVal {
+    const target = ent.targetId !== null ? this.entities.get(ent.targetId) : null;
+    let targetVal: Val = NIL;
+    if (target && target.alive) {
+      const dx = target.x - ent.x;
+      const dy = target.y - ent.y;
+      const dz = target.z - ent.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const ang = (wrapAngle(Math.atan2(dx, dz) - ent.yaw) * 180) / Math.PI;
+      targetVal = makeMap([
+        [makeKey('id'), makeHandle('entity', target.id)],
+        [makeKey('pos'), makeVec3(target.x, target.y, target.z)],
+        [makeKey('dist'), makeFloat(dist)],
+        [makeKey('angle'), makeFloat(ang)],
+        [makeKey('hp-ratio'), makeFloat(target.maxHp > 0 ? target.hp / target.maxHp : 0)],
+        [makeKey('visible?'), makeBool(true)],
+      ]);
+    } else if (ent.activeAbility?.targetPos) {
+      const tp = ent.activeAbility.targetPos;
+      targetVal = makeMap([
+        [makeKey('pos'), makeVec3(tp[0], tp[1], tp[2])],
+        [makeKey('dist'), makeFloat(Math.hypot(tp[0] - ent.x, tp[1] - ent.y, tp[2] - ent.z))],
+      ]);
+    }
+
+    let eventVal: Val = NIL;
+    if (eventInfo) {
+      const ep: MapEntry[] = [];
+      for (const [k, v] of Object.entries(eventInfo)) {
+        if (typeof v === 'string') ep.push([makeKey(k), makeKey(v)]);
+        else if (typeof v === 'number') ep.push([makeKey(k), makeFloat(v)]);
+      }
+      eventVal = makeMap(ep);
+    }
+
+    return makeMap([
+      [makeKey('self'), this.buildEntitySnapshot(ent)],
+      [makeKey('state'), ent.blackboard],
+      [makeKey('target'), targetVal],
+      [makeKey('event'), eventVal],
+      [makeKey('tick'), makeInt(this.tick)],
+      [makeKey('dt'), makeFloat(SIM_DT)],
+    ]);
+  }
+
+  private invokeBeingFn(ent: Entity, fn: Val, eventInfo: Record<string, unknown> | null): Val | null {
+    const ctxVal = this.buildHandlerCtx(ent, eventInfo);
+    const callSeed = (this.seed ^ Math.imul(ent.id, 73856093) ^ Math.imul(this.tick, 19349663)) >>> 0;
+    const res = this.runtime.invoke(fn, [ctxVal], {
+      budget: DEFAULT_HANDLER_BUDGET,
+      rngSeed: callSeed,
+    });
+    if (!res.ok) {
+      this.warnings.push(`Entity ${ent.name}#${ent.id} handler error [${res.error.code}]: ${res.error.message}`);
+      return null;
+    }
+    return res.value;
+  }
+
+  private runHandler(ent: Entity, fn: Val, eventInfo: Record<string, unknown> | null): void {
+    const result = this.invokeBeingFn(ent, fn, eventInfo);
+    if (!result || result.tag === 'nil') return;
+    if (result.tag !== 'vec' && result.tag !== 'list') return;
+    for (const intent of result.items) {
+      if (intent.tag === 'vec' || intent.tag === 'list') {
+        this.applyIntent(ent, intent.items);
+      }
+    }
+  }
+
+  private applyIntent(ent: Entity, items: readonly Val[]): void {
+    if (items.length === 0 || items[0].tag !== 'key') return;
+    const op = fullName(items[0]);
+
+    switch (op) {
+      case 'state/assoc': {
+        let cur = ent.blackboard;
+        for (let i = 1; i + 1 < items.length; i += 2) {
+          cur = mapAssoc(cur, items[i], items[i + 1]);
+        }
+        ent.blackboard = cur;
+        return;
+      }
+
+      case 'goto': {
+        if (items[1]?.tag === 'key') {
+          this.transitionFsm(ent, fullName(items[1]));
+        }
+        return;
+      }
+
+      case 'move/toward': {
+        if (items[1]?.tag === 'vec') {
+          const [tx, , tz] = asVec3(items[1], 'move/toward');
+          const dx = tx - ent.x;
+          const dz = tz - ent.z;
+          const dist = Math.hypot(dx, dz);
+          let speed = 1.0;
+          let stopDist = 0.5;
+          for (let i = 2; i + 1 < items.length; i += 2) {
+            if (items[i].tag === 'key') {
+              const k = fullName(items[i] as { tag: 'key'; ns: string | null; name: string });
+              if (k === 'speed') speed = asNum(items[i + 1], ':speed');
+              if (k === 'stop-dist') stopDist = asNum(items[i + 1], ':stop-dist');
+            }
+          }
+          if (dist > stopDist) {
+            ent.moveDirX = dx / dist;
+            ent.moveDirZ = dz / dist;
+            ent.moveSpeedFactor = clamp(speed, 0, 2.0);
+            ent.faceTargetPos = [tx, ent.y, tz];
+          } else {
+            ent.moveDirX = 0;
+            ent.moveDirZ = 0;
+          }
+        }
+        return;
+      }
+
+      case 'move/strafe': {
+        if (items[1]?.tag === 'vec') {
+          const [tx, , tz] = asVec3(items[1], 'move/strafe');
+          const dx = tx - ent.x;
+          const dz = tz - ent.z;
+          const dist = Math.max(0.01, Math.hypot(dx, dz));
+          let dir = 1;
+          let preferred = 6.0;
+          for (let i = 2; i + 1 < items.length; i += 2) {
+            if (items[i].tag === 'key') {
+              const k = fullName(items[i] as { tag: 'key'; ns: string | null; name: string });
+              if (k === 'dir' && items[i + 1].tag === 'key' && fullName(items[i + 1] as { tag: 'key'; ns: string | null; name: string }) === 'left') dir = -1;
+              if (k === 'dist') preferred = asNum(items[i + 1], ':dist');
+            }
+          }
+          // Tangential + gentle radial correction to orbit at preferred distance
+          const rx = dx / dist;
+          const rz = dz / dist;
+          const txDir = -rz * dir;
+          const tzDir = rx * dir;
+          const radPull = clamp((dist - preferred) * 0.25, -0.6, 0.6);
+          const mx = txDir + rx * radPull;
+          const mz = tzDir + rz * radPull;
+          const ml = Math.max(0.01, Math.hypot(mx, mz));
+          ent.moveDirX = mx / ml;
+          ent.moveDirZ = mz / ml;
+          ent.moveSpeedFactor = 0.85;
+          ent.faceTargetPos = [tx, ent.y, tz];
+        }
+        return;
+      }
+
+      case 'move/stop': {
+        ent.moveDirX = 0;
+        ent.moveDirZ = 0;
+        ent.moveSpeedFactor = 0;
+        return;
+      }
+
+      case 'face': {
+        if (items[1]?.tag === 'vec') {
+          ent.faceTargetPos = asVec3(items[1], 'face');
+        }
+        return;
+      }
+
+      case 'impulse': {
+        if (items[1]?.tag === 'vec') {
+          const [ix, iy, iz] = asVec3(items[1], 'impulse');
+          ent.vx += clamp(ix, -25, 25);
+          ent.vy += clamp(iy, -20, 20);
+          ent.vz += clamp(iz, -25, 25);
+          if (iy > 1) ent.grounded = false;
+        }
+        return;
+      }
+
+      case 'pose': {
+        ent.manualPose = items[1]?.tag === 'key' ? fullName(items[1]) : null;
+        return;
+      }
+
+      case 'cast': {
+        if (items[1]?.tag === 'key') {
+          const abId = fullName(items[1]);
+          let targetPos: [number, number, number] | null = null;
+          if (items[2]?.tag === 'map' && mapHas(items[2], makeKey('target'))) {
+            targetPos = asVec3(mapGet(items[2], makeKey('target')), 'cast :target');
+          }
+          this.startAbility(ent, abId, targetPos);
+        }
+        return;
+      }
+
+      case 'action': {
+        if (items[1]?.tag === 'key') {
+          const verb = fullName(items[1]);
+          if (verb === 'jump') this.triggerJump(ent);
+          else if (verb === 'dash') this.triggerDash(ent);
+        }
+        return;
+      }
+
+      case 'damage/sphere': {
+        if (items[1]?.tag === 'map') {
+          const m = items[1];
+          const at = mapHas(m, makeKey('at')) ? asVec3(mapGet(m, makeKey('at')), 'damage/sphere :at') : [ent.x, ent.y + 0.8, ent.z] as [number, number, number];
+          const radius = mapHas(m, makeKey('radius')) ? asNum(mapGet(m, makeKey('radius')), ':radius') : 2.0;
+          const amount = mapHas(m, makeKey('amount')) ? asNum(mapGet(m, makeKey('amount')), ':amount') : 15;
+          const poiseDmg = mapHas(m, makeKey('poise')) ? asNum(mapGet(m, makeKey('poise')), ':poise') : amount * 0.75;
+          const knockback = mapHas(m, makeKey('knockback')) ? asNum(mapGet(m, makeKey('knockback')), ':knockback') : 6;
+          this.applySphereDamage(ent, at, radius, amount, poiseDmg, knockback);
+        }
+        return;
+      }
+
+      case 'damage/cone': {
+        if (items[1]?.tag === 'map') {
+          const m = items[1];
+          const range = mapHas(m, makeKey('range')) ? asNum(mapGet(m, makeKey('range')), ':range') : 3.2;
+          const angleDeg = mapHas(m, makeKey('angle')) ? asNum(mapGet(m, makeKey('angle')), ':angle') : 95;
+          const amount = mapHas(m, makeKey('amount')) ? asNum(mapGet(m, makeKey('amount')), ':amount') : 22;
+          const poiseDmg = mapHas(m, makeKey('poise')) ? asNum(mapGet(m, makeKey('poise')), ':poise') : amount * 0.9;
+          const knockback = mapHas(m, makeKey('knockback')) ? asNum(mapGet(m, makeKey('knockback')), ':knockback') : 7;
+          this.applyConeDamage(ent, range, angleDeg, amount, poiseDmg, knockback);
+        }
+        return;
+      }
+
+      case 'projectile/fire': {
+        if (items[1]?.tag === 'key' && items[2]?.tag === 'map') {
+          const projId = fullName(items[1]);
+          const m = items[2];
+          const at = mapHas(m, makeKey('at'))
+            ? asVec3(mapGet(m, makeKey('at')), 'projectile/fire :at')
+            : [ent.x, ent.y + 1.0, ent.z] as [number, number, number];
+          const dir = mapHas(m, makeKey('dir'))
+            ? asVec3(mapGet(m, makeKey('dir')), 'projectile/fire :dir')
+            : [Math.sin(ent.yaw), 0, Math.cos(ent.yaw)] as [number, number, number];
+          this.spawnProjectile(ent, projId, at, dir);
+        }
+        return;
+      }
+
+      case 'fx/emit': {
+        if (items[1]?.tag === 'key' && items[2]?.tag === 'map') {
+          const kind = fullName(items[1]);
+          const m = items[2];
+          const at = mapHas(m, makeKey('at')) ? asVec3(mapGet(m, makeKey('at')), 'fx :at') : [ent.x, ent.y, ent.z] as [number, number, number];
+          const color = mapHas(m, makeKey('color')) ? asVec3(mapGet(m, makeKey('color')), 'fx :color') : [1.0, 0.55, 0.1] as [number, number, number];
+          if (kind === 'telegraph-ring') {
+            this.pendingEvents.push({
+              kind: 'telegraph-ring',
+              x: at[0], y: 0.03, z: at[2],
+              radius: mapHas(m, makeKey('radius')) ? asNum(mapGet(m, makeKey('radius')), ':radius') : 3.0,
+              duration: mapHas(m, makeKey('duration')) ? asNum(mapGet(m, makeKey('duration')), ':duration') : 0.8,
+              color,
+            });
+          } else if (kind === 'shockwave') {
+            this.pendingEvents.push({
+              kind: 'shockwave',
+              x: at[0], y: 0.08, z: at[2],
+              radius: mapHas(m, makeKey('radius')) ? asNum(mapGet(m, makeKey('radius')), ':radius') : 4.0,
+              color,
+            });
+          } else if (kind === 'burst') {
+            this.pendingEvents.push({
+              kind: 'burst',
+              x: at[0], y: at[1], z: at[2],
+              count: Math.min(24, Math.max(4, Math.round(mapHas(m, makeKey('count')) ? asNum(mapGet(m, makeKey('count')), ':count') : 10))),
+              color,
+            });
+          } else if (kind === 'smoke') {
+            this.pendingEvents.push({
+              kind: 'smoke',
+              x: at[0], y: at[1], z: at[2],
+              count: Math.min(16, Math.max(2, Math.round(mapHas(m, makeKey('count')) ? asNum(mapGet(m, makeKey('count')), ':count') : 6))),
+            });
+          } else if (kind === 'shake') {
+            this.pendingEvents.push({
+              kind: 'shake',
+              intensity: clamp(mapHas(m, makeKey('intensity')) ? asNum(mapGet(m, makeKey('intensity')), ':intensity') : 0.4, 0, 1.5),
+              duration: clamp(mapHas(m, makeKey('duration')) ? asNum(mapGet(m, makeKey('duration')), ':duration') : 0.25, 0.05, 1.0),
+            });
+          }
+        }
+        return;
+      }
+
+      case 'sound/play': {
+        if (items[1]?.tag === 'key') {
+          const soundId = fullName(items[1]);
+          const m = items[2]?.tag === 'map' ? items[2] : EMPTY_MAP;
+          const at = mapHas(m, makeKey('at')) ? asVec3(mapGet(m, makeKey('at')), 'sound :at') : [ent.x, ent.y, ent.z] as [number, number, number];
+          const pitch = mapHas(m, makeKey('pitch')) ? asNum(mapGet(m, makeKey('pitch')), ':pitch') : 1.0;
+          const gain = mapHas(m, makeKey('gain')) ? asNum(mapGet(m, makeKey('gain')), ':gain') : 1.0;
+          this.pendingEvents.push({ kind: 'sound', soundId, x: at[0], y: at[1], z: at[2], pitch, gain });
+        }
+        return;
+      }
+
+      case 'say': {
+        if (items[1]?.tag === 'str') {
+          let dur = 2.8;
+          for (let i = 2; i + 1 < items.length; i += 2) {
+            if (items[i].tag === 'key' && fullName(items[i] as { tag: 'key'; ns: string | null; name: string }) === 'duration') {
+              dur = asNum(items[i + 1], ':duration');
+            }
+          }
+          ent.speech = { text: items[1].value, timer: clamp(dur, 0.5, 8.0) };
+        }
+        return;
+      }
+
+      case 'buff/apply': {
+        if (items[2]?.tag === 'map') {
+          const m = items[2];
+          const mult = mapHas(m, makeKey('mult')) ? asNum(mapGet(m, makeKey('mult')), ':mult') : 1.25;
+          const dur = mapHas(m, makeKey('duration')) ? asNum(mapGet(m, makeKey('duration')), ':duration') : 5.0;
+          ent.speedMult = clamp(mult, 0.25, 2.5);
+          ent.speedBuffTimer = dur;
+        }
+        return;
+      }
+
+      case 'spawn': {
+        if (items[1]?.tag === 'key') {
+          const bpId = fullName(items[1]);
+          const m = items[2]?.tag === 'map' ? items[2] : EMPTY_MAP;
+          const at = mapHas(m, makeKey('at')) ? asVec3(mapGet(m, makeKey('at')), 'spawn :at') : [ent.x + 2, ent.y, ent.z] as [number, number, number];
+          const tag = mapHas(m, makeKey('tag')) && mapGet(m, makeKey('tag')).tag === 'key'
+            ? fullName(mapGet(m, makeKey('tag')) as { tag: 'key'; ns: string | null; name: string })
+            : undefined;
+          if (this.entities.size < MAX_ENTITIES && this.blueprints.beings.has(bpId)) {
+            this.spawnBeing(bpId, { at, yawDeg: (ent.yaw * 180) / Math.PI, tag });
+          }
+        }
+        return;
+      }
+
+      case 'despawn': {
+        this.entities.delete(ent.id);
+        return;
+      }
+    }
+  }
+
+  // ── Combat & Projectiles ───────────────────────────────────────────────
+
+  private applySphereDamage(
+    attacker: Entity,
+    center: readonly [number, number, number],
+    radius: number,
+    amount: number,
+    poiseDamage: number,
+    knockback: number,
+  ): void {
+    let anyHit = false;
+    for (const target of this.entities.values()) {
+      if (target.id === attacker.id || !target.alive) continue;
+      if (target.faction === attacker.faction && attacker.faction !== 'neutral') continue;
+      const dx = target.x - center[0];
+      const dz = target.z - center[2];
+      const dist = Math.hypot(dx, dz);
+      if (dist <= radius + target.blueprint.stats.radius) {
+        const dirX = dist > 1e-4 ? dx / dist : Math.sin(attacker.yaw);
+        const dirZ = dist > 1e-4 ? dz / dist : Math.cos(attacker.yaw);
+        this.dealDamage(attacker, target, amount, poiseDamage, dirX * knockback, dirZ * knockback);
+        anyHit = true;
+      }
+    }
+    if (anyHit && amount >= 25) {
+      this.hitstopTicks = Math.max(this.hitstopTicks, 3);
+    }
+  }
+
+  private applyConeDamage(
+    attacker: Entity,
+    range: number,
+    angleDeg: number,
+    amount: number,
+    poiseDamage: number,
+    knockback: number,
+  ): void {
+    const fwdX = Math.sin(attacker.yaw);
+    const fwdZ = Math.cos(attacker.yaw);
+    const minCos = Math.cos(((angleDeg * 0.5) * Math.PI) / 180);
+    let anyHit = false;
+
+    for (const target of this.entities.values()) {
+      if (target.id === attacker.id || !target.alive) continue;
+      if (target.faction === attacker.faction && attacker.faction !== 'neutral') continue;
+      const dx = target.x - attacker.x;
+      const dz = target.z - attacker.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > range + target.blueprint.stats.radius) continue;
+      const dirX = dist > 1e-4 ? dx / dist : fwdX;
+      const dirZ = dist > 1e-4 ? dz / dist : fwdZ;
+      const dot = dirX * fwdX + dirZ * fwdZ;
+      if (dist < target.blueprint.stats.radius + 0.6 || dot >= minCos) {
+        this.dealDamage(attacker, target, amount, poiseDamage, dirX * knockback, dirZ * knockback);
+        anyHit = true;
+      }
+    }
+    if (anyHit) {
+      this.hitstopTicks = Math.max(this.hitstopTicks, amount >= 20 ? 3 : 2);
+    }
+  }
+
+  private dealDamage(
+    attacker: Entity,
+    target: Entity,
+    rawAmount: number,
+    poiseDamage: number,
+    kbX: number,
+    kbZ: number,
+  ): void {
+    if (!target.alive) return;
+    if (target.activeAbility?.invulnerable) return;
+
+    const staggeredBonus = target.staggerTimer > 0 ? 1.5 : 1.0;
+    const armorScale = 100 / (100 + target.blueprint.stats.armor * 2);
+    const dmg = Math.max(1, Math.round(rawAmount * armorScale * staggeredBonus));
+    target.hp = Math.max(0, target.hp - dmg);
+
+    const massScale = clamp(60 / Math.max(20, target.blueprint.stats.mass), 0.25, 1.5);
+    target.vx += kbX * massScale;
+    target.vz += kbZ * massScale;
+
+    triggerHitFlash(target.anim, 0.12);
+    this.pendingEvents.push({
+      kind: 'damage-number',
+      x: target.x,
+      y: target.y + 1.8,
+      z: target.z,
+      amount: dmg,
+      crit: staggeredBonus > 1,
+    });
+    this.pendingEvents.push({
+      kind: 'burst',
+      x: target.x,
+      y: target.y + 1.0,
+      z: target.z,
+      count: 8,
+      color: [1.0, 0.9, 0.35],
+    });
+
+    // Poise break -> Stagger!
+    target.poiseRegenDelay = 3.0;
+    if (target.staggerTimer <= 0 && poiseDamage > 0) {
+      target.poise -= poiseDamage;
+      if (target.poise <= 0 && target.hp > 0) {
+        target.poise = target.maxPoise;
+        target.staggerTimer = 2.2;
+        target.activeAbility = null;
+        triggerSquash(target.anim, 0.72, -3.0);
+        this.pendingEvents.push({
+          kind: 'shockwave',
+          x: target.x, y: 0.15, z: target.z,
+          radius: 2.2,
+          color: [1.0, 0.85, 0.2],
+        });
+        const onStagger = target.blueprint.brain?.on.get('stagger');
+        if (onStagger) this.runHandler(target, onStagger, { kind: 'stagger', amount: dmg });
+      }
+    }
+
+    const onDamage = target.blueprint.brain?.on.get('damage');
+    if (onDamage && target.hp > 0) {
+      this.runHandler(target, onDamage, { kind: 'damage', amount: dmg, source: attacker.id });
+    }
+
+    if (target.hp <= 0) {
+      target.alive = false;
+      target.activeAbility = null;
+      target.staggerTimer = 0;
+      this.pendingEvents.push({ kind: 'smoke', x: target.x, y: target.y + 1.0, z: target.z, count: 14 });
+      const onDeath = target.blueprint.brain?.on.get('death');
+      if (onDeath) this.runHandler(target, onDeath, { kind: 'death' });
+    }
+  }
+
+  private spawnProjectile(
+    owner: Entity,
+    projId: string,
+    at: readonly [number, number, number],
+    dir: readonly [number, number, number],
+  ): void {
+    if (this.projectiles.size >= MAX_PROJECTILES) return;
+    const bp = this.blueprints.projectiles.get(projId);
+    if (!bp) return;
+    const len = Math.max(1e-5, Math.hypot(dir[0], dir[1], dir[2]));
+    const id = this.nextProjId++;
+    this.projectiles.set(id, {
+      id,
+      blueprintId: projId,
+      blueprint: bp,
+      ownerId: owner.id,
+      faction: owner.faction,
+      x: at[0], y: at[1], z: at[2],
+      vx: (dir[0] / len) * bp.speed,
+      vy: (dir[1] / len) * bp.speed,
+      vz: (dir[2] / len) * bp.speed,
+      age: 0,
+      alive: true,
+    });
+  }
+
+  private stepProjectiles(): void {
+    for (const p of this.projectiles.values()) {
+      if (!p.alive) continue;
+      p.age += SIM_DT;
+      if (p.age >= p.blueprint.lifetime) {
+        p.alive = false;
+        this.projectiles.delete(p.id);
+        continue;
+      }
+
+      // Optional gentle homing toward nearest opposing entity
+      if (p.blueprint.homing > 0) {
+        let best: Entity | null = null;
+        let bestD = 18 * 18;
+        for (const e of this.entities.values()) {
+          if (!e.alive || e.id === p.ownerId || e.faction === p.faction) continue;
+          const dSq = (e.x - p.x) ** 2 + (e.z - p.z) ** 2;
+          if (dSq < bestD) { bestD = dSq; best = e; }
+        }
+        if (best) {
+          const desiredX = best.x - p.x;
+          const desiredY = best.y + 0.9 - p.y;
+          const desiredZ = best.z - p.z;
+          const dLen = Math.max(1e-4, Math.hypot(desiredX, desiredY, desiredZ));
+          const speed = Math.max(1, Math.hypot(p.vx, p.vy, p.vz));
+          const turn = ((p.blueprint.homing * Math.PI) / 180) * SIM_DT;
+          const curX = p.vx / speed, curY = p.vy / speed, curZ = p.vz / speed;
+          const nx = curX + ((desiredX / dLen) - curX) * clamp(turn, 0, 1);
+          const ny = curY + ((desiredY / dLen) - curY) * clamp(turn, 0, 1);
+          const nz = curZ + ((desiredZ / dLen) - curZ) * clamp(turn, 0, 1);
+          const nl = Math.max(1e-4, Math.hypot(nx, ny, nz));
+          p.vx = (nx / nl) * speed;
+          p.vy = (ny / nl) * speed;
+          p.vz = (nz / nl) * speed;
+        }
+      }
+
+      p.vy -= p.blueprint.gravity * SIM_DT;
+      p.x += p.vx * SIM_DT;
+      p.y += p.vy * SIM_DT;
+      p.z += p.vz * SIM_DT;
+
+      // Ground hit
+      if (p.y <= p.blueprint.radius * 0.5) {
+        this.pendingEvents.push({ kind: 'burst', x: p.x, y: 0.15, z: p.z, count: 6, color: p.blueprint.color });
+        p.alive = false;
+        this.projectiles.delete(p.id);
+        continue;
+      }
+
+      // Entity hit check
+      for (const target of this.entities.values()) {
+        if (!target.alive || target.id === p.ownerId) continue;
+        if (target.faction === p.faction && p.faction !== 'neutral') continue;
+        const dx = target.x - p.x;
+        const dz = target.z - p.z;
+        const dy = Math.max(0, Math.abs((target.y + 0.9) - p.y) - 0.95);
+        const hitR = p.blueprint.radius + target.blueprint.stats.radius;
+        if (dx * dx + dz * dz + dy * dy <= hitR * hitR) {
+          const owner = this.entities.get(p.ownerId) ?? target;
+          const len = Math.max(1e-4, Math.hypot(p.vx, p.vz));
+          this.dealDamage(
+            owner,
+            target,
+            p.blueprint.damage,
+            p.blueprint.poiseDamage,
+            (p.vx / len) * p.blueprint.knockback,
+            (p.vz / len) * p.blueprint.knockback,
+          );
+          this.pendingEvents.push({ kind: 'burst', x: p.x, y: p.y, z: p.z, count: 10, color: p.blueprint.color });
+          p.alive = false;
+          this.projectiles.delete(p.id);
+          break;
+        }
+      }
+    }
+  }
+
+  // ── Physics & Arena Containment ────────────────────────────────────────
+
+  private stepPhysics(): void {
+    const ents = [...this.entities.values()];
+    for (const ent of ents) {
+      let moveScale = ent.speedMult * ent.moveSpeedFactor;
+      let lockFacing = false;
+      if (ent.activeAbility) {
+        const ab = ent.activeAbility.ability;
+        const st = ab.stages[ent.activeAbility.stageIdx];
+        moveScale *= ab.moveSpeedMult;
+        lockFacing = st?.lockFacing ?? false;
+      }
+      if (!ent.alive || ent.staggerTimer > 0) {
+        moveScale = 0;
+        lockFacing = true;
+      }
+
+      const targetVx = ent.moveDirX * ent.blueprint.stats.speed * moveScale;
+      const targetVz = ent.moveDirZ * ent.blueprint.stats.speed * moveScale;
+      const accel = ent.grounded ? 14.0 : 4.5;
+      const blend = 1 - Math.exp(-accel * SIM_DT);
+      // Don't damp away an active dash impulse
+      if (!(ent.activeAbility?.ability.verb === 'dash' && ent.activeAbility.ability.stages[ent.activeAbility.stageIdx]?.kind === 'active')) {
+        ent.vx += (targetVx - ent.vx) * blend;
+        ent.vz += (targetVz - ent.vz) * blend;
+      }
+
+      // Gravity & landing squash
+      if (!ent.grounded) {
+        ent.vy += GRAVITY * SIM_DT;
+      }
+
+      ent.x += ent.vx * SIM_DT;
+      ent.y += ent.vy * SIM_DT;
+      ent.z += ent.vz * SIM_DT;
+
+      if (ent.y <= 0) {
+        if (!ent.grounded && ent.vy < -3.5) {
+          triggerSquash(ent.anim, 0.78, -2.0);
+          this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: 0.08, z: ent.z, count: 4 });
+        }
+        ent.y = 0;
+        ent.vy = 0;
+        ent.grounded = true;
+      }
+
+      // Smooth yaw turning toward movement or faceTarget
+      if (!lockFacing) {
+        let desiredYaw: number | null = null;
+        if (ent.faceTargetPos) {
+          const dx = ent.faceTargetPos[0] - ent.x;
+          const dz = ent.faceTargetPos[2] - ent.z;
+          if (dx * dx + dz * dz > 0.01) desiredYaw = Math.atan2(dx, dz);
+        } else if (Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.05) {
+          desiredYaw = Math.atan2(ent.moveDirX, ent.moveDirZ);
+        }
+        if (desiredYaw !== null) {
+          const maxStep = ((ent.blueprint.stats.turnRate * Math.PI) / 180) * SIM_DT;
+          const delta = wrapAngle(desiredYaw - ent.yaw);
+          ent.yaw = wrapAngle(ent.yaw + clamp(delta, -maxStep, maxStep));
+        }
+      }
+      ent.faceTargetPos = null;
+
+      // Keep inside circular workshop arena
+      const maxR = Math.max(1.0, this.arenaRadius - ent.blueprint.stats.radius);
+      const r = Math.hypot(ent.x, ent.z);
+      if (r > maxR) {
+        ent.x = (ent.x / r) * maxR;
+        ent.z = (ent.z / r) * maxR;
+      }
+    }
+
+    // Soft circle-circle separation between living beings
+    for (let i = 0; i < ents.length; i++) {
+      const a = ents[i];
+      if (!a.alive) continue;
+      for (let j = i + 1; j < ents.length; j++) {
+        const b = ents[j];
+        if (!b.alive) continue;
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dz);
+        const minDist = a.blueprint.stats.radius + b.blueprint.stats.radius;
+        if (dist < minDist) {
+          const nx = dist > 1e-4 ? dx / dist : 1;
+          const nz = dist > 1e-4 ? dz / dist : 0;
+          const overlap = minDist - dist;
+          const totalMass = a.blueprint.stats.mass + b.blueprint.stats.mass;
+          const wa = b.blueprint.stats.mass / totalMass;
+          const wb = a.blueprint.stats.mass / totalMass;
+          a.x -= nx * overlap * wa;
+          a.z -= nz * overlap * wa;
+          b.x += nx * overlap * wb;
+          b.z += nz * overlap * wb;
+        }
+      }
+    }
+  }
+
+  // ── World Builtins Exposed to SCL ──────────────────────────────────────
+
+  private installWorldBuiltins(): void {
+    const reg = (name: string, doc: string, fn: Parameters<SclRuntime['registerBuiltin']>[2]) => {
+      this.runtime.registerBuiltin('world', name, fn, doc);
+    };
+
+    reg('player', 'Returns snapshot of the current player entity, or nil.', (_args, ctx, span) => {
+      ctx.requireCapability('read', 'world/player', span);
+      const p = this.getPlayer();
+      return p ? this.buildEntitySnapshot(p) : NIL;
+    });
+
+    reg('time', 'Returns {:tick N :seconds T}.', (_args, ctx, span) => {
+      ctx.requireCapability('read', 'world/time', span);
+      return makeMap([
+        [makeKey('tick'), makeInt(this.tick)],
+        [makeKey('seconds'), makeFloat(this.time)],
+      ]);
+    });
+
+    reg('terrain-height', 'Returns ground height Y at (x, z).', (args, ctx, span) => {
+      ctx.requireCapability('read', 'world/terrain-height', span);
+      void args;
+      return makeFloat(0);
+    });
+
+    reg('entities-near', '(world/entities-near [x y z] radius) — Returns nearby entities sorted nearest-first.', (args, ctx, span) => {
+      ctx.requireCapability('read', 'world/entities-near', span);
+      const pos = asVec3(args[0], 'world/entities-near pos', span);
+      const r = asNum(args[1], 'world/entities-near radius', span);
+      const matches: { dist: number; snap: MapVal }[] = [];
+      for (const e of this.entities.values()) {
+        const d = Math.hypot(e.x - pos[0], e.y - pos[1], e.z - pos[2]);
+        if (d <= r) matches.push({ dist: d, snap: this.buildEntitySnapshot(e) });
+      }
+      matches.sort((a, b) => a.dist - b.dist);
+      return makeList(matches.map((m) => m.snap));
+    });
+
+    reg('blueprints', 'Lists all registered blueprint keywords.', (_args, ctx, span) => {
+      ctx.requireCapability('read', 'world/blueprints', span);
+      const toKeys = (m: Map<string, unknown>) =>
+        makeVec([...m.keys()].sort().map((k) => {
+          const [ns, name] = k.includes('/') ? k.split('/') : [null, k];
+          return makeKey(name as string, ns as string | null);
+        }));
+      return makeMap([
+        [makeKey('beings'), toKeys(this.blueprints.beings)],
+        [makeKey('abilities'), toKeys(this.blueprints.abilities)],
+        [makeKey('projectiles'), toKeys(this.blueprints.projectiles)],
+        [makeKey('sounds'), toKeys(this.blueprints.sounds)],
+      ]);
+    });
+
+    reg('spawn', '(world/spawn :being/id {:at [x y z] :yaw deg :tag :foo :player? false}) — Spawns a being.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/spawn', span);
+      if (args.length < 1 || args[0].tag !== 'key') {
+        throw new SclError({ code: 'err/type', message: 'world/spawn expects a :being/id keyword', span });
+      }
+      const bpId = fullName(args[0]);
+      const opts = args[1]?.tag === 'map' ? args[1] : EMPTY_MAP;
+      const at = mapHas(opts, makeKey('at')) ? asVec3(mapGet(opts, makeKey('at')), 'world/spawn :at', span) : [0, 0, 0] as [number, number, number];
+      const yawDeg = mapHas(opts, makeKey('yaw')) ? asNum(mapGet(opts, makeKey('yaw')), 'world/spawn :yaw', span) : 0;
+      const tagVal = mapGet(opts, makeKey('tag'), NIL);
+      const tag = tagVal.tag === 'key' ? fullName(tagVal) : undefined;
+      const playerVal = mapGet(opts, makeKey('player?'), NIL);
+      const isPlayer = playerVal.tag === 'bool' && playerVal.value;
+      const ent = this.spawnBeing(bpId, { at, yawDeg, tag, isPlayer });
+      return makeHandle('entity', ent.id);
+    });
+
+    reg('set-player', '(world/set-player entity-handle) — Assigns player control to an entity.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/set-player', span);
+      if (args.length !== 1 || args[0].tag !== 'handle' || args[0].kind !== 'entity') {
+        throw new SclError({ code: 'err/type', message: `world/set-player expects an #entity handle, got ${prStr(args[0] ?? NIL)}`, span });
+      }
+      const ent = this.entities.get(args[0].id);
+      if (!ent) return NIL;
+      this.playerId = ent.id;
+      ent.faction = 'player';
+      return args[0];
+    });
+
+    reg('despawn', '(world/despawn entity-handle) — Removes an entity from the world.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/despawn', span);
+      if (args[0]?.tag === 'handle' && args[0].kind === 'entity') {
+        this.entities.delete(args[0].id);
+        if (this.playerId === args[0].id) this.playerId = null;
+      }
+      return NIL;
+    });
+
+    reg('clear-tag', '(world/clear-tag :tag) — Removes all entities carrying :tag.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/clear-tag', span);
+      if (args[0]?.tag !== 'key') return makeInt(0);
+      const tag = fullName(args[0]);
+      let removed = 0;
+      for (const [id, ent] of [...this.entities.entries()]) {
+        if (ent.tags.has(tag)) {
+          this.entities.delete(id);
+          if (this.playerId === id) this.playerId = null;
+          removed++;
+        }
+      }
+      return makeInt(removed);
+    });
+
+    reg('hot-reload', '(world/hot-reload :being/id) — Hot-reloads live instances from updated blueprint.', (args, ctx, span) => {
+      ctx.requireCapability('define', 'world/hot-reload', span);
+      if (args[0]?.tag !== 'key') return makeInt(0);
+      return makeInt(this.hotReloadBlueprint(fullName(args[0])));
+    });
+
+    void this.rng;
+  }
+}

@@ -2,6 +2,7 @@ import {
   BackSide,
   BufferAttribute,
   BufferGeometry,
+  Color,
   FrontSide,
   Group,
   Mesh,
@@ -30,6 +31,7 @@ import type { MeshedForm } from '../sim/surface-nets.ts';
 export interface CelMaterialRig {
   readonly bodyMaterial: MeshBasicNodeMaterial;
   readonly outlineMaterial: MeshBasicNodeMaterial;
+  readonly hitFlashMaterial: MeshBasicNodeMaterial;
   readonly outlineWidth: { value: number };
 }
 
@@ -120,11 +122,34 @@ export function createCelMaterialRig(): CelMaterialRig {
   outlineMaterial.positionNode = positionLocal.add(normalize(normalLocal).mul(outlineWidth));
   outlineMaterial.colorNode = aInk;
 
+  const hitFlashMaterial = new MeshBasicNodeMaterial({
+    color: new Color(0xfffef2),
+    side: FrontSide,
+    toneMapped: false,
+  });
+
   return {
     bodyMaterial,
     outlineMaterial,
+    hitFlashMaterial,
     outlineWidth,
   };
+}
+
+/** Builds a BufferGeometry with linear cel vertex attributes from a MeshedForm. */
+export function buildMeshedGeometry(meshed: MeshedForm): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(meshed.positions, 3));
+  geometry.setAttribute('normal', new BufferAttribute(meshed.normals, 3));
+  geometry.setAttribute('color', new BufferAttribute(toLinearColorBuffer(meshed.colors), 3));
+  geometry.setAttribute('aInk', new BufferAttribute(toLinearColorBuffer(meshed.inkColors), 3));
+  geometry.setAttribute('aShade', new BufferAttribute(toLinearColorBuffer(meshed.shadeColors), 3));
+  geometry.setAttribute('aEmissive', new BufferAttribute(toLinearColorBuffer(meshed.emissives, true), 3));
+  geometry.setAttribute('aMatProps', new BufferAttribute(meshed.matProps, 2));
+  geometry.setIndex(new BufferAttribute(meshed.indices, 1));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 export interface BuiltSculpt {
