@@ -7,15 +7,16 @@
   "engines": {
     "node": ">=22.18"
   },
+  "packageManager": "pnpm@11.9.0",
   "scripts": {
     "dev": "vite",
     "api": "mkdir -p dist && wrangler dev --port 8787",
     "build": "vite build",
     "preview": "vite preview",
-    "serve": "npm run build && wrangler dev",
-    "deploy": "npm run build && wrangler deploy",
+    "serve": "pnpm run build && wrangler dev",
+    "deploy": "pnpm run build && wrangler deploy",
     "test": "tsc --noEmit && node --test \"test/*.test.js\" \"test/*.test.ts\"",
-    "smoke": "npm run build && node test/smoke.mjs",
+    "smoke": "pnpm run build && node test/smoke.mjs",
     "together": "node test/together.mjs",
     "hike": "node tools/hike.mjs",
     "zoo": "node tools/zoo.mjs",
@@ -28,7 +29,10 @@
     "typecheck": "tsc --noEmit",
     "abduction": "vite abduction --config abduction/vite.config.js --port 5174",
     "abduction:build": "vite build abduction --config abduction/vite.config.js",
-    "abduction:publish": "node abduction/tools/publish.mjs"
+    "abduction:publish": "node abduction/tools/publish.mjs",
+    "self-create": "pnpm --filter self-create dev",
+    "self-create:build": "pnpm --filter self-create build",
+    "self-create:test": "pnpm --filter self-create test"
   },
   "dependencies": {
     "three": "^0.187.0"

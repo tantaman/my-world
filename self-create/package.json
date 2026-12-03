@@ -1,0 +1,19 @@
+{
+  "name": "self-create",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "self-create game.",
+  "scripts": {
+    "dev": "vite --port 5175",
+    "build": "vite build",
+    "preview": "vite preview --port 4175",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "pnpm run typecheck && node --test \"test/*.test.ts\" \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}

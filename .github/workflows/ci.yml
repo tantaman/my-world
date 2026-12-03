@@ -2,9 +2,9 @@
 # checks the README describes, so a change that breaks something says so
 # before it is merged rather than after.
 #
-#   test       npm test: types, unit and golden tests, in Node
-#   smoke      npm run smoke: the play-through, in headless Chromium
-#   together   npm run together: two visitors in one world, against the save
+#   test       pnpm test (and workspace package tests): types, unit and golden tests, in Node
+#   smoke      pnpm run smoke: the play-through, in headless Chromium
+#   together   pnpm run together: two visitors in one world, against the save
 #              server run here (wrangler dev: nothing leaves the machine)
 #
 # The play-through draws with software GL, so it takes a quarter of an hour.
@@ -28,25 +28,28 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm self-create:test
 
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run smoke -- --report smoke-report.json --failures smoke-failures
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run smoke -- --report smoke-report.json --failures smoke-failures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -61,22 +64,23 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npx playwright install --with-deps chromium
-      - run: npm run build
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run build
       - name: Start the save server
         run: |
-          npx wrangler dev --port 8787 > wrangler.log 2>&1 &
+          pnpm exec wrangler dev --port 8787 > wrangler.log 2>&1 &
           for i in $(seq 1 60); do
             if curl -s -o /dev/null http://127.0.0.1:8787/; then exit 0; fi
             sleep 2
           done
           cat wrangler.log
           exit 1
-      - run: npm run together
+      - run: pnpm run together
       - if: failure()
         run: cat wrangler.log
