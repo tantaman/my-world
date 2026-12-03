@@ -36,6 +36,7 @@ interface CachedBeingMeshes {
   readonly blueprint: CompiledBeing;
   readonly parts: Map<string, CachedPartMesh>;
   readonly groundOffsetY: number;
+  readonly bounds: readonly [number, number, number, number, number, number];
 }
 
 interface CachedProjMeshes {
@@ -276,32 +277,46 @@ export class ArenaRenderer {
     }
 
     const parts = new Map<string, CachedPartMesh>();
-    let globalMinY = Infinity;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
-    const walk = (part: CompiledRigPart, accY: number) => {
-      const partY = accY + part.offset[1];
+    const walk = (part: CompiledRigPart, accX: number, accY: number, accZ: number) => {
+      const px = accX + part.offset[0];
+      const py = accY + part.offset[1];
+      const pz = accZ + part.offset[2];
       const meshes = part.sdfParts.length > 0 ? meshSdfParts(part.sdfParts, { resolution: this.meshRes }) : [];
       const geos: BufferGeometry[] = [];
-      let minY = Infinity;
+      let pMinY = Infinity;
       for (const m of meshes) {
         if (m.vertexCount === 0 || m.triangleCount === 0) continue;
         geos.push(buildMeshedGeometry(m));
-        if (m.bounds[1] < minY) minY = m.bounds[1];
+        if (m.bounds[0] + px < minX) minX = m.bounds[0] + px;
+        if (m.bounds[1] + py < minY) minY = m.bounds[1] + py;
+        if (m.bounds[2] + pz < minZ) minZ = m.bounds[2] + pz;
+        if (m.bounds[3] + px > maxX) maxX = m.bounds[3] + px;
+        if (m.bounds[4] + py > maxY) maxY = m.bounds[4] + py;
+        if (m.bounds[5] + pz > maxZ) maxZ = m.bounds[5] + pz;
+        if (m.bounds[1] < pMinY) pMinY = m.bounds[1];
       }
-      if (Number.isFinite(minY)) {
-        const worldY = partY + minY;
-        if (worldY < globalMinY) globalMinY = worldY;
-      }
-      parts.set(part.id, { geometries: geos, boundsMinY: minY });
+      parts.set(part.id, { geometries: geos, boundsMinY: pMinY });
 
       for (const j of part.joints) {
-        walk(j.child, partY + j.at[1]);
+        walk(j.child, px + j.at[0], py + j.at[1], pz + j.at[2]);
       }
     };
 
-    walk(bp.body, 0);
-    const groundOffsetY = Number.isFinite(globalMinY) ? -globalMinY : 0;
-    const entry: CachedBeingMeshes = { blueprint: bp, parts, groundOffsetY };
+    walk(bp.body, 0, 0, 0);
+    if (!Number.isFinite(minY)) {
+      minX = minY = minZ = -0.5;
+      maxX = maxY = maxZ = 0.5;
+    }
+    const groundOffsetY = -minY;
+    const entry: CachedBeingMeshes = {
+      blueprint: bp,
+      parts,
+      groundOffsetY,
+      bounds: [minX, minY, minZ, maxX, maxY, maxZ],
+    };
     this.beingCache.set(bp.id, entry);
     return entry;
   }
@@ -574,8 +589,8 @@ export class ArenaRenderer {
     const player = world.getPlayer();
 
     if (this.previewMode) {
-      // Frame the two preview fighters cleanly in the upper half of the viewport above the roster tray
-      desiredTarget.set(0, 0.72, 0);
+      // Shift target down slightly so the two 3D fighters stand prominently above the Street Fighter portrait deck
+      desiredTarget.set(0, 0.18, 0);
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
       const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
@@ -592,8 +607,8 @@ export class ArenaRenderer {
     this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * dt));
 
     const activeYaw = this.previewMode ? 0.0 : this.cameraYaw;
-    const activePitch = this.previewMode ? 0.24 : this.cameraPitch;
-    const activeDist = this.previewMode ? 9.6 : this.cameraDist;
+    const activePitch = this.previewMode ? 0.22 : this.cameraPitch;
+    const activeDist = this.previewMode ? 10.6 : this.cameraDist;
 
     const horiz = Math.cos(activePitch) * activeDist;
     const camY = this.camTarget.y + Math.sin(activePitch) * activeDist;
@@ -678,8 +693,96 @@ export class ArenaRenderer {
 
   snapCamera(): void {
     if (this.previewMode) {
-      this.camTarget.set(0, 0.72, 0);
+      this.camTarget.set(0, 0.18, 0);
     }
+  }
+
+  /**
+   * Renders a crisp Street-Fighter-style 3/4 close-up cel-shaded avatar portrait
+   * directly from the being's live 3D SDF rig, composited onto a comic radial backdrop.
+   * Reuses the active WebGPURenderer (and caches the fighter's mesh for instant stage swaps).
+   */
+  renderPortrait(bp: CompiledBeing, accentHex: string, size = 192): string | null {
+    if (!this.initialized) return null;
+    const cache = this.getOrBuildBeingCache(bp);
+
+    const pScene = new Scene();
+    // Bright tinted card background matching the monster's palette
+    const bgCol = new Color(accentHex).lerp(new Color(0xffffff), 0.72);
+    pScene.background = bgCol;
+
+    const modelRoot = new Group();
+    const attach = (part: CompiledRigPart, parent: Group) => {
+      const pg = new Group();
+      pg.position.set(part.offset[0], part.offset[1], part.offset[2]);
+      parent.add(pg);
+      const pm = cache.parts.get(part.id);
+      if (pm) {
+        for (const geo of pm.geometries) {
+          pg.add(new Mesh(geo, this.rig.bodyMaterial));
+          pg.add(new Mesh(geo, this.rig.outlineMaterial));
+        }
+      }
+      for (const j of part.joints) {
+        const jg = new Group();
+        jg.position.set(j.at[0], j.at[1], j.at[2]);
+        pg.add(jg);
+        attach(j.child, jg);
+      }
+    };
+    attach(bp.body, modelRoot);
+
+    const [minX, minY, minZ, maxX, maxY, maxZ] = cache.bounds;
+    const w = Math.max(0.4, maxX - minX);
+    const h = Math.max(0.4, maxY - minY);
+    const d = Math.max(0.4, maxZ - minZ);
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    // Focus on upper bust/face area for bold arcade portrait framing!
+    const focusY = minY + h * 0.58;
+    modelRoot.position.set(-cx, -focusY, -cz);
+    // Slight heroic 3/4 turn facing right (toward center VS for P1; mirrored via CSS for P2)
+    modelRoot.rotation.y = 0.36;
+    pScene.add(modelRoot);
+
+    const srcCanvas = this.renderer.domElement;
+    const cw = Math.max(1, srcCanvas.width);
+    const ch = Math.max(1, srcCanvas.height);
+
+    const pCam = new PerspectiveCamera(32, cw / ch, 0.1, 60);
+    const frameExtent = Math.max(h * 0.68, Math.max(w, d) * 0.66);
+    const vFov = (32 * Math.PI) / 180;
+    const dist = Math.max(1.8, (frameExtent * 0.92) / Math.tan(vFov * 0.5));
+    // Slight low-angle hero tilt for fighting-game presence
+    pCam.position.set(0, frameExtent * 0.10, dist);
+    pCam.lookAt(0, 0.02, 0);
+    pCam.updateMatrixWorld();
+
+    const prevOutline = this.rig.outlineWidth.value;
+    this.rig.outlineWidth.value = Math.max(0.016, dist * 0.0052);
+    this.renderer.render(pScene, pCam);
+    this.rig.outlineWidth.value = prevOutline;
+
+    // Crop centered square from rendered frame into a clean portrait canvas
+    const out = document.createElement('canvas');
+    out.width = size;
+    out.height = size;
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+
+    const crop = Math.min(cw, ch);
+    const sx = (cw - crop) * 0.5;
+    const sy = (ch - crop) * 0.5;
+    ctx.drawImage(srcCanvas, sx, sy, crop, crop, 0, 0, size, size);
+
+    // Subtle arcade comic vignette + diagonal speed sheen around the edges
+    const grad = ctx.createRadialGradient(size * 0.5, size * 0.44, size * 0.28, size * 0.5, size * 0.5, size * 0.72);
+    grad.addColorStop(0, 'rgba(255,255,255,0)');
+    grad.addColorStop(1, 'rgba(24,30,46,0.14)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+
+    return out.toDataURL('image/png');
   }
 
   dispose(): void {
