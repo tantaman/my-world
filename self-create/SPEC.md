@@ -1,6 +1,6 @@
 # Self-Create Language Specification (`SCL` v0.1)
 
-> Working name: **Self-Create Lisp (`SCL`, `.scl`)** — a Clojure-inspired, deterministic, sandboxed Lisp and embedded world-building DSL implemented in WASM-clean Rust for **self-create**.
+> Working name: **Self-Create Lisp (`SCL`, `.scl`)** — a Clojure-inspired, deterministic, sandboxed Lisp and embedded world-building DSL implemented in TypeScript with a Three.js (`three/webgpu`) renderer for **self-create**.
 
 ---
 
@@ -8,7 +8,7 @@
 
 **self-create** is a 3D game where players bring their own AI agents and ask them to build living content inside the world — boss monsters, creatures, fortresses, dungeons, landscapes, weapons, and encounters.
 
-An agent builds content by writing `.scl` code that the game parses, macro-expands, validates, compiles into native Rust engine structures, and executes live inside the world.
+An agent builds content by writing `.scl` code that the game parses, macro-expands, validates, compiles into engine IRs/typed-array kernels, and executes live inside the world.
 
 ### Core Principles
 
@@ -16,18 +16,19 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
    - **Core Lisp** is tiny, immutable, homoiconic, and Clojure-flavored (~10 special forms, macros, lexical closures, first-class vectors/maps/keywords).
    - **Domain DSLs** (`defbeing`, `defability`, `defstructure`, `defterrain`, `defsound`, and the **Form SDF/CSG DSL**) are layered on top via macros and pure constructors. Because DSL definitions evaluate to plain immutable data, agents can compose, parameterize, loop over, and abstract over anatomy, architecture, and behavior with ordinary functions and macros.
 2. **Hybrid Execution: Compiled Blueprints + Pure-Intent Handlers**
-   - Geometry (SDF/CSG trees), articulated rigs, procedural gaits, ability timelines, and state machines compile down to native Rust bytecode/tables executed at 60 FPS — Lisp never runs per-voxel or per-vertex.
-   - Custom AI logic, boss phase transitions, and event hooks run as **fuel-bounded pure Lisp functions** `(fn [ctx] -> [intents...])` that inspect a read-only snapshot and emit declarative **Intents** validated and applied by the Rust simulation.
+   - Geometry (SDF/CSG trees), articulated rigs, procedural gaits, ability timelines, and state machines compile down to flat typed-array bytecode/tables executed at 60 FPS — Lisp never runs per-voxel or per-vertex.
+   - Custom AI logic, boss phase transitions, and event hooks run as **fuel-bounded pure Lisp functions** `(fn [ctx] -> [intents...])` that inspect a read-only snapshot and emit declarative **Intents** validated and applied by the simulation.
 3. **Deterministic & Sandboxed from Day One**
-   - No ambient I/O, wall-clock time, OS randomness, or host pointers.
-   - Every evaluation is bounded by **fuel (instruction steps)**, **memory**, **stack depth**, and **world geometry/entity caps**.
+   - Evaluated by our own interpreter (never JS `eval` / `Function`), with zero access to host globals, DOM, network, wall-clock time, or `Math.random`.
+   - Every evaluation is bounded by **fuel (instruction steps)**, **value allocation caps**, **stack depth**, and **world geometry/entity caps**.
    - Deterministic fixed-timestep simulation (`60 Hz`), seeded RNG streams, and deterministic map/set iteration make local-first worlds replayable, shareable, and multiplayer-ready.
 4. **Agent-First Ergonomics**
    - **Transactional evaluation**: a script is parsed, expanded, validated, and compiled before mutating the live world. Errors leave the world untouched.
    - **Structured diagnostics**: every error carries source spans, offending forms, expected schemas, and hints so agents self-correct reliably.
    - **Live introspection & hot-reload**: agents can query the world around the player and redefine blueprints in place without restarting.
-5. **WASM-Clean Rust**
-   - Both the language runtime and deterministic world simulation are pure Rust targeting `wasm32-unknown-unknown` (and native targets for fast headless testing).
+5. **Headless TypeScript Core + Three.js WebGPU Renderer**
+   - The language runtime (`src/lang/`), blueprint IR/compiler (`src/ir/`), and deterministic world simulation (`src/sim/`) are pure TypeScript with zero DOM or Three.js dependencies — running identically in the browser, Node.js tests, local Agent/MCP bridges, and Cloudflare Workers.
+   - Rendering lives in a thin `three/webgpu` layer (`src/render/`, with automatic WebGL2 fallback and TSL procedural surface shaders); CPU-heavy SDF meshing runs in a Web Worker over typed arrays (with a clean escape hatch to WebGPU compute or WASM if ever needed).
 
 ### Compilation & Execution Pipeline
 
@@ -36,7 +37,7 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
                │
                ▼
   ┌─────────────────────────┐
-  │  Reader (scl-lang)      │  S-expressions + exact source spans
+  │  Reader (src/lang/)     │  S-expressions + exact source spans
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
@@ -44,21 +45,22 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
-  │  Fuel-Bounded VM        │  Evaluates Core Lisp -> Values, Closures, Blueprint Data
+  │  Fuel-Bounded Evaluator │  Evaluates Core Lisp -> Values, Closures, Blueprint Data
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
   │  IR Validator & Compiler│  Checks schemas/caps; compiles SDF opcodes, Rigs, FSMs
-  │  (scl-ir)               │  (Fails transaction cleanly if invalid)
+  │  (src/ir/)              │  (Fails transaction cleanly if invalid)
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
-  │  Deterministic Sim      │  60 Hz physics, SDF meshing, IK gaits, combat,
-  │  (scl-sim)              │  event dispatch -> fuel-bounded Lisp -> Intents
+  │  Deterministic Sim      │  60 Hz physics, SDF meshing (Worker), IK gaits, combat,
+  │  (src/sim/)             │  event dispatch -> fuel-bounded Lisp -> Intents
   └────────────┬────────────┘
                ▼
   ┌─────────────────────────┐
-  │  Renderer & Agent Bridge│  WASM bridge to browser renderer & agent RPC
+  │  Three.js WebGPU &      │  WebGPU/TSL renderer, WebAudio DSP, built-in REPL,
+  │  Agent Bridge           │  and external Agent RPC / MCP bridge
   └─────────────────────────┘
 ```
 
@@ -93,25 +95,25 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
 
 ### 2.2 Immutable Runtime Values
 
-All Lisp values are immutable (persistent / structurally shared in Rust):
+All Lisp values are immutable tagged objects (never mutated in place):
 
-| Type | Rust Representation (conceptual) | Notes |
+| Type | TypeScript Representation | Notes |
 |---|---|---|
-| `Nil` | `Val::Nil` | Only `nil` and `false` are falsy |
-| `Bool` | `Val::Bool(bool)` | |
-| `Int` | `Val::Int(i64)` | Exact 64-bit signed integer |
-| `Float` | `Val::Float(f64)` | Checked finite (`!is_nan() && !is_infinite()`) |
-| `Str` | `Val::Str(Rc<str>)` | Immutable UTF-8 |
-| `Sym` | `Val::Sym(SymId)` | Interned symbol (optional namespace) |
-| `Key` | `Val::Key(KeyId)` | Interned keyword; callable as lookup: `(:hp m)` / `(:hp m 100)` |
-| `List` | `Val::List(Rc<[Val]>)` | Sequence / code form |
-| `Vec` | `Val::Vec(Rc<[Val]>)` | Indexed sequence; numeric `[x y z]` acts as `Vec3` |
-| `Map` | `Val::Map(Rc<OrderedMap>)` | **Deterministic key order** (sorted/insertion-ordered, never randomized hash iteration) |
-| `Set` | `Val::Set(Rc<OrderedSet>)` | **Deterministic element order** |
-| `Fn` | `Val::Fn(FnId)` | Closure, native builtin, or macro |
-| `Handle` | `Val::Handle(HandleKind, u64)` | Opaque typed handle (`#entity<42>`, `#blueprint<...>`) |
+| `Nil` | `{ tag: 'nil' }` | Only `nil` and `false` are falsy |
+| `Bool` | `{ tag: 'bool', value: boolean }` | |
+| `Int` | `{ tag: 'int', value: number }` | Exact safe integer (`Number.isSafeInteger`) |
+| `Float` | `{ tag: 'float', value: number }` | Checked finite (`Number.isFinite`) |
+| `Str` | `{ tag: 'str', value: string }` | Immutable UTF-8 string |
+| `Sym` | `{ tag: 'sym', ns: string \| null, name: string }` | Symbol (optional namespace) |
+| `Key` | `{ tag: 'key', ns: string \| null, name: string }` | Keyword; callable as lookup: `(:hp m)` / `(:hp m 100)` |
+| `List` | `{ tag: 'list', items: readonly Val[] }` | Sequence / code form |
+| `Vec` | `{ tag: 'vec', items: readonly Val[] }` | Indexed sequence; numeric `[x y z]` acts as `Vec3` |
+| `Map` | `{ tag: 'map', entries: readonly [Val, Val][] }` | **Deterministic canonical key order** (sorted by canonical value order) |
+| `Set` | `{ tag: 'set', items: readonly Val[] }` | **Deterministic canonical element order** |
+| `Fn` | `{ tag: 'fn', ... }` | Closure, native builtin, or macro |
+| `Handle` | `{ tag: 'handle', kind: string, id: number }` | Opaque typed handle (`#entity<42>`, `#blueprint<...>`) |
 
-> **Determinism note**: Maps and sets must never iterate in hash-randomized order. Every collection iteration (`keys`, `vals`, `map`, `reduce`, `seq`) produces identical order on every platform and WASM build.
+> **Determinism note**: Maps and sets store entries in a canonical total order (never relying on JS object property order or insertion history across equal maps). Every collection iteration (`keys`, `vals`, `map`, `reduce`, `seq`) produces identical order across Node, browsers, and workers.
 
 ---
 
@@ -119,7 +121,7 @@ All Lisp values are immutable (persistent / structurally shared in Rust):
 
 ### 3.1 Special Forms
 
-The Rust evaluator implements a minimal core of **10 special forms**:
+The evaluator implements a minimal core of **10 special forms**:
 
 1. `(quote expr)` — returns `expr` unevaluated.
 2. `(if cond then)` / `(if cond then else)` — evaluates `then` if `cond` is neither `nil` nor `false`, otherwise `else` (or `nil`).
@@ -157,7 +159,7 @@ Built directly on `defmacro` so the language eats its own dogfood:
 - **Equality & Predicates**: `=`, `not=`, `<`, `<=`, `>`, `>=`, `not`, `nil?`, `some?`, `int?`, `float?`, `number?`, `string?`, `keyword?`, `vec?`, `map?`, `set?`, `fn?`
 - **Scalar Math**: `+`, `-`, `*`, `/`, `mod`, `abs`, `sign`, `min`, `max`, `clamp`, `lerp`, `smoothstep`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan2`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `pi`, `tau`, `deg->rad`, `rad->deg`
   - Division by zero raises recoverable `:err/div-by-zero` (never produces `NaN`/`Inf`).
-- **3D Vector Math** (native Rust builtins over `[x y z]`):
+- **3D Vector Math** (native builtins over `[x y z]`):
   - `v+`, `v-`, `v*` (scalar or component-wise), `v/`, `vdot`, `vcross`, `vlen`, `vlen-sq`, `vnorm`, `vdist`, `vlerp`, `vreflect`, `vrot-y`, `vrot-axis`, `vxz` (projects to `[x 0 z]`), `vwith-y`
 - **Deterministic Noise**:
   - `(noise/perlin [x y z] & {:seed 0})`
@@ -288,8 +290,8 @@ To turn static SDF forms into animated beings or mechanical contraptions, forms 
       (socket :weapon-tip {:at [0 -2.1 0] :dir [0 -1 0]}))))
 ```
 
-- **Why Rigged SDF Parts?** Each `part`'s SDF is meshed once by `scl-sim` (via Surface Nets / Dual Contouring) and attached to its joint transform. Moving a limb at 60 FPS is a single matrix update — no per-frame remeshing!
-- **Procedural Gaits**: Tag leg chains with `:role :leg` (and wings with `:role :wing`, tails with `:role :tail`) and choose a built-in engine gait (`:biped`, `:quadruped`, `:hexapod`, `:arachnid`, `:slither`, `:hover`, `:fly`, `:roll`). The Rust simulation automatically drives procedural IK stepping, body bob, banking, and tail follow-through, blended seamlessly with explicit **Poses** during attacks!
+- **Why Rigged SDF Parts?** Each `part`'s SDF is meshed once by `src/sim/` (via Surface Nets in a Web Worker) and attached to its joint transform. Moving a limb at 60 FPS is a single matrix update — no per-frame remeshing!
+- **Procedural Gaits**: Tag leg chains with `:role :leg` (and wings with `:role :wing`, tails with `:role :tail`) and choose a built-in engine gait (`:biped`, `:quadruped`, `:hexapod`, `:arachnid`, `:slither`, `:hover`, `:fly`, `:roll`). The simulation automatically drives procedural IK stepping, body bob, banking, and tail follow-through, blended seamlessly with explicit **Poses** during attacks!
 
 ---
 
@@ -354,7 +356,7 @@ Every handler receives an immutable snapshot `ctx`:
  :dt     0.1}
 ```
 
-Handlers return a vector of **Intents** (or `nil` / `[]`). The Rust simulation validates caps/cooldowns and executes them deterministically:
+Handlers return a vector of **Intents** (or `nil` / `[]`). The simulation validates caps/cooldowns and executes them deterministically:
 
 | Intent | Effect |
 |---|---|
@@ -436,7 +438,7 @@ Abilities are **declarative timelines** so attacks automatically have readable t
 
 #### `defsound` — Procedural Synthesis
 
-Zero external audio assets required; compiles to a lightweight DSP graph in Rust/WebAudio:
+Zero external audio assets required; compiles to a lightweight WebAudio DSP synth graph:
 
 ```clojure
 (defsound :sound/slam
@@ -790,14 +792,14 @@ A complete `.scl` script an agent could generate when a player asks *"Make me a 
 
 ### 6.1 Default Sandbox Budgets
 
-All limits are configurable by the host/world policy and enforced inside `scl-lang` and `scl-ir`:
+All limits are configurable by the host/world policy and enforced inside `src/lang/` and `src/ir/`:
 
 | Resource | Default Limit | On Exceeded |
 |---|---|---|
-| Top-level eval fuel | `250,000` VM steps | Uncatchable `:err/out-of-fuel`, transaction rolled back |
-| Macro expansion fuel | `100,000` VM steps | Uncatchable `:err/out-of-fuel`, transaction rolled back |
-| Entity handler fuel | `5,000` VM steps / call | Uncatchable `:err/out-of-fuel`, handler aborted for this tick (entity survives; warning surfaced to agent) |
-| Heap memory per eval | `8 MiB` | Uncatchable `:err/out-of-memory` |
+| Top-level eval fuel | `250,000` eval steps | Uncatchable `:err/out-of-fuel`, transaction rolled back |
+| Macro expansion fuel | `100,000` eval steps | Uncatchable `:err/out-of-fuel`, transaction rolled back |
+| Entity handler fuel | `5,000` eval steps / call | Uncatchable `:err/out-of-fuel`, handler aborted for this tick (entity survives; warning surfaced to agent) |
+| Allocation budget per eval | `500,000` value units (nodes/chars) | Uncatchable `:err/out-of-memory` |
 | Entity `:state` size | `16 KiB` serialized | Intent rejected (`:err/state-too-large`) |
 | Call stack depth | `128` frames | Uncatchable `:err/stack-overflow` (`recur` does not consume stack) |
 | SDF nodes per form | `256` ops | Validation error `:err/form-too-complex` |
@@ -851,44 +853,46 @@ Successful transactional evaluations return a compact receipt:
 
 ---
 
-## 7. Rust + WASM Architecture
+## 7. TypeScript + Three.js WebGPU Architecture
 
-All language and simulation code lives in pure WASM-clean Rust crates under `self-create/crates/`, compiled to `wasm32-unknown-unknown` and bridged to the Vite/TypeScript frontend in `self-create/src/`:
+All language, IR, and simulation code lives in pure headless TypeScript modules under `self-create/src/`, cleanly separated from browser/WebGPU rendering and audio:
 
 ```text
 self-create/
 ├── SPEC.md                 # This specification
-├── Cargo.toml              # Rust workspace
-├── crates/
-│   ├── scl-lang/           # Pure Rust Lisp: reader + spans, interner, immutable values,
-│   │                       # macro expander, fuel/memory-bounded VM, stdlib, diagnostics
-│   ├── scl-ir/             # Blueprint schemas, validator, SDF bytecode compiler,
-│   │                       # Rig/FSM/Ability/Structure/Terrain IRs & canonical serde
-│   ├── scl-sim/            # Deterministic 60Hz world sim: SDF evaluation & Surface Nets
-│   │                       # meshing, collision, IK gaits, combat, FSM/Intent runner, RNG
-│   └── scl-wasm/           # wasm-bindgen entrypoint: eval/query/step/mesh-buffers/agent RPC
-├── src/                    # Thin browser host: renderer (Three.js/WebGPU), WebAudio DSP,
-│                           # input, HUD, built-in REPL & external Agent Bridge (WS/HTTP/MCP)
-└── test/                   # Integration tests (Rust `cargo test` + browser smoke)
+├── package.json            # pnpm workspace package (three, vite, typescript)
+├── src/
+│   ├── lang/               # Pure headless TS Lisp: reader + spans, immutable values,
+│   │                       # macro expander, fuel/alloc-bounded evaluator, stdlib, prelude, diagnostics
+│   ├── ir/                 # Blueprint schemas, validator, SDF typed-array bytecode compiler,
+│   │                       # Rig/FSM/Ability/Structure/Terrain IRs & canonical serialization
+│   ├── sim/                # Deterministic 60Hz world sim: SDF evaluator & Surface Nets mesher
+│   │                       # (Worker-ready), collision, IK gaits, combat, FSM/Intent runner, RNG
+│   ├── render/             # Thin Three.js (`three/webgpu`) renderer, TSL procedural materials,
+│   │                       # shadows, VFX, camera, and debug/telegraph overlays
+│   ├── audio/              # WebAudio procedural synth compiler for `defsound`
+│   ├── agent/              # Built-in REPL UI & external Agent RPC / MCP bridge
+│   └── main.ts             # Browser entrypoint wiring sim + render + audio + REPL
+└── test/                   # Fast Node native-TS tests (`pnpm self-create:test`) + browser smoke
 ```
 
 ### Why This Split Works Cleanly
 
-- **`scl-lang` has zero game/WASM/OS dependencies**: runs in milliseconds under `cargo test` for exhaustive unit/fuzz/property testing of the parser, macros, fuel accounting, and determinism.
-- **Compiled SDF Bytecode (`scl-ir` → `scl-sim`)**: Form DSL trees compile into a flat `Vec<SdfOp>` (linear RPN/stack ops). Evaluating distance + material ID in Rust takes nanoseconds per sample, enabling fast Surface Nets / Dual Contouring meshing in WASM and exact SDF collision queries without ever re-entering Lisp.
-- **Thin Frontend**: The browser receives pre-meshed vertex/index buffers + joint transform arrays + VFX/audio events from WASM and renders them cleanly (reusing `three` already present in this monorepo, or swappable to `wgpu` later).
+- **`src/lang/`, `src/ir/`, and `src/sim/` have zero DOM or Three.js dependencies**: they run identically in the browser, in millisecond `node --test` unit/fuzz tests, in a standalone local MCP server for bring-your-own agents, and in Cloudflare Workers for future multiplayer/shared worlds.
+- **Compiled SDF Bytecode (`src/ir/` → `src/sim/`)**: Form DSL trees compile into flat `Int32Array` + `Float32Array` instruction buffers (linear RPN/stack ops). Evaluating distance + material ID runs at tight JIT speed inside a Web Worker for Surface Nets meshing and exact collision queries without ever re-entering Lisp — and keeps a clean drop-in boundary if we ever swap the mesher to WebGPU compute or WASM.
+- **Three.js WebGPU (`three/webgpu`)**: Reuses `three` from this monorepo with WebGPU + automatic WebGL2 fallback and TSL node shaders to evaluate `:cracks`, `:scales`, `:stone`, `:veins`, and emissive materials directly on the GPU without external textures.
 
 ---
 
 ## 8. Implementation Milestones
 
-1. **Milestone 1 — `scl-lang` Core Lisp**
-   - Reader with exact source spans, immutable `Val`, symbol/keyword interner, 10 special forms, `defmacro` + syntax-quote, core prelude (`defn`, `for`, `cond`, `->`, `->>`), math/vec3/noise/RNG builtins, strict fuel/memory/stack enforcement, structured diagnostics, full Rust unit test suite.
-2. **Milestone 2 — `scl-ir` Form DSL + SDF Mesher in WASM**
-   - Form DSL macros & schema validator, SDF bytecode compiler, Surface Nets mesher in `scl-sim`, `scl-wasm` bridge, live browser viewport + `.scl` REPL where typing `(smooth-union 0.3 (sphere 1) (at [0.9 0 0] (box [1 1 1])))` renders a lit, procedurally textured 3D mesh live!
+1. **Milestone 1 — `src/lang/` Core Lisp**
+   - Reader with exact source spans, immutable `Val` (canonical ordered maps/sets), 10 special forms, destructuring, `loop`/`recur`, `defmacro` + syntax-quote, core prelude (`defn`, `for`, `cond`, `->`, `->>`), math/vec3/noise/seeded-RNG builtins, strict fuel/allocation/stack enforcement, structured diagnostics, full `node --test` suite.
+2. **Milestone 2 — `src/ir/` Form DSL + Surface Nets Mesher + Three.js WebGPU Viewport**
+   - Form DSL macros & schema validator, typed-array SDF bytecode compiler, Surface Nets mesher (`src/sim/` + Worker), `three/webgpu` viewport + TSL procedural materials + live `.scl` REPL where typing `(smooth-union 0.3 (sphere 1) (at [0.9 0 0] (box [1 1 1])))` renders a lit 3D mesh live!
 3. **Milestone 3 — Articulated Beings, Gaits & Boss Combat**
-   - `part`/`joint`/`socket`/`weakpoint` rigs, procedural biped/quadruped/hover IK gaits, `defbeing` FSM + pure-intent execution loop, `defability` timelines, `defprojectile`, `defsound` WebAudio bridge, basic player controller + combat.
+   - `part`/`joint`/`socket`/`weakpoint` rigs, procedural biped/quadruped/hover IK gaits, `defbeing` FSM + pure-intent execution loop, `defability` timelines, `defprojectile`, `defsound` WebAudio synth, player controller + combat.
 4. **Milestone 4 — Structures & Volumetric Terrain**
    - `defstructure` with `:level-pad` foundation grading, lights, and triggers; `defterrain` volumetric SDF layers & runtime crater deformation.
 5. **Milestone 5 — Bring-Your-Own-Agent Bridge**
-   - External Agent RPC (WebSocket / local HTTP / MCP-friendly JSON tool surface: `eval_scl`, `query_world`, `inspect_entity`, `list_blueprints`, `capture_view`) so any user agent can connect to a running game session and iteratively build bosses, dungeons, and worlds live!
+   - External Agent RPC / MCP server (`eval_scl`, `query_world`, `inspect_entity`, `list_blueprints`, `capture_view`) connected over WebSocket to the live game session so any user agent can iteratively build bosses, dungeons, and worlds live!
