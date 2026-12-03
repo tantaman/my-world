@@ -429,6 +429,40 @@
     .fighter-hud.p2-hud .poise-track { display: flex; justify-content: flex-end; }
     .poise-fill { height: 100%; width: 100%; background: var(--poise); transition: width 0.08s linear; }
 
+    /* Compact spectator ability cooldown chips (AI vs AI mode) */
+    .mini-cds {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px; margin-top: 5px;
+    }
+    .mini-cd {
+      position: relative; overflow: hidden;
+      height: 16px; border-radius: 5px;
+      background: #eef2fa; border: 1.5px solid var(--ink);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 4px; gap: 3px;
+      font: 800 8.5px/1 ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink);
+    }
+    .mini-cd-fill {
+      position: absolute; top: 0; bottom: 0; left: 0; width: 0%;
+      background: rgba(30, 36, 51, 0.24);
+      pointer-events: none;
+    }
+    .fighter-hud.p2-hud .mini-cd-fill { left: auto; right: 0; }
+    .mini-cd.on-cd { color: var(--muted); background: #e2e8f2; }
+    .mini-cd.casting { border-color: var(--accent); background: #fff4e8; box-shadow: 0 0 0 1px var(--accent); }
+    .mini-cd-label {
+      position: relative; z-index: 1;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      text-transform: uppercase; letter-spacing: 0.01em;
+    }
+    .mini-cd-time {
+      position: relative; z-index: 1; flex-shrink: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      font-size: 8.5px; font-weight: 900; color: var(--ink);
+    }
+
     .pill {
       display: flex; align-items: center; gap: 4px;
       background: rgba(255, 255, 255, 0.95);
@@ -448,24 +482,150 @@
 
     #hud-bottom {
       position: absolute; left: 14px; right: 14px; bottom: 12px;
-      display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+      display: grid; grid-template-columns: 1fr auto 1fr;
+      align-items: end; gap: 12px;
       pointer-events: none; z-index: 6;
     }
     #status {
+      justify-self: start;
       font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace;
       color: var(--muted); background: rgba(255, 255, 255, 0.90);
       border: 1.5px solid var(--border); border-radius: 8px; padding: 5px 9px;
+      white-space: nowrap;
     }
     #controls-hint {
-      font: 700 11.5px/1.4 ui-sans-serif, system-ui, sans-serif;
+      justify-self: end;
+      font: 700 11px/1.4 ui-sans-serif, system-ui, sans-serif;
       color: var(--ink); background: rgba(255, 255, 255, 0.92);
       border: 2px solid var(--ink); border-radius: 10px;
-      padding: 6px 10px; box-shadow: 0 3px 0 rgba(30, 36, 51, 0.14);
+      padding: 5px 9px; box-shadow: 0 3px 0 rgba(30, 36, 51, 0.14);
+      white-space: nowrap;
     }
     #controls-hint kbd {
       display: inline-block; padding: 1px 5px; margin: 0 1px;
       background: #edf2fa; border: 1.5px solid var(--ink); border-radius: 5px;
-      font: 800 11px ui-monospace, monospace;
+      font: 800 10.5px ui-monospace, monospace;
+    }
+
+    /* ── Player Ability Cooldown Bar ─────────────────────────────────── */
+    #ability-bar {
+      grid-column: 2;
+      justify-self: center;
+      display: flex; align-items: stretch; gap: 8px;
+      pointer-events: auto;
+    }
+    .ab-slot {
+      position: relative;
+      width: 128px;
+      min-height: 62px;
+      padding: 6px 8px 9px;
+      border: 2.5px solid var(--ink);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--ink);
+      box-shadow: 0 4px 0 var(--ink);
+      overflow: hidden;
+      cursor: pointer;
+      text-align: left;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 4px;
+      transition: transform 0.08s ease-out, box-shadow 0.08s ease-out, border-color 0.08s;
+      user-select: none;
+    }
+    .ab-slot:hover:not(.on-cd):not(.locked) {
+      transform: translateY(-2px);
+      box-shadow: 0 6px 0 var(--ink);
+    }
+    .ab-slot.on-cd {
+      background: #e9eef7;
+      transform: translateY(2px);
+      box-shadow: 0 2px 0 rgba(30, 36, 51, 0.55);
+    }
+    .ab-slot.casting {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px rgba(255, 122, 20, 0.45), 0 3px 0 var(--ink);
+      background: #fff7ed;
+    }
+    .ab-slot.locked {
+      opacity: 0.62;
+      filter: grayscale(0.5);
+    }
+    @keyframes ab-ready-pop {
+      0%   { transform: scale(1.07) translateY(-2px); box-shadow: 0 0 0 4px rgba(255, 183, 27, 0.65), 0 4px 0 var(--ink); }
+      100% { transform: scale(1) translateY(0); box-shadow: 0 4px 0 var(--ink); }
+    }
+    .ab-slot.just-ready {
+      animation: ab-ready-pop 0.24s ease-out;
+    }
+    .ab-top {
+      position: relative; z-index: 3;
+      display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    }
+    .ab-key {
+      font: 900 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 2px 5px; border-radius: 5px;
+      background: var(--ink); color: #fff;
+      letter-spacing: 0.02em;
+    }
+    .ab-slot.on-cd .ab-key { background: #5a667e; }
+    .ab-slot.casting .ab-key { background: var(--accent); }
+    .ab-meta {
+      font: 900 8.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      letter-spacing: 0.02em;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .ab-slot.casting .ab-meta {
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: 0.04em;
+      color: #fff; background: var(--accent);
+      padding: 2px 4.5px; border-radius: 4px;
+      border: 1px solid var(--ink);
+    }
+    .ab-name {
+      position: relative; z-index: 1;
+      font: 900 11.5px/1.15 ui-sans-serif, system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: -0.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      transition: opacity 0.08s;
+    }
+    .ab-slot.on-cd .ab-name { color: #52607a; opacity: 0.25; }
+    .ab-cd-curtain {
+      position: absolute; left: 0; right: 0; bottom: 5px; height: 0%;
+      background: rgba(24, 30, 46, 0.44);
+      border-top: 2px solid rgba(24, 30, 46, 0.85);
+      pointer-events: none; z-index: 2;
+      will-change: height;
+    }
+    .ab-cd-curtain[hidden] { display: none; }
+    .ab-cd-num {
+      position: absolute; inset: 14px 0 5px;
+      display: grid; place-items: center;
+      font: 900 20px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      color: #fff;
+      text-shadow: -2px 0 var(--ink), 2px 0 var(--ink), 0 -2px var(--ink), 0 2px var(--ink), 0 2px 0 var(--ink);
+      pointer-events: none; z-index: 4;
+    }
+    .ab-bar-track {
+      position: absolute; left: 0; right: 0; bottom: 0; height: 5px;
+      background: #cbd5e1; border-top: 1.5px solid var(--ink);
+      z-index: 4;
+    }
+    .ab-bar-fill {
+      height: 100%; width: 100%;
+      background: var(--accent);
+    }
+
+    #layout.editor-open #status,
+    #layout.editor-open #controls-hint { display: none; }
+    #layout.editor-open #hud-bottom { grid-template-columns: 1fr; }
+    #layout.editor-open #ability-bar { grid-column: 1; gap: 6px; }
+    #layout.editor-open .ab-slot { width: 112px; min-height: 56px; padding: 5px 7px 8px; }
+    @media (max-width: 1040px) {
+      #status { display: none; }
+      #controls-hint { display: none; }
+      #hud-bottom { grid-template-columns: 1fr; }
+      #ability-bar { grid-column: 1; }
     }
 
     /* ── Victory Banner ───────────────────────────────────────────────── */
@@ -801,6 +961,7 @@
             </div>
             <div class="bar-track"><div id="p1-hp-fill" class="bar-fill"></div></div>
             <div class="poise-track"><div id="p1-poise-fill" class="poise-fill"></div></div>
+            <div id="p1-mini-cds" class="mini-cds" hidden></div>
           </div>
         </div>
 
@@ -820,12 +981,14 @@
             </div>
             <div class="bar-track"><div id="p2-hp-fill" class="bar-fill"></div></div>
             <div class="poise-track"><div id="p2-poise-fill" class="poise-fill"></div></div>
+            <div id="p2-mini-cds" class="mini-cds" hidden></div>
           </div>
         </div>
       </div>
 
       <div id="hud-bottom" hidden>
         <div id="status">Booting WebGPU...</div>
+        <div id="ability-bar" hidden></div>
         <div id="controls-hint"></div>
       </div>
 
