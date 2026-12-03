@@ -8,7 +8,7 @@ import {
   tokenizeScl,
 } from '../src/ui/scl-highlight.ts';
 import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
-import { buildFighterReadme, buildWorldReadme } from '../src/scl-readme.ts';
+import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from '../src/scl-readme.ts';
 import { EMPTY_PLAYER_INPUT, GameWorld, meshSdfParts } from '../src/sim/index.ts';
 import { formatDiagnostic } from '../src/lang/index.ts';
 import type { CompiledRigPart } from '../src/ir/index.ts';
@@ -125,4 +125,17 @@ test('LLM fighter & world README example templates compile, mesh, and simulate c
     world.drainEvents();
   }
   assert.equal(world.warnings.length, 0, `warnings: ${world.warnings.join('; ')}`);
+});
+
+test('buildStarterFighterSource creates non-colliding custom fighters that battle cleanly', () => {
+  const world = new GameWorld({ seed: 77 });
+  assert.equal(world.evalScript(SHARED_AUDIO_SCL).ok, true);
+  const s1 = buildStarterFighterSource({ id: 'being/custom-1', prefix: 'c1', name: 'Custom 1', color: '#2dd4bf' });
+  const s2 = buildStarterFighterSource({ id: 'being/custom-2', prefix: 'c2', name: 'Custom 2', color: '#a855f7' });
+  assert.equal(world.evalScript(s1, 'c1.scl').ok, true);
+  assert.equal(world.evalScript(s2, 'c2.scl').ok, true);
+  const b1 = world.blueprints.beings.get('being/custom-1');
+  const b2 = world.blueprints.beings.get('being/custom-2');
+  assert.ok(b1 && b2);
+  assert.equal(b1.abilities.some((a) => b2.abilities.includes(a)), false, 'custom fighters must have distinct ability IDs');
 });

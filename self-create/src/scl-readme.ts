@@ -5,6 +5,192 @@ export interface ReadmeTargetOptions {
   readonly targetName?: string;
 }
 
+export interface StarterFighterOptions {
+  /** Blueprint ID (e.g. `being/custom-1`). */
+  readonly id: string;
+  /** Short unique keyword prefix for ability/projectile/sound IDs (e.g. `c1` or `lamp`). */
+  readonly prefix: string;
+  /** Display name shown on the roster card and HUD. */
+  readonly name: string;
+  /** Primary body color (`#rrggbb`). */
+  readonly color?: string;
+  /** Shaded body color (`#rrggbb`). */
+  readonly shade?: string;
+  /** Ink outline color (`#rrggbb`). */
+  readonly ink?: string;
+  /** Glow/accent color (`#rrggbb`). */
+  readonly glow?: string;
+}
+
+/**
+ * Generates a clean, playable, uniquely namespaced starter fighter in pure SCL.
+ * Reused by both the `+ New` roster button and the LLM character README example
+ * so multiple custom fighters never collide on ability, projectile, or sound IDs.
+ */
+export function buildStarterFighterSource(opts: StarterFighterOptions): string {
+  const {
+    id,
+    prefix,
+    name,
+    color = '#2dd4bf',
+    shade = '#0d9488',
+    ink = '#0b3b38',
+    glow = '#fde047',
+  } = opts;
+  const nsSlug = prefix.replace(/[^a-z0-9-]/gi, '').toLowerCase() || 'custom';
+  const safeName = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `(ns workshop.custom-${nsSlug})
+
+(def body  {:color (rgb "${color}") :shade (rgb "${shade}") :ink (rgb "${ink}") :rim 0.48})
+(def cream {:color (rgb "#fff5dc") :shade (rgb "#e6d2a8") :ink (rgb "#574325")})
+(def brass {:color (rgb "#f59e0b") :shade (rgb "#d97706") :ink (rgb "#5c3004") :metallic 0.55})
+(def spark {:color (rgb "${glow}") :ink (rgb "#665106") :emissive (rgb "${glow}") :emissive-strength 0.42})
+(def dark  {:color (rgb "#283044") :shade (rgb "#181d2b") :ink (rgb "#0b0e17")})
+
+(defsound :sound/${prefix}-ping
+  {:duration 0.24
+   :layers [{:osc :triangle :freq [720 1120] :curve :exp :env {:a 0.005 :d 0.19 :s 0.0} :gain 0.55}]})
+
+(defprojectile :proj/${prefix}-orb
+  {:form (union
+           (paint spark (sphere 0.21))
+           (paint brass (rot [90 0 0] (torus {:major 0.22 :minor 0.035}))))
+   :radius 0.24 :speed 18.5 :gravity 0.4 :lifetime 2.3
+   :damage 17 :poise-damage 14 :knockback 5.5
+   :color (rgb "${glow}")})
+
+(defability :ability/${prefix}-bonk
+  {:name "Lantern Bonk" :verb :melee :style :swing
+   :move-policy :slow :move-speed-mult 0.6 :cooldown 0.48 :range [0 3.2]
+   :stages
+   [{:name :windup :kind :telegraph :duration 0.09
+     :on-start (fn [{:keys [self]}] [[:sound/play :sound/wrench-swing {:at (:pos self) :pitch 1.15}]])}
+    {:name :strike :kind :active :duration 0.16 :lock-facing true
+     :on-start (fn [{:keys [self]}]
+                 (let [hit (v+ (:pos self) (vrot-y [0 0.9 1.5] (:yaw self)))]
+                   [[:damage/cone {:range 3.3 :angle 115 :amount 25 :poise 30 :knockback 8.0}]
+                    [:fx/emit :burst {:at hit :count 8 :color (rgb "${glow}")}]
+                    [:sound/play :sound/${prefix}-ping {:at hit :pitch 0.95}]]))}
+    {:name :recover :kind :recovery :duration 0.15}]})
+
+(defability :ability/${prefix}-shot
+  {:name "Glow Bolt" :verb :ranged :style :shoot
+   :move-policy :free :cooldown 0.95 :range [0 18.0]
+   :stages
+   [{:name :aim :kind :telegraph :duration 0.08}
+    {:name :fire :kind :active :duration 0.12
+     :on-start (fn [{:keys [self state]}]
+                 (let [angles (if (= (:phase state) 2) [-10 10] [0])
+                       origin (v+ (:pos self) [0 1.05 0.5])]
+                   (conj
+                     (vec (for [a angles]
+                            [:projectile/fire :proj/${prefix}-orb {:at origin :dir (vrot-y [0 0 1] (+ (:yaw self) a))}]))
+                     [:sound/play :sound/${prefix}-ping {:at origin :pitch 1.2}])))}
+    {:name :recover :kind :recovery :duration 0.12}]})
+
+(defability :ability/${prefix}-zip
+  {:name "Flash Zip" :verb :dash :style :dodge
+   :move-policy :free :interruptible false :cooldown 1.2 :range [0 4.5]
+   :stages
+   [{:name :zip :kind :active :duration 0.20 :lock-facing true
+     :on-start (fn [{:keys [self]}]
+                 [[:sound/play :sound/dash-whoosh {:at (:pos self) :pitch 1.2}]
+                  [:fx/emit :burst {:at (:pos self) :count 6 :color (rgb "${color}")}]])}
+    {:name :recover :kind :recovery :duration 0.10}]})
+
+(defability :ability/${prefix}-flare
+  {:name "Bright Cheer" :verb :emote :style :taunt
+   :move-policy :slow :cooldown 2.0 :range [0 3.0]
+   :stages
+   [{:name :shine :kind :active :duration 0.50
+     :on-start (fn [{:keys [self]}]
+                 [[:say "LIGHTS OUT!" :duration 2.0]
+                  [:sound/play :sound/${prefix}-ping {:at (:pos self) :pitch 1.35}]
+                  [:fx/emit :shockwave {:at (:pos self) :radius 3.4 :color (rgb "${glow}")}]])}]})
+
+(defbeing :${id}
+  {:name "${safeName}"
+   :tags #{:fighter :construct :custom}
+   :stats {:hp 235 :poise 76 :armor 7 :speed 5.8 :run-mult 1.44 :turn-rate 520 :jump-speed 9.2 :radius 0.62 :mass 58}
+   :locomotion {:gait :biped :stride 2.0 :step-height 0.28 :waddle 0.38}
+   :senses {:vision-range 30 :aggro-radius 28}
+   :abilities [:ability/${prefix}-bonk :ability/${prefix}-shot :ability/${prefix}-zip :ability/${prefix}-flare]
+   :state {:phase 1}
+
+   :body
+   (part :torso
+     {:role :torso :mass 28
+      :form (union
+              (paint body  (at [0 0.78 0] (cylinder {:r 0.40 :h 0.68 :round 0.12})))
+              (paint brass (at [0 0.52 0] (torus {:major 0.39 :minor 0.048})))
+              (paint spark (at [0 0.80 0.38] (sphere 0.14))))}
+
+     (joint :neck {:at [0 1.15 0] :role :head}
+       (part :head
+         {:role :head :mass 16
+          :form (union
+                  (paint spark (at [0 0.28 0] (cylinder {:r 0.34 :h 0.46 :round 0.09})))
+                  (paint brass (at [0 0.04 0] (cylinder {:r 0.39 :h 0.10 :round 0.03})))
+                  (paint brass (at [0 0.52 0] (cylinder {:r 0.42 :h 0.10 :round 0.03})))
+                  (paint body  (at [0 0.56 0] (cone {:r 0.46 :h 0.34})))
+                  (paint brass (at [0 0.92 0] (rot [90 0 0] (torus {:major 0.11 :minor 0.03}))))
+                  (mirror :x (at [0.15 0.30 0.31] (eye {:r 0.115 :pupil 0.48})))
+                  (paint dark  (at [0 0.15 0.35] (ellipsoid [0.14 0.05 0.04]))))}))
+
+     (joint :arm-right {:at [-0.44 0.92 0] :role :arm-right :side :right :phase 0.5}
+       (part :${prefix}-ar
+         {:form (union
+                  (paint cream (capsule {:from [0 0 0] :to [-0.18 -0.24 0.16] :r 0.095}))
+                  (paint brass (at [-0.20 -0.26 0.20] (sphere 0.12)))
+                  (at [-0.22 -0.14 0.24]
+                    (rot [20 0 28]
+                      (union
+                        (paint dark  (cylinder {:r 0.042 :h 0.82 :round 0.015}))
+                        (paint spark (at [0 0.45 0] (sphere 0.17)))))))}))
+
+     (joint :arm-left {:at [0.44 0.92 0] :role :arm-left :side :left :phase 0.0}
+       (part :${prefix}-al
+         {:form (union
+                  (paint cream (capsule {:from [0 0 0] :to [0.18 -0.24 0.14] :r 0.095}))
+                  (paint brass (at [0.20 -0.26 0.17] (sphere 0.12))))}))
+
+     (joint :leg-left {:at [0.22 0.44 0] :role :leg :side :left :phase 0.0}
+       (part :${prefix}-ll
+         {:form (union
+                  (paint cream (tapered-capsule {:from [0 0 0] :to [0.04 -0.30 0] :r1 0.13 :r2 0.10}))
+                  (paint brass (at [0.05 -0.36 0.08] (ellipsoid [0.16 0.11 0.23]))))}))
+     (joint :leg-right {:at [-0.22 0.44 0] :role :leg :side :right :phase 0.5}
+       (part :${prefix}-lr
+         {:form (union
+                  (paint cream (tapered-capsule {:from [0 0 0] :to [-0.04 -0.30 0] :r1 0.13 :r2 0.10}))
+                  (paint brass (at [-0.05 -0.36 0.08] (ellipsoid [0.16 0.11 0.23]))))})))
+
+   :brain
+   {:initial :combat :tick-rate 9
+    :states
+    {:combat
+     {:tick
+      (fn [{:keys [self state target]}]
+        (when (some? target)
+          (cond
+            (and (= (:phase state) 1) (< (:hp-ratio self) 0.5))
+            [[:state/assoc :phase 2]
+             [:say "OVERBRIGHT!" :duration 2.2]
+             [:sound/play :sound/${prefix}-ping {:at (:pos self) :pitch 1.4}]
+             [:fx/emit :shockwave {:at (:pos self) :radius 4.0 :color (rgb "${glow}")}]
+             [:buff/apply (:id self) {:stat :speed :mult 1.24 :duration 999}]]
+            (<= (:dist target) 3.1)
+            [[:face (:pos target)] [:cast :ability/${prefix}-bonk {:target (:pos target)}]]
+            (and (>= (:dist target) 4.4) (rng/chance 0.36))
+            [[:face (:pos target)] [:cast :ability/${prefix}-shot {:target (:pos target)}]]
+            :else
+            [[:move/toward (:pos target) :speed 1.08 :stop-dist 2.2]])))}}
+    :on {:stagger (fn [_] [[:say "FLICKER...!" :duration 1.6]])
+         :death   (fn [{:keys [self]}] [[:say "BURNED OUT..." :duration 2.0]
+                                        [:sound/play :sound/${prefix}-ping {:at (:pos self) :pitch 0.55}]])}}})
+`;
+}
+
 /**
  * Generates a self-contained, LLM-ready Markdown guide for authoring a playable
  * 3D cel-shaded fighter in **SCL** (`self-create` Lisp).
@@ -204,155 +390,7 @@ Return a vector of pure intents (or \`nil\`):
 ## Complete Verified Working Example
 
 \`\`\`clojure
-(ns workshop.custom-starter)
-
-(def teal  {:color (rgb "#2dd4bf") :shade (rgb "#0d9488") :ink (rgb "#0b3b38") :rim 0.48})
-(def cream {:color (rgb "#fff5dc") :shade (rgb "#e6d2a8") :ink (rgb "#574325")})
-(def brass {:color (rgb "#f59e0b") :shade (rgb "#d97706") :ink (rgb "#5c3004") :metallic 0.55})
-(def spark {:color (rgb "#fde047") :ink (rgb "#665106") :emissive (rgb "#facc15") :emissive-strength 0.42})
-(def dark  {:color (rgb "#283044") :shade (rgb "#181d2b") :ink (rgb "#0b0e17")})
-
-(defsound :sound/lamp-ping
-  {:duration 0.24
-   :layers [{:osc :triangle :freq [720 1120] :curve :exp :env {:a 0.005 :d 0.19 :s 0.0} :gain 0.55}]})
-
-(defprojectile :proj/lamp-orb
-  {:form (union
-           (paint spark (sphere 0.21))
-           (paint brass (rot [90 0 0] (torus {:major 0.22 :minor 0.035}))))
-   :radius 0.24 :speed 18.5 :gravity 0.4 :lifetime 2.3
-   :damage 17 :poise-damage 14 :knockback 5.5
-   :color (rgb "#fde047")})
-
-(defability :ability/lamp-bonk
-  {:name "Lantern Bonk" :verb :melee :style :swing
-   :move-policy :slow :move-speed-mult 0.6 :cooldown 0.48 :range [0 3.2]
-   :stages
-   [{:name :windup :kind :telegraph :duration 0.09
-     :on-start (fn [{:keys [self]}] [[:sound/play :sound/wrench-swing {:at (:pos self) :pitch 1.15}]])}
-    {:name :strike :kind :active :duration 0.16 :lock-facing true
-     :on-start (fn [{:keys [self]}]
-                 (let [hit (v+ (:pos self) (vrot-y [0 0.9 1.5] (:yaw self)))]
-                   [[:damage/cone {:range 3.3 :angle 115 :amount 25 :poise 30 :knockback 8.0}]
-                    [:fx/emit :burst {:at hit :count 8 :color (rgb "#fde047")}]
-                    [:sound/play :sound/lamp-ping {:at hit :pitch 0.95}]]))}
-    {:name :recover :kind :recovery :duration 0.15}]})
-
-(defability :ability/lamp-shot
-  {:name "Glow Bolt" :verb :ranged :style :shoot
-   :move-policy :free :cooldown 0.95 :range [0 18.0]
-   :stages
-   [{:name :aim :kind :telegraph :duration 0.08}
-    {:name :fire :kind :active :duration 0.12
-     :on-start (fn [{:keys [self state]}]
-                 (let [angles (if (= (:phase state) 2) [-10 10] [0])
-                       origin (v+ (:pos self) [0 1.05 0.5])]
-                   (conj
-                     (vec (for [a angles]
-                            [:projectile/fire :proj/lamp-orb {:at origin :dir (vrot-y [0 0 1] (+ (:yaw self) a))}]))
-                     [:sound/play :sound/lamp-ping {:at origin :pitch 1.2}])))}
-    {:name :recover :kind :recovery :duration 0.12}]})
-
-(defability :ability/lamp-zip
-  {:name "Flash Zip" :verb :dash :style :dodge
-   :move-policy :free :interruptible false :cooldown 1.2 :range [0 4.5]
-   :stages
-   [{:name :zip :kind :active :duration 0.20 :lock-facing true
-     :on-start (fn [{:keys [self]}]
-                 [[:sound/play :sound/dash-whoosh {:at (:pos self) :pitch 1.2}]
-                  [:fx/emit :burst {:at (:pos self) :count 6 :color (rgb "#2dd4bf")}]])}
-    {:name :recover :kind :recovery :duration 0.10}]})
-
-(defability :ability/lamp-flare
-  {:name "Bright Cheer" :verb :emote :style :taunt
-   :move-policy :slow :cooldown 2.0 :range [0 3.0]
-   :stages
-   [{:name :shine :kind :active :duration 0.50
-     :on-start (fn [{:keys [self]}]
-                 [[:say "LIGHTS OUT!" :duration 2.0]
-                  [:sound/play :sound/lamp-ping {:at (:pos self) :pitch 1.35}]
-                  [:fx/emit :shockwave {:at (:pos self) :radius 3.4 :color (rgb "#fde047")}]])}]})
-
-(defbeing :${targetId}
-  {:name "Lantern Imp"
-   :tags #{:fighter :construct}
-   :stats {:hp 235 :poise 76 :armor 7 :speed 5.8 :run-mult 1.44 :turn-rate 520 :jump-speed 9.2 :radius 0.62 :mass 58}
-   :locomotion {:gait :biped :stride 2.0 :step-height 0.28 :waddle 0.38}
-   :senses {:vision-range 30 :aggro-radius 28}
-   :abilities [:ability/lamp-bonk :ability/lamp-shot :ability/lamp-zip :ability/lamp-flare]
-   :state {:phase 1}
-
-   :body
-   (part :torso
-     {:role :torso :mass 28
-      :form (union
-              (paint teal  (at [0 0.78 0] (cylinder {:r 0.40 :h 0.68 :round 0.12})))
-              (paint brass (at [0 0.52 0] (torus {:major 0.39 :minor 0.048})))
-              (paint spark (at [0 0.80 0.38] (sphere 0.14))))}
-
-     (joint :neck {:at [0 1.15 0] :role :head}
-       (part :head
-         {:role :head :mass 16
-          :form (union
-                  (paint spark (at [0 0.28 0] (cylinder {:r 0.34 :h 0.46 :round 0.09})))
-                  (paint brass (at [0 0.04 0] (cylinder {:r 0.39 :h 0.10 :round 0.03})))
-                  (paint brass (at [0 0.52 0] (cylinder {:r 0.42 :h 0.10 :round 0.03})))
-                  (paint teal  (at [0 0.56 0] (cone {:r 0.46 :h 0.34})))
-                  (paint brass (at [0 0.92 0] (rot [90 0 0] (torus {:major 0.11 :minor 0.03}))))
-                  (mirror :x (at [0.15 0.30 0.31] (eye {:r 0.115 :pupil 0.48})))
-                  (paint dark  (at [0 0.15 0.35] (ellipsoid [0.14 0.05 0.04]))))}))
-
-     (joint :arm-right {:at [-0.44 0.92 0] :role :arm-right :side :right :phase 0.5}
-       (part :li-ar
-         {:form (union
-                  (paint cream (capsule {:from [0 0 0] :to [-0.18 -0.24 0.16] :r 0.095}))
-                  (paint brass (at [-0.20 -0.26 0.20] (sphere 0.12)))
-                  (at [-0.22 -0.14 0.24]
-                    (rot [20 0 28]
-                      (union
-                        (paint dark  (cylinder {:r 0.042 :h 0.82 :round 0.015}))
-                        (paint spark (at [0 0.45 0] (sphere 0.17)))))))}))
-
-     (joint :arm-left {:at [0.44 0.92 0] :role :arm-left :side :left :phase 0.0}
-       (part :li-al
-         {:form (union
-                  (paint cream (capsule {:from [0 0 0] :to [0.18 -0.24 0.14] :r 0.095}))
-                  (paint brass (at [0.20 -0.26 0.17] (sphere 0.12))))}))
-
-     (joint :leg-left {:at [0.22 0.44 0] :role :leg :side :left :phase 0.0}
-       (part :li-ll
-         {:form (union
-                  (paint cream (tapered-capsule {:from [0 0 0] :to [0.04 -0.30 0] :r1 0.13 :r2 0.10}))
-                  (paint brass (at [0.05 -0.36 0.08] (ellipsoid [0.16 0.11 0.23]))))}))
-     (joint :leg-right {:at [-0.22 0.44 0] :role :leg :side :right :phase 0.5}
-       (part :li-lr
-         {:form (union
-                  (paint cream (tapered-capsule {:from [0 0 0] :to [-0.04 -0.30 0] :r1 0.13 :r2 0.10}))
-                  (paint brass (at [-0.05 -0.36 0.08] (ellipsoid [0.16 0.11 0.23]))))})))
-
-   :brain
-   {:initial :combat :tick-rate 9
-    :states
-    {:combat
-     {:tick
-      (fn [{:keys [self state target]}]
-        (when (some? target)
-          (cond
-            (and (= (:phase state) 1) (< (:hp-ratio self) 0.5))
-            [[:state/assoc :phase 2]
-             [:say "OVERBRIGHT!" :duration 2.2]
-             [:sound/play :sound/lamp-ping {:at (:pos self) :pitch 1.4}]
-             [:fx/emit :shockwave {:at (:pos self) :radius 4.0 :color (rgb "#fde047")}]
-             [:buff/apply (:id self) {:stat :speed :mult 1.24 :duration 999}]]
-            (<= (:dist target) 3.1)
-            [[:face (:pos target)] [:cast :ability/lamp-bonk {:target (:pos target)}]]
-            (and (>= (:dist target) 4.4) (rng/chance 0.36))
-            [[:face (:pos target)] [:cast :ability/lamp-shot {:target (:pos target)}]]
-            :else
-            [[:move/toward (:pos target) :speed 1.08 :stop-dist 2.2]])))}}
-    :on {:stagger (fn [_] [[:say "FLICKER...!" :duration 1.6]])
-         :death   (fn [{:keys [self]}] [[:say "BURNED OUT..." :duration 2.0]
-                                        [:sound/play :sound/lamp-ping {:at (:pos self) :pitch 0.55}]])}}})
+${buildStarterFighterSource({ id: targetId, prefix: 'lamp', name: 'Lantern Imp' }).trimEnd()}
 \`\`\`
 
 ---
