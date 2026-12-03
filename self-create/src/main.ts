@@ -31,18 +31,19 @@ const hudTopEl = document.getElementById('hud-top')!;
 const hudBottomEl = document.getElementById('hud-bottom')!;
 const statusEl = document.getElementById('status')!;
 const controlsHintEl = document.getElementById('controls-hint')!;
-const p1SwatchEl = document.getElementById('p1-swatch')!;
+const p1HudAvatarEl = document.getElementById('p1-hud-avatar') as HTMLImageElement;
 const p1NameEl = document.getElementById('p1-name')!;
 const p1BadgeEl = document.getElementById('p1-badge')!;
 const p1HpFill = document.getElementById('p1-hp-fill')!;
 const p1PoiseFill = document.getElementById('p1-poise-fill')!;
-const p2SwatchEl = document.getElementById('p2-swatch')!;
+const p2HudAvatarEl = document.getElementById('p2-hud-avatar') as HTMLImageElement;
 const p2NameEl = document.getElementById('p2-name')!;
 const p2BadgeEl = document.getElementById('p2-badge')!;
 const p2HpFill = document.getElementById('p2-hp-fill')!;
 const p2PoiseFill = document.getElementById('p2-poise-fill')!;
 
 const victoryBannerEl = document.getElementById('victory-banner')!;
+const victoryAvatarEl = document.getElementById('victory-avatar') as HTMLImageElement;
 const victoryTitleEl = document.getElementById('victory-title')!;
 const victorySubEl = document.getElementById('victory-sub')!;
 const victoryRematchBtn = document.getElementById('victory-rematch') as HTMLButtonElement;
@@ -68,17 +69,22 @@ const renderer = new ArenaRenderer({
   forceWebGL,
 });
 
-// ── Screen & Selection State ─────────────────────────────────────────────
+// ── Screen, Roster & Portrait Cache State ────────────────────────────────
 
 type ScreenMode = 'select' | 'fight';
 let screenMode: ScreenMode = 'select';
 let aiVsAi = startAiVsAi;
 let activeSlot: 1 | 2 = 1;
-let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0]; // Tinkerer Goblin
-let p2Entry: RosterEntry = (paramP2 ? findRosterEntry(paramP2) : undefined) ?? ROSTER[1]; // Furnace Golem
+let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0];
+let p2Entry: RosterEntry = (paramP2 ? findRosterEntry(paramP2) : undefined) ?? ROSTER[1];
+let hoveredEntry: RosterEntry | null = null;
 let fighter1Id: number | null = null;
 let fighter2Id: number | null = null;
 let matchEnded = false;
+
+/** Live-rendered 3D cel-shaded portrait data URLs keyed by blueprint ID. */
+const portraitUrls = new Map<string, string>();
+const portraitQueue: RosterEntry[] = [];
 
 function loadAllRosterBlueprints(): void {
   const sRes = world.evalScript(SHARED_AUDIO_SCL, 'shared-audio.scl');
@@ -93,40 +99,77 @@ function loadAllRosterBlueprints(): void {
   }
 }
 
-function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry): void {
+function capturePortrait(entry: RosterEntry): string | null {
+  const existing = portraitUrls.get(entry.id);
+  if (existing) return existing;
+  const bp = world.blueprints.beings.get(entry.id);
+  if (!bp) return null;
+  const url = renderer.renderPortrait(bp, entry.color, 192);
+  if (url) {
+    portraitUrls.set(entry.id, url);
+  }
+  return url;
+}
+
+function generateAllPortraitsNow(): void {
+  for (const entry of ROSTER) {
+    capturePortrait(entry);
+  }
+  portraitQueue.length = 0;
+}
+
+function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry, isPreviewing: boolean): void {
   const isP1 = slot === 1;
   const isActive = activeSlot === slot;
-  el.className = 'slot-card' + (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
-  const label = isP1 ? (aiVsAi ? 'Fighter 1 • AI' : 'Fighter 1 • YOU') : 'Fighter 2 • AI';
+  el.className =
+    'slot-card' +
+    (!isP1 ? ' p2-layout' : '') +
+    (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
+
+  const cornerTag = isP1 ? (aiVsAi ? 'AI 1' : '1P') : '2P';
+  const pickHint = isActive
+    ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">${isPreviewing ? 'Previewing' : 'Selecting…'}</span>`
+    : `<span class="slot-pick-hint idle">Click to Pick</span>`;
+
   const hpPct = Math.round((entry.stats.hp / 340) * 100);
   const spdPct = Math.round((entry.stats.speed / 6.5) * 100);
   const pwrPct = Math.round((entry.stats.power / 10) * 100);
+  const url = portraitUrls.get(entry.id);
 
   el.innerHTML = `
-    <div class="slot-head">
-      <div class="slot-name-row">
-        <span class="swatch" style="background:${entry.color}"></span>
+    <div class="slot-portrait-wrap" style="background:${entry.color}33">
+      ${url ? `<img src="${url}" alt="${entry.name}" class="${!isP1 ? 'flipped' : ''}">` : ''}
+      <span class="slot-portrait-corner ${isP1 ? 'p1' : 'p2'}">${cornerTag}</span>
+    </div>
+    <div class="slot-info">
+      <div class="slot-head">
         <span class="slot-name">${entry.name}</span>
+        ${pickHint}
       </div>
-      <span class="slot-tag ${isP1 ? 'p1' : 'p2'}">${label}</span>
-    </div>
-    <div class="slot-role">${entry.role} • ${entry.gait} gait</div>
-    <div class="slot-stats">
-      <div>HP ${entry.stats.hp}<div class="mini-bar"><div style="width:${hpPct}%;background:#22c55e"></div></div></div>
-      <div>SPD ${entry.stats.speed}<div class="mini-bar"><div style="width:${spdPct}%;background:#3b82f6"></div></div></div>
-      <div>PWR ${entry.stats.power}/10<div class="mini-bar"><div style="width:${pwrPct}%;background:#f97316"></div></div></div>
-    </div>
-    <div class="slot-moves">
-      <strong>LMB:</strong> ${entry.moves.primary} &nbsp;•&nbsp;
-      <strong>RMB:</strong> ${entry.moves.secondary} &nbsp;•&nbsp;
-      <strong>Shift:</strong> ${entry.moves.dash}
+      <div class="slot-role">${entry.role} • ${entry.gait} gait</div>
+      <div class="slot-stats">
+        <div>HP ${entry.stats.hp}<div class="mini-bar"><div style="width:${hpPct}%;background:#22c55e"></div></div></div>
+        <div>SPD ${entry.stats.speed}<div class="mini-bar"><div style="width:${spdPct}%;background:#3b82f6"></div></div></div>
+        <div>PWR ${entry.stats.power}/10<div class="mini-bar"><div style="width:${pwrPct}%;background:#f97316"></div></div></div>
+      </div>
+      <div class="slot-moves">
+        <strong>LMB:</strong> ${entry.moves.primary} &nbsp;•&nbsp;
+        <strong>RMB:</strong> ${entry.moves.secondary} &nbsp;•&nbsp;
+        <strong>Shift:</strong> ${entry.moves.dash}
+      </div>
     </div>
   `;
 }
 
+function updateSlotCards(): void {
+  const showP1 = hoveredEntry && activeSlot === 1 ? hoveredEntry : p1Entry;
+  const showP2 = hoveredEntry && activeSlot === 2 ? hoveredEntry : p2Entry;
+  renderSlotCard(slotP1El, 1, showP1, Boolean(hoveredEntry && activeSlot === 1 && hoveredEntry.id !== p1Entry.id));
+  renderSlotCard(slotP2El, 2, showP2, Boolean(hoveredEntry && activeSlot === 2 && hoveredEntry.id !== p2Entry.id));
+}
+
 function renderRosterUi(): void {
-  renderSlotCard(slotP1El, 1, p1Entry);
-  renderSlotCard(slotP2El, 2, p2Entry);
+  updateSlotCards();
   mode1pBtn.className = 'mode-btn' + (!aiVsAi ? ' active' : '');
   modeAiBtn.className = 'mode-btn' + (aiVsAi ? ' active' : '');
 
@@ -137,30 +180,50 @@ function renderRosterUi(): void {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className =
-      'roster-card' +
+      'roster-tile' +
       (isP1 && isP2 ? ' sel-both' : isP1 ? ' sel-p1' : isP2 ? ' sel-p2' : '');
+    btn.style.background = `${entry.color}33`;
 
-    const badges =
-      (isP1 ? '<span class="rc-badge p1">P1</span>' : '') +
-      (isP2 ? '<span class="rc-badge p2">P2</span>' : '');
+    const url = portraitUrls.get(entry.id);
+    const p1Tag = isP1 ? `<span class="rt-badge p1">${aiVsAi ? 'AI1' : '1P'}</span>` : '';
+    const p2Tag = isP2 ? '<span class="rt-badge p2">2P</span>' : '';
 
     btn.innerHTML = `
-      <div class="rc-band" style="background:${entry.color}">${badges}</div>
-      <div class="rc-body">
-        <div class="rc-name">${entry.name}</div>
-        <div class="rc-role">${entry.role}</div>
-        <div class="rc-meta">${entry.stats.hp} HP • ${entry.gait}</div>
-      </div>
+      ${url ? `<img class="rt-img" src="${url}" alt="${entry.name}">` : ''}
+      <div class="rt-badges">${p1Tag}${p2Tag}</div>
+      <div class="rt-namebar">${entry.name}</div>
+      <div class="rt-accent-bar" style="background:${entry.color}"></div>
     `;
-    btn.title = `${entry.name}: ${entry.blurb}`;
+    btn.title = `${entry.name} (${entry.role}) — ${entry.blurb}`;
+
+    btn.addEventListener('mouseenter', () => {
+      hoveredEntry = entry;
+      updateSlotCards();
+    });
+    btn.addEventListener('mouseleave', () => {
+      if (hoveredEntry?.id === entry.id) {
+        hoveredEntry = null;
+        updateSlotCards();
+      }
+    });
     btn.addEventListener('click', () => {
       audio.unlock();
+      hoveredEntry = null;
       if (activeSlot === 1) {
         p1Entry = entry;
-        activeSlot = 2; // naturally advance to picking opponent next!
+        activeSlot = 2;
       } else {
         p2Entry = entry;
       }
+      renderRosterUi();
+      spawnPreviewStage();
+    });
+    btn.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      audio.unlock();
+      hoveredEntry = null;
+      p2Entry = entry;
+      activeSlot = 2;
       renderRosterUi();
       spawnPreviewStage();
     });
@@ -176,15 +239,15 @@ function spawnPreviewStage(): void {
   renderer.clearVfx();
   renderer.previewMode = true;
 
-  // Position both selected fighters side-by-side in a heroic 3/4 face-off!
+  // Position both selected fighters side-by-side in a heroic 3/4 face-off above the select deck
   const f1 = world.spawnBeing(p1Entry.id, {
-    at: [-2.35, 0, 0.45],
+    at: [-2.45, 0, 0.35],
     yawDeg: 30,
     faction: 'player',
     tag: 'preview',
   });
   const f2 = world.spawnBeing(p2Entry.id, {
-    at: [2.35, 0, 0.45],
+    at: [2.45, 0, 0.35],
     yawDeg: -30,
     faction: 'enemy',
     tag: 'preview',
@@ -199,6 +262,7 @@ function spawnPreviewStage(): void {
 function enterSelectScreen(): void {
   screenMode = 'select';
   matchEnded = false;
+  hoveredEntry = null;
   selectTopEl.hidden = false;
   vsBadgeEl.hidden = false;
   selectDeckEl.hidden = false;
@@ -221,6 +285,12 @@ function startMatch(): void {
   hudBottomEl.hidden = false;
   victoryBannerEl.hidden = true;
   overlayEl.innerHTML = '';
+
+  // Ensure corner HUD portraits are ready for both fighters
+  const p1Url = capturePortrait(p1Entry);
+  const p2Url = capturePortrait(p2Entry);
+  if (p1Url) p1HudAvatarEl.src = p1Url;
+  if (p2Url) p2HudAvatarEl.src = p2Url;
 
   world.entities.clear();
   world.projectiles.clear();
@@ -250,11 +320,9 @@ function startMatch(): void {
   fighter1Id = f1.id;
   fighter2Id = f2.id;
 
-  p1SwatchEl.style.background = p1Entry.color;
   p1NameEl.textContent = p1Entry.name;
   p1HpFill.style.background = p1Entry.color;
 
-  p2SwatchEl.style.background = p2Entry.color;
   p2NameEl.textContent = p2Entry.name;
   p2HpFill.style.background = p2Entry.color;
 
@@ -289,6 +357,7 @@ randomBtn.addEventListener('click', () => {
   if (i2 >= i1) i2++;
   p1Entry = ROSTER[i1];
   p2Entry = ROSTER[i2];
+  hoveredEntry = null;
   renderRosterUi();
   spawnPreviewStage();
 });
@@ -323,6 +392,13 @@ function runConsoleScript(source: string): void {
   } else {
     consoleOutEl.className = 'ok';
     consoleOutEl.textContent = `=> ${prStr(res.value)}  (fuel: ${res.fuelUsed.toLocaleString()})`;
+    // Refresh portraits if P1 or P2 blueprint was redefined
+    portraitUrls.delete(p1Entry.id);
+    portraitUrls.delete(p2Entry.id);
+    const u1 = capturePortrait(p1Entry);
+    const u2 = capturePortrait(p2Entry);
+    if (u1) p1HudAvatarEl.src = u1;
+    if (u2) p2HudAvatarEl.src = u2;
   }
 }
 
@@ -479,12 +555,17 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
     matchEnded = true;
     victoryBannerEl.hidden = false;
     if (!f1.alive && !f2.alive) {
+      victoryAvatarEl.hidden = true;
       victorySubEl.textContent = 'DOUBLE KNOCKOUT!';
       victoryTitleEl.textContent = "IT'S A DRAW!";
     } else if (f1.alive) {
+      const url = portraitUrls.get(p1Entry.id);
+      if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
       victorySubEl.textContent = aiVsAi ? 'FIGHTER 1 VICTORY!' : 'VICTORY!';
       victoryTitleEl.textContent = `${f1.name} Wins!`;
     } else {
+      const url = portraitUrls.get(p2Entry.id);
+      if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
       victorySubEl.textContent = aiVsAi ? 'FIGHTER 2 VICTORY!' : 'DEFEAT!';
       victoryTitleEl.textContent = `${f2.name} Wins!`;
     }
@@ -492,7 +573,6 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
 
   overlayEl.innerHTML = '';
   for (const item of overlays) {
-    // Main two fighters already have big top HUD bars
     if (item.kind === 'health' && (item.name === f1?.name || item.name === f2?.name) && world.entities.size <= 2) {
       continue;
     }
@@ -530,6 +610,13 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - lastNow) * 0.001);
   lastNow = now;
   accum += dt;
+
+  // Render any queued background portraits cleanly BEFORE the main scene draw (zero flicker!)
+  if (portraitQueue.length > 0 && screenMode === 'select') {
+    const next = portraitQueue.shift()!;
+    capturePortrait(next);
+    renderRosterUi();
+  }
 
   if (screenMode === 'select') {
     let steps = 0;
@@ -572,11 +659,13 @@ async function boot(): Promise<void> {
     startMatch();
     if (simTicksParam > 0) {
       for (let i = 0; i < simTicksParam; i++) world.step(EMPTY_PLAYER_INPUT);
-      const events = world.drainEvents();
-      const overlays = renderer.syncAndRender(world, events, SIM_DT);
-      updateCombatHud(overlays);
     }
+    const events = world.drainEvents();
+    const overlays = renderer.syncAndRender(world, events, SIM_DT);
+    updateCombatHud(overlays);
   } else {
+    // Render all 8 crisp 3D cel-shaded avatar portraits into cache (also pre-warms meshes for instant stage swaps!)
+    generateAllPortraitsNow();
     enterSelectScreen();
   }
 
