@@ -1,0 +1,659 @@
+import {
+  BackSide,
+  BoxGeometry,
+  BufferGeometry,
+  CircleGeometry,
+  Color,
+  CylinderGeometry,
+  DirectionalLight,
+  DoubleSide,
+  Group,
+  IcosahedronGeometry,
+  Mesh,
+  MeshBasicNodeMaterial,
+  NoToneMapping,
+  PCFShadowMap,
+  PerspectiveCamera,
+  RingGeometry,
+  Scene,
+  ShadowNodeMaterial,
+  SRGBColorSpace,
+  Vector3,
+  WebGPURenderer,
+} from 'three/webgpu';
+import type { CompiledBeing, CompiledProjectile, CompiledRigPart } from '../ir/index.ts';
+import { meshSdfParts } from '../sim/index.ts';
+import type { Entity, GameWorld, ProjectileEntity, WorldEvent } from '../sim/index.ts';
+import { buildMeshedGeometry, createCelMaterialRig } from './cel-material.ts';
+import type { CelMaterialRig } from './cel-material.ts';
+
+interface CachedPartMesh {
+  readonly geometries: readonly BufferGeometry[];
+  readonly boundsMinY: number;
+}
+
+interface CachedBeingMeshes {
+  readonly blueprint: CompiledBeing;
+  readonly parts: Map<string, CachedPartMesh>;
+  readonly groundOffsetY: number;
+}
+
+interface CachedProjMeshes {
+  readonly blueprint: CompiledProjectile;
+  readonly geometries: readonly BufferGeometry[];
+}
+
+interface EntityVisual {
+  readonly root: Group;
+  readonly animRoot: Group;
+  readonly jointGroups: Map<string, Group>;
+  readonly bodyMeshes: Mesh[];
+  readonly blueprint: CompiledBeing;
+  flashing: boolean;
+}
+
+interface TelegraphVisual {
+  readonly group: Group;
+  readonly fillMesh: Mesh;
+  readonly duration: number;
+  age: number;
+}
+
+interface ShockwaveVisual {
+  readonly mesh: Mesh;
+  readonly maxRadius: number;
+  readonly mat: MeshBasicNodeMaterial;
+  age: number;
+  readonly duration: number;
+}
+
+interface ParticleVisual {
+  readonly mesh: Mesh;
+  vx: number; vy: number; vz: number;
+  readonly gravity: number;
+  readonly baseScale: number;
+  age: number;
+  readonly duration: number;
+}
+
+export interface ScreenOverlayItem {
+  readonly kind: 'speech' | 'damage' | 'health';
+  readonly x: number;
+  readonly y: number;
+  readonly text?: string;
+  readonly crit?: boolean;
+  readonly hpRatio?: number;
+  readonly poiseRatio?: number;
+  readonly staggered?: boolean;
+  readonly name?: string;
+}
+
+export class ArenaRenderer {
+  readonly renderer: WebGPURenderer;
+  readonly scene: Scene;
+  readonly camera: PerspectiveCamera;
+  readonly rig: CelMaterialRig;
+
+  private readonly container: HTMLElement;
+  private readonly beingCache = new Map<string, CachedBeingMeshes>();
+  private readonly projCache = new Map<string, CachedProjMeshes>();
+  private readonly entityVisuals = new Map<number, EntityVisual>();
+  private readonly projVisuals = new Map<number, Group>();
+
+  private readonly telegraphs: TelegraphVisual[] = [];
+  private readonly shockwaves: ShockwaveVisual[] = [];
+  private readonly particles: ParticleVisual[] = [];
+  private readonly damageNumbers: { x: number; y: number; z: number; amount: number; crit: boolean; age: number }[] = [];
+
+  private readonly sphereGeo = new IcosahedronGeometry(1, 1);
+  private readonly ringGeo = new RingGeometry(0.84, 1.0, 40);
+  private readonly discGeo = new CircleGeometry(1.0, 40);
+
+  cameraYaw = 0.25; // slight 3/4 angle
+  cameraPitch = 0.44;
+  cameraDist = 11.5;
+  private readonly camTarget = new Vector3(0, 1.0, 0);
+  private shakeTime = 0;
+  private shakeIntensity = 0;
+  private initialized = false;
+  private meshRes: number;
+
+  constructor(opts: { container: HTMLElement; arenaRadius?: number; resolution?: number; forceWebGL?: boolean }) {
+    this.container = opts.container;
+    this.meshRes = opts.resolution ?? 44;
+
+    this.renderer = new WebGPURenderer({
+      antialias: true,
+      forceWebGL: opts.forceWebGL ?? false,
+    });
+    this.renderer.toneMapping = NoToneMapping;
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+
+    this.scene = new Scene();
+    this.scene.background = new Color(0xedf3fb);
+
+    this.camera = new PerspectiveCamera(40, 1, 0.1, 160);
+    this.rig = createCelMaterialRig();
+    this.rig.outlineWidth.value = 0.032;
+
+    this.buildArenaStage(opts.arenaRadius ?? 15.0);
+  }
+
+  private buildArenaStage(radius: number): void {
+    // Upper-left-front directional light matching our cel shader keyDir
+    const keyLight = new DirectionalLight(0xffffff, 1.0);
+    keyLight.position.set(-10, 22, 12);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(2048, 2048);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 55;
+    const ext = radius + 4;
+    keyLight.shadow.camera.left = -ext;
+    keyLight.shadow.camera.right = ext;
+    keyLight.shadow.camera.top = ext;
+    keyLight.shadow.camera.bottom = -ext;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.radius = 2.5;
+    this.scene.add(keyLight);
+
+    // Bright cartoon circular workshop arena slab + ink rim!
+    const topMat = new MeshBasicNodeMaterial({ color: new Color(0xf7f8fc), toneMapped: false });
+    const rimMat = new MeshBasicNodeMaterial({ color: new Color(0x28324a), toneMapped: false });
+    const sideMat = new MeshBasicNodeMaterial({ color: new Color(0xdbe3f0), toneMapped: false });
+
+    const slab = new Mesh(new CylinderGeometry(radius, radius + 0.35, 0.9, 64), sideMat);
+    slab.position.y = -0.46;
+    this.scene.add(slab);
+
+    const floorTop = new Mesh(new CircleGeometry(radius, 64), topMat);
+    floorTop.rotation.x = -Math.PI / 2;
+    floorTop.position.y = -0.006;
+    this.scene.add(floorTop);
+
+    // Bold dark cartoon ink border ring around arena edge
+    const outerInk = new Mesh(new RingGeometry(radius - 0.16, radius + 0.06, 64), rimMat);
+    outerInk.rotation.x = -Math.PI / 2;
+    outerInk.position.y = 0.004;
+    this.scene.add(outerInk);
+
+    // Subtle blueprint concentric rings & crosshairs on the workshop floor
+    const gridMat = new MeshBasicNodeMaterial({ color: new Color(0xdce5f4), toneMapped: false });
+    for (const r of [radius * 0.33, radius * 0.66]) {
+      const ring = new Mesh(new RingGeometry(r - 0.05, r + 0.05, 64), gridMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.001;
+      this.scene.add(ring);
+    }
+
+    // Soft cool-gray directional ground shadow receiver (matches reference illustration!)
+    const shadowMat = new ShadowNodeMaterial({
+      color: new Color(0x46526b),
+      opacity: 0.18,
+      transparent: true,
+    });
+    const shadowPlane = new Mesh(new CircleGeometry(radius, 64), shadowMat);
+    shadowPlane.rotation.x = -Math.PI / 2;
+    shadowPlane.position.y = 0.003;
+    shadowPlane.receiveShadow = true;
+    this.scene.add(shadowPlane);
+
+    // Chunky cel-shaded workshop perimeter bollards for strong 3D spatial reference
+    const postGeo = new BoxGeometry(0.7, 1.0, 0.7);
+    const postMat = new MeshBasicNodeMaterial({ color: new Color(0x88b4e8), toneMapped: false });
+    const postInkMat = new MeshBasicNodeMaterial({ color: new Color(0x1f365c), side: BackSide, toneMapped: false });
+    const capGeo = new BoxGeometry(0.84, 0.24, 0.84);
+    const capMat = new MeshBasicNodeMaterial({ color: new Color(0xff9b26), toneMapped: false });
+
+    const count = 8;
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.PI / 8;
+      const px = Math.cos(a) * (radius - 0.55);
+      const pz = Math.sin(a) * (radius - 0.55);
+      const postGroup = new Group();
+      postGroup.position.set(px, 0, pz);
+      postGroup.rotation.y = -a;
+
+      const post = new Mesh(postGeo, postMat);
+      post.position.y = 0.5;
+      post.castShadow = true;
+      postGroup.add(post);
+
+      const postOutline = new Mesh(postGeo, postInkMat);
+      postOutline.position.y = 0.5;
+      postOutline.scale.set(1.1, 1.06, 1.1);
+      postGroup.add(postOutline);
+
+      const cap = new Mesh(capGeo, capMat);
+      cap.position.y = 1.08;
+      cap.castShadow = true;
+      postGroup.add(cap);
+
+      const capOutline = new Mesh(capGeo, postInkMat);
+      capOutline.position.y = 1.08;
+      capOutline.scale.set(1.08, 1.24, 1.08);
+      postGroup.add(capOutline);
+
+      this.scene.add(postGroup);
+    }
+  }
+
+  async init(): Promise<{ backend: string }> {
+    if (this.initialized) return { backend: this.backendLabel() };
+    await this.renderer.init();
+    this.initialized = true;
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.display = 'block';
+    this.container.appendChild(this.renderer.domElement);
+    this.resize();
+    return { backend: this.backendLabel() };
+  }
+
+  backendLabel(): string {
+    const b = (this.renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend;
+    return b?.isWebGPUBackend ? 'WebGPU' : 'WebGL2';
+  }
+
+  resize(): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h, false);
+  }
+
+  private getOrBuildBeingCache(bp: CompiledBeing): CachedBeingMeshes {
+    const existing = this.beingCache.get(bp.id);
+    if (existing && existing.blueprint === bp) return existing;
+    if (existing) {
+      for (const pm of existing.parts.values()) {
+        for (const g of pm.geometries) g.dispose();
+      }
+    }
+
+    const parts = new Map<string, CachedPartMesh>();
+    let globalMinY = Infinity;
+
+    const walk = (part: CompiledRigPart, accY: number) => {
+      const partY = accY + part.offset[1];
+      const meshes = part.sdfParts.length > 0 ? meshSdfParts(part.sdfParts, { resolution: this.meshRes }) : [];
+      const geos: BufferGeometry[] = [];
+      let minY = Infinity;
+      for (const m of meshes) {
+        if (m.vertexCount === 0 || m.triangleCount === 0) continue;
+        geos.push(buildMeshedGeometry(m));
+        if (m.bounds[1] < minY) minY = m.bounds[1];
+      }
+      if (Number.isFinite(minY)) {
+        const worldY = partY + minY;
+        if (worldY < globalMinY) globalMinY = worldY;
+      }
+      parts.set(part.id, { geometries: geos, boundsMinY: minY });
+
+      for (const j of part.joints) {
+        walk(j.child, partY + j.at[1]);
+      }
+    };
+
+    walk(bp.body, 0);
+    const groundOffsetY = Number.isFinite(globalMinY) ? -globalMinY : 0;
+    const entry: CachedBeingMeshes = { blueprint: bp, parts, groundOffsetY };
+    this.beingCache.set(bp.id, entry);
+    return entry;
+  }
+
+  private buildEntityVisual(ent: Entity): EntityVisual {
+    const cache = this.getOrBuildBeingCache(ent.blueprint);
+    const root = new Group();
+    const animRoot = new Group();
+    animRoot.position.y = cache.groundOffsetY;
+    root.add(animRoot);
+
+    const jointGroups = new Map<string, Group>();
+    const bodyMeshes: Mesh[] = [];
+
+    const attachPart = (part: CompiledRigPart, parent: Group) => {
+      const partGroup = new Group();
+      partGroup.position.set(part.offset[0], part.offset[1], part.offset[2]);
+      parent.add(partGroup);
+
+      const pm = cache.parts.get(part.id);
+      if (pm) {
+        for (const geo of pm.geometries) {
+          const bodyMesh = new Mesh(geo, this.rig.bodyMaterial);
+          bodyMesh.castShadow = true;
+          bodyMesh.receiveShadow = false;
+          bodyMeshes.push(bodyMesh);
+          partGroup.add(bodyMesh);
+
+          const outlineMesh = new Mesh(geo, this.rig.outlineMaterial);
+          outlineMesh.castShadow = false;
+          outlineMesh.receiveShadow = false;
+          partGroup.add(outlineMesh);
+        }
+      }
+
+      for (const j of part.joints) {
+        const jGroup = new Group();
+        jGroup.position.set(j.at[0], j.at[1], j.at[2]);
+        partGroup.add(jGroup);
+        jointGroups.set(j.id, jGroup);
+        attachPart(j.child, jGroup);
+      }
+    };
+
+    attachPart(ent.blueprint.body, animRoot);
+    this.scene.add(root);
+
+    return {
+      root,
+      animRoot,
+      jointGroups,
+      bodyMeshes,
+      blueprint: ent.blueprint,
+      flashing: false,
+    };
+  }
+
+  private getOrBuildProjCache(bp: CompiledProjectile): CachedProjMeshes {
+    const existing = this.projCache.get(bp.id);
+    if (existing && existing.blueprint === bp) return existing;
+    const meshes = meshSdfParts(bp.sdfParts, { resolution: 22 });
+    const geos = meshes.filter((m) => m.triangleCount > 0).map((m) => buildMeshedGeometry(m));
+    const entry: CachedProjMeshes = { blueprint: bp, geometries: geos };
+    this.projCache.set(bp.id, entry);
+    return entry;
+  }
+
+  private handleEvent(ev: WorldEvent): void {
+    if (ev.kind === 'telegraph-ring') {
+      const group = new Group();
+      group.position.set(ev.x, ev.y, ev.z);
+      const col = new Color(ev.color[0], ev.color[1], ev.color[2]);
+
+      const outerMat = new MeshBasicNodeMaterial({ color: col, side: DoubleSide, transparent: true, opacity: 0.9, toneMapped: false });
+      const outer = new Mesh(this.ringGeo, outerMat);
+      outer.rotation.x = -Math.PI / 2;
+      outer.scale.setScalar(ev.radius);
+      group.add(outer);
+
+      const fillMat = new MeshBasicNodeMaterial({ color: col, side: DoubleSide, transparent: true, opacity: 0.28, toneMapped: false });
+      const fillMesh = new Mesh(this.discGeo, fillMat);
+      fillMesh.rotation.x = -Math.PI / 2;
+      fillMesh.position.y = -0.005;
+      fillMesh.scale.setScalar(0.05);
+      group.add(fillMesh);
+
+      this.scene.add(group);
+      this.telegraphs.push({ group, fillMesh, duration: ev.duration, age: 0 });
+    } else if (ev.kind === 'shockwave') {
+      const col = new Color(ev.color[0], ev.color[1], ev.color[2]);
+      const mat = new MeshBasicNodeMaterial({ color: col, side: DoubleSide, transparent: true, opacity: 0.9, toneMapped: false });
+      const mesh = new Mesh(this.ringGeo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(ev.x, ev.y, ev.z);
+      mesh.scale.setScalar(0.2);
+      this.scene.add(mesh);
+      this.shockwaves.push({ mesh, maxRadius: ev.radius, mat, age: 0, duration: 0.38 });
+    } else if (ev.kind === 'burst') {
+      const col = new Color(ev.color[0], ev.color[1], ev.color[2]);
+      const mat = new MeshBasicNodeMaterial({ color: col, toneMapped: false });
+      for (let i = 0; i < ev.count; i++) {
+        const a = (i / ev.count) * Math.PI * 2 + (i % 3) * 0.3;
+        const spd = 2.8 + (i % 4) * 1.4;
+        const mesh = new Mesh(this.sphereGeo, mat);
+        const s = 0.10 + (i % 3) * 0.04;
+        mesh.position.set(ev.x, ev.y, ev.z);
+        mesh.scale.setScalar(s);
+        this.scene.add(mesh);
+        this.particles.push({
+          mesh,
+          vx: Math.cos(a) * spd,
+          vy: 2.8 + (i % 3) * 1.6,
+          vz: Math.sin(a) * spd,
+          gravity: -14,
+          baseScale: s,
+          age: 0,
+          duration: 0.35 + (i % 3) * 0.08,
+        });
+      }
+    } else if (ev.kind === 'smoke') {
+      const mat = new MeshBasicNodeMaterial({ color: new Color(0xe6ebf5), toneMapped: false });
+      for (let i = 0; i < ev.count; i++) {
+        const a = (i / ev.count) * Math.PI * 2;
+        const spd = 0.8 + (i % 3) * 0.6;
+        const mesh = new Mesh(this.sphereGeo, mat);
+        const s = 0.16 + (i % 3) * 0.07;
+        mesh.position.set(ev.x + Math.cos(a) * 0.25, ev.y, ev.z + Math.sin(a) * 0.25);
+        mesh.scale.setScalar(s);
+        this.scene.add(mesh);
+        this.particles.push({
+          mesh,
+          vx: Math.cos(a) * spd,
+          vy: 1.5 + (i % 3) * 0.5,
+          vz: Math.sin(a) * spd,
+          gravity: 0.4,
+          baseScale: s,
+          age: 0,
+          duration: 0.55 + (i % 3) * 0.12,
+        });
+      }
+    } else if (ev.kind === 'shake') {
+      this.shakeTime = Math.max(this.shakeTime, ev.duration);
+      this.shakeIntensity = Math.max(this.shakeIntensity, ev.intensity);
+    } else if (ev.kind === 'damage-number') {
+      this.damageNumbers.push({ x: ev.x, y: ev.y, z: ev.z, amount: ev.amount, crit: ev.crit, age: 0 });
+    }
+  }
+
+  /** Syncs Three.js scene with GameWorld state, updates VFX, renders frame, and returns screen-space overlays. */
+  syncAndRender(world: GameWorld, events: readonly WorldEvent[], dt: number): ScreenOverlayItem[] {
+    if (!this.initialized) return [];
+
+    for (const ev of events) this.handleEvent(ev);
+
+    // 1. Sync entity visuals (spawn / hot-reload / remove / apply 4-layer procedural anim poses)
+    for (const [id, vis] of [...this.entityVisuals.entries()]) {
+      const ent = world.entities.get(id);
+      if (!ent || vis.blueprint !== ent.blueprint) {
+        this.scene.remove(vis.root);
+        this.entityVisuals.delete(id);
+      }
+    }
+
+    for (const ent of world.entities.values()) {
+      let vis = this.entityVisuals.get(ent.id);
+      if (!vis) {
+        vis = this.buildEntityVisual(ent);
+        this.entityVisuals.set(ent.id, vis);
+      }
+      const cache = this.beingCache.get(ent.blueprintId);
+      const groundY = cache?.groundOffsetY ?? 0;
+      const pose = ent.anim.pose;
+
+      vis.root.position.set(ent.x, ent.y, ent.z);
+      vis.root.rotation.y = ent.yaw;
+
+      vis.animRoot.position.set(
+        pose.rootOffset[0],
+        groundY + pose.rootOffset[1],
+        pose.rootOffset[2],
+      );
+      vis.animRoot.rotation.set(pose.rootRot[0], pose.rootRot[1], pose.rootRot[2]);
+      vis.animRoot.scale.set(pose.rootScale[0], pose.rootScale[1], pose.rootScale[2]);
+
+      for (const [jId, angles] of pose.joints) {
+        const jg = vis.jointGroups.get(jId);
+        if (jg) jg.rotation.set(angles[0], angles[1], angles[2]);
+      }
+
+      // Crisp 1-frame white cartoon hit-flash!
+      const shouldFlash = ent.anim.hitFlash > 0;
+      if (shouldFlash !== vis.flashing) {
+        vis.flashing = shouldFlash;
+        const mat = shouldFlash ? this.rig.hitFlashMaterial : this.rig.bodyMaterial;
+        for (const m of vis.bodyMeshes) m.material = mat;
+      }
+    }
+
+    // 2. Sync projectiles
+    for (const [id, group] of [...this.projVisuals.entries()]) {
+      if (!world.projectiles.has(id)) {
+        this.scene.remove(group);
+        this.projVisuals.delete(id);
+      }
+    }
+    for (const p of world.projectiles.values()) {
+      let g = this.projVisuals.get(p.id);
+      if (!g) {
+        const cache = this.getOrBuildProjCache(p.blueprint);
+        g = new Group();
+        for (const geo of cache.geometries) {
+          g.add(new Mesh(geo, this.rig.bodyMaterial));
+          g.add(new Mesh(geo, this.rig.outlineMaterial));
+        }
+        this.scene.add(g);
+        this.projVisuals.set(p.id, g);
+      }
+      g.position.set(p.x, p.y, p.z);
+      g.rotation.y += dt * 11;
+      g.rotation.x += dt * 7;
+    }
+
+    // 3. Step VFX
+    for (let i = this.telegraphs.length - 1; i >= 0; i--) {
+      const t = this.telegraphs[i];
+      t.age += dt;
+      if (t.age >= t.duration) {
+        this.scene.remove(t.group);
+        this.telegraphs.splice(i, 1);
+      } else {
+        const frac = Math.min(1, t.age / t.duration);
+        const outerScale = t.group.children[0].scale.x;
+        t.fillMesh.scale.setScalar(Math.max(0.05, outerScale * frac));
+      }
+    }
+
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.age += dt;
+      if (sw.age >= sw.duration) {
+        this.scene.remove(sw.mesh);
+        sw.mat.dispose();
+        this.shockwaves.splice(i, 1);
+      } else {
+        const t = sw.age / sw.duration;
+        sw.mesh.scale.setScalar(0.3 + sw.maxRadius * (1 - (1 - t) * (1 - t)));
+        sw.mat.opacity = 0.9 * (1 - t);
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const pt = this.particles[i];
+      pt.age += dt;
+      if (pt.age >= pt.duration) {
+        this.scene.remove(pt.mesh);
+        this.particles.splice(i, 1);
+      } else {
+        pt.vy += pt.gravity * dt;
+        pt.mesh.position.x += pt.vx * dt;
+        pt.mesh.position.y = Math.max(0.05, pt.mesh.position.y + pt.vy * dt);
+        pt.mesh.position.z += pt.vz * dt;
+        const shrink = 1 - pt.age / pt.duration;
+        pt.mesh.scale.setScalar(Math.max(0.01, pt.baseScale * shrink));
+      }
+    }
+
+    // 4. Smooth 3rd-person follow camera focusing cleanly on Player + Boss midpoint bias
+    const player = world.getPlayer();
+    const desiredTarget = new Vector3(0, 1.1, 0);
+    if (player) {
+      desiredTarget.set(player.x, player.y + 1.0, player.z);
+      // Gently bias look target toward nearest living boss so fights frame naturally!
+      for (const e of world.entities.values()) {
+        if (e.id !== player.id && e.alive && e.tags.has('boss')) {
+          desiredTarget.x = player.x * 0.72 + e.x * 0.28;
+          desiredTarget.z = player.z * 0.72 + e.z * 0.28;
+          break;
+        }
+      }
+    }
+    this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * dt));
+
+    const horiz = Math.cos(this.cameraPitch) * this.cameraDist;
+    const camY = this.camTarget.y + Math.sin(this.cameraPitch) * this.cameraDist;
+    let shakeX = 0, shakeY = 0;
+    if (this.shakeTime > 0) {
+      this.shakeTime = Math.max(0, this.shakeTime - dt);
+      const s = this.shakeIntensity * (this.shakeTime * 3);
+      shakeX = Math.sin(world.tick * 1.9) * s * 0.35;
+      shakeY = Math.cos(world.tick * 2.7) * s * 0.35;
+    }
+
+    this.camera.position.set(
+      this.camTarget.x + Math.sin(this.cameraYaw) * horiz + shakeX,
+      Math.max(1.2, camY + shakeY),
+      this.camTarget.z + Math.cos(this.cameraYaw) * horiz,
+    );
+    this.camera.lookAt(this.camTarget);
+    this.camera.updateMatrixWorld();
+
+    // Dynamic ink line thickness proportional to camera distance (~2.5px crisp comic lines)
+    this.rig.outlineWidth.value = Math.max(0.018, this.cameraDist * 0.0029);
+
+    this.renderer.render(this.scene, this.camera);
+
+    // 5. Project floating speech bubbles, damage numbers, and non-player health bars to screen space
+    const overlays: ScreenOverlayItem[] = [];
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const proj = new Vector3();
+
+    const toScreen = (wx: number, wy: number, wz: number): [number, number] | null => {
+      proj.set(wx, wy, wz).project(this.camera);
+      if (proj.z > 1) return null;
+      return [(proj.x * 0.5 + 0.5) * w, (-proj.y * 0.5 + 0.5) * h];
+    };
+
+    for (const ent of world.entities.values()) {
+      if (ent.speech) {
+        const pt = toScreen(ent.x, ent.y + 2.8, ent.z);
+        if (pt) overlays.push({ kind: 'speech', x: pt[0], y: pt[1], text: ent.speech.text });
+      }
+      if (ent.id !== world.playerId && ent.alive && !ent.tags.has('boss')) {
+        const pt = toScreen(ent.x, ent.y + 2.7, ent.z);
+        if (pt) {
+          overlays.push({
+            kind: 'health',
+            x: pt[0], y: pt[1],
+            hpRatio: ent.hp / ent.maxHp,
+            poiseRatio: ent.poise / ent.maxPoise,
+            staggered: ent.staggerTimer > 0,
+            name: ent.name,
+          });
+        }
+      }
+    }
+
+    for (let i = this.damageNumbers.length - 1; i >= 0; i--) {
+      const dn = this.damageNumbers[i];
+      dn.age += dt;
+      dn.y += dt * 1.6;
+      if (dn.age >= 0.85) {
+        this.damageNumbers.splice(i, 1);
+      } else {
+        const pt = toScreen(dn.x, dn.y, dn.z);
+        if (pt) overlays.push({ kind: 'damage', x: pt[0], y: pt[1], text: dn.crit ? `${dn.amount}!` : `${dn.amount}`, crit: dn.crit });
+      }
+    }
+
+    return overlays;
+  }
+
+  dispose(): void {
+    this.renderer.dispose();
+  }
+}
