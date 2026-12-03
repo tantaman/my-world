@@ -114,6 +114,13 @@ export class ArenaRenderer {
   cameraPitch = 0.44;
   cameraDist = 11.5;
   previewMode = false;
+  /** When set in previewMode, focuses & orbits around a single fighter during live code editing. */
+  previewFocusEntityId: number | null = null;
+  previewOrbitYaw = 0.0;
+  previewOrbitPitch = 0.20;
+  previewOrbitDist = 6.2;
+  /** Subtle extra horizontal distance when sidebar narrows the VS viewport. */
+  previewVsDist = 10.6;
   private readonly camTarget = new Vector3(0, 1.0, 0);
   private shakeTime = 0;
   private shakeIntensity = 0;
@@ -377,6 +384,9 @@ export class ArenaRenderer {
   private getOrBuildProjCache(bp: CompiledProjectile): CachedProjMeshes {
     const existing = this.projCache.get(bp.id);
     if (existing && existing.blueprint === bp) return existing;
+    if (existing) {
+      for (const g of existing.geometries) g.dispose();
+    }
     const meshes = meshSdfParts(bp.sdfParts, { resolution: 22 });
     const geos = meshes.filter((m) => m.triangleCount > 0).map((m) => buildMeshedGeometry(m));
     const entry: CachedProjMeshes = { blueprint: bp, geometries: geos };
@@ -588,9 +598,18 @@ export class ArenaRenderer {
     const living = [...world.entities.values()].filter((e) => e.alive);
     const player = world.getPlayer();
 
+    let focusEnt: Entity | undefined;
     if (this.previewMode) {
-      // Shift target down slightly so the two 3D fighters stand prominently above the Street Fighter portrait deck
-      desiredTarget.set(0, 0.18, 0);
+      focusEnt = this.previewFocusEntityId !== null ? world.entities.get(this.previewFocusEntityId) : undefined;
+      if (focusEnt) {
+        const cache = this.beingCache.get(focusEnt.blueprintId);
+        const h = cache ? Math.max(1.2, cache.bounds[4] - cache.bounds[1]) : 2.2;
+        // Shift slightly below vertical center so the fighter stands heroically above the compact select deck
+        desiredTarget.set(focusEnt.x, h * 0.26, focusEnt.z);
+      } else {
+        // Shift target down slightly so the two 3D fighters stand prominently above the Street Fighter portrait deck
+        desiredTarget.set(0, 0.18, 0);
+      }
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
       const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
@@ -606,9 +625,9 @@ export class ArenaRenderer {
     }
     this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * dt));
 
-    const activeYaw = this.previewMode ? 0.0 : this.cameraYaw;
-    const activePitch = this.previewMode ? 0.22 : this.cameraPitch;
-    const activeDist = this.previewMode ? 10.6 : this.cameraDist;
+    const activeYaw = this.previewMode ? (focusEnt ? this.previewOrbitYaw : 0.0) : this.cameraYaw;
+    const activePitch = this.previewMode ? (focusEnt ? this.previewOrbitPitch : 0.22) : this.cameraPitch;
+    const activeDist = this.previewMode ? (focusEnt ? this.previewOrbitDist : this.previewVsDist) : this.cameraDist;
 
     const horiz = Math.cos(activePitch) * activeDist;
     const camY = this.camTarget.y + Math.sin(activePitch) * activeDist;
@@ -691,10 +710,27 @@ export class ArenaRenderer {
     this.shakeTime = 0;
   }
 
-  snapCamera(): void {
-    if (this.previewMode) {
+  snapCamera(world?: GameWorld): void {
+    if (!this.previewMode) return;
+    const focusEnt =
+      world && this.previewFocusEntityId !== null
+        ? world.entities.get(this.previewFocusEntityId)
+        : undefined;
+    if (focusEnt) {
+      const cache = this.getOrBuildBeingCache(focusEnt.blueprint);
+      const h = Math.max(1.2, cache.bounds[4] - cache.bounds[1]);
+      this.camTarget.set(focusEnt.x, h * 0.26, focusEnt.z);
+    } else {
       this.camTarget.set(0, 0.18, 0);
     }
+  }
+
+  /** Computes a comfortable studio inspection distance for a fighter's current SDF bounds. */
+  recommendedPreviewDist(bp: CompiledBeing): number {
+    const cache = this.getOrBuildBeingCache(bp);
+    const [minX, minY, minZ, maxX, maxY, maxZ] = cache.bounds;
+    const span = Math.max(maxY - minY, (maxX - minX) * 0.82, (maxZ - minZ) * 0.82);
+    return Math.max(5.4, Math.min(10.5, span * 2.45 + 1.35));
   }
 
   /**

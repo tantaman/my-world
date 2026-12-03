@@ -1,10 +1,13 @@
 import { formatDiagnostic, prStr } from './lang/index.ts';
+import type { Span } from './lang/index.ts';
 import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT } from './sim/index.ts';
 import type { Entity, PlayerInput } from './sim/index.ts';
 import { ArenaRenderer } from './render/index.ts';
 import { ProceduralAudio } from './audio/synth.ts';
 import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
+import { SclEditor } from './ui/scl-editor.ts';
+import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 
 const params = new URLSearchParams(location.search);
 const forceWebGL = params.has('webgl');
@@ -12,11 +15,17 @@ const startInFight = params.has('fight');
 const startAiVsAi = params.has('ai');
 const paramP1 = params.get('p1');
 const paramP2 = params.get('p2');
+const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'repl'
+const paramView = params.get('view'); // 'vs' | 'solo'
 const simTicksParam = Number(params.get('ticks') ?? '0');
 
+const layoutEl = document.getElementById('layout')!;
+const stageWrapEl = document.getElementById('stage-wrap')!;
 const viewportEl = document.getElementById('viewport')!;
 const overlayEl = document.getElementById('overlays')!;
 const selectTopEl = document.getElementById('select-top')!;
+const selectEditBtn = document.getElementById('select-edit-btn') as HTMLButtonElement;
+const previewOrbitHintEl = document.getElementById('preview-orbit-hint')!;
 const vsBadgeEl = document.getElementById('vs-badge')!;
 const selectDeckEl = document.getElementById('select-deck')!;
 const slotP1El = document.getElementById('slot-p1')!;
@@ -53,12 +62,22 @@ const rosterBtn = document.getElementById('roster-btn') as HTMLButtonElement;
 const rematchBtn = document.getElementById('rematch-btn') as HTMLButtonElement;
 const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
 const consoleToggleBtn = document.getElementById('console-toggle-btn') as HTMLButtonElement;
+
 const sidebarEl = document.getElementById('sidebar')!;
-const editorEl = document.getElementById('editor') as HTMLTextAreaElement;
-const consoleOutEl = document.getElementById('console-out')!;
+const sidebarResizerEl = document.getElementById('sidebar-resizer')!;
+const tabP1Btn = document.getElementById('tab-p1') as HTMLButtonElement;
+const tabP2Btn = document.getElementById('tab-p2') as HTMLButtonElement;
+const tabConsoleBtn = document.getElementById('tab-console') as HTMLButtonElement;
+const sidebarCloseBtn = document.getElementById('sidebar-close') as HTMLButtonElement;
+const liveToggleBtn = document.getElementById('live-toggle-btn') as HTMLButtonElement;
+const previewViewBtn = document.getElementById('preview-view-btn') as HTMLButtonElement;
+const resetSclBtn = document.getElementById('reset-scl-btn') as HTMLButtonElement;
 const runBtn = document.getElementById('run-btn') as HTMLButtonElement;
-const loadP1SclBtn = document.getElementById('load-p1-scl') as HTMLButtonElement;
-const loadP2SclBtn = document.getElementById('load-p2-scl') as HTMLButtonElement;
+const editorHostEl = document.getElementById('editor-host')!;
+const editorStatusBarEl = document.getElementById('editor-statusbar')!;
+const edStatusTextEl = document.getElementById('ed-status-text')!;
+const edCursorPosEl = document.getElementById('ed-cursor-pos')!;
+const consoleOutEl = document.getElementById('console-out')!;
 
 const audio = new ProceduralAudio();
 const world = new GameWorld({ seed: 2026, arenaRadius: 14.5 });
@@ -69,9 +88,18 @@ const renderer = new ArenaRenderer({
   forceWebGL,
 });
 
-// ── Screen, Roster & Portrait Cache State ────────────────────────────────
+// ── Screen, Roster, Portrait & Live Editor State ─────────────────────────
 
 type ScreenMode = 'select' | 'fight';
+type EditorTarget = 'p1' | 'p2' | 'repl';
+type StatusTone = 'ok' | 'pending' | 'warn' | 'err';
+
+const LIVE_DEBOUNCE_MS = 220;
+const DEFAULT_REPL_SNIPPET =
+  `;; Live SCL REPL — run arbitrary scripts mid-fight (⌘↵)\n` +
+  `;; Switch to the 1P or 2P tab above to live-edit a fighter's full blueprint.\n` +
+  `(world/spawn :being/frame-spider {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
+
 let screenMode: ScreenMode = 'select';
 let aiVsAi = startAiVsAi;
 let activeSlot: 1 | 2 = 1;
@@ -82,9 +110,180 @@ let fighter1Id: number | null = null;
 let fighter2Id: number | null = null;
 let matchEnded = false;
 
+let editorOpen = false;
+let editorTarget: EditorTarget = 'p1';
+let livePreviewEnabled = true;
+let editorFocusSolo = paramView !== 'vs';
+let liveDebounceTimer: number | null = null;
+let lastErrorSpan: Span | null = null;
+let replDraft = DEFAULT_REPL_SNIPPET;
+
+/** Last successfully evaluated custom source per fighter blueprint ID. */
+const editedSources = new Map<string, string>();
+/** Unsaved/in-progress editor buffer per fighter blueprint ID (preserves drafts with syntax errors). */
+const draftSources = new Map<string, string>();
+/** Dynamic accent color extracted from custom edited SCL source per fighter ID. */
+const liveColors = new Map<string, string>();
+
 /** Live-rendered 3D cel-shaded portrait data URLs keyed by blueprint ID. */
 const portraitUrls = new Map<string, string>();
-const portraitQueue: RosterEntry[] = [];
+/** Blueprint IDs whose portrait should be re-rendered right before the next scene draw (zero flicker). */
+const dirtyPortraits = new Set<string>();
+
+function escapeHtml(str: string): string {
+  return str
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function capitalize(str: string): string {
+  return str.length > 0 ? str[0].toUpperCase() + str.slice(1) : str;
+}
+
+function defaultFighterSource(entry: RosterEntry): string {
+  return entry.source.trimStart();
+}
+
+function currentSavedSource(entry: RosterEntry): string {
+  return editedSources.get(entry.id) ?? defaultFighterSource(entry);
+}
+
+function currentEditorSourceFor(entry: RosterEntry): string {
+  return draftSources.get(entry.id) ?? currentSavedSource(entry);
+}
+
+function isFighterModified(entry: RosterEntry): boolean {
+  return editedSources.has(entry.id);
+}
+
+function hasAnyChangeFor(entry: RosterEntry): boolean {
+  const def = defaultFighterSource(entry);
+  return editedSources.has(entry.id) || (draftSources.has(entry.id) && draftSources.get(entry.id) !== def);
+}
+
+function activeEditedEntry(): RosterEntry | null {
+  if (editorTarget === 'p1') return p1Entry;
+  if (editorTarget === 'p2') return p2Entry;
+  return null;
+}
+
+function isSoloPreview(): boolean {
+  return screenMode === 'select' && editorOpen && editorFocusSolo && editorTarget !== 'repl';
+}
+
+interface LiveEntryView {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly gait: string;
+  readonly color: string;
+  readonly blurb: string;
+  readonly modified: boolean;
+  readonly stats: {
+    readonly hp: number;
+    readonly speed: number;
+    readonly poise: number;
+    readonly power: number;
+  };
+  readonly moves: {
+    readonly primary: string;
+    readonly secondary: string;
+    readonly dash: string;
+  };
+}
+
+/** Overlays live compiled blueprint stats, name, gait, moves, and color onto a roster entry. */
+function getLiveEntryView(entry: RosterEntry): LiveEntryView {
+  const bp = world.blueprints.beings.get(entry.id);
+  const modified = isFighterModified(entry);
+  if (!bp) {
+    return {
+      id: entry.id,
+      name: entry.name,
+      role: entry.role,
+      gait: entry.gait,
+      color: entry.color,
+      blurb: entry.blurb,
+      modified,
+      stats: entry.stats,
+      moves: entry.moves,
+    };
+  }
+  const abName = (idx: number, fallback: string): string => {
+    const id = bp.abilities[idx];
+    return (id ? world.blueprints.abilities.get(id)?.name : undefined) ?? fallback;
+  };
+  const liveHp = Math.round(bp.stats.hp);
+  const liveSpeed = Math.round(bp.stats.speed * 10) / 10;
+  const livePoise = Math.round(bp.stats.poise);
+  const scaleFactor = modified
+    ? (liveHp / Math.max(1, entry.stats.hp)) * 0.55 + (liveSpeed / Math.max(0.1, entry.stats.speed)) * 0.45
+    : 1;
+  const livePower = modified
+    ? Math.max(1, Math.min(10, Math.round(entry.stats.power * scaleFactor)))
+    : entry.stats.power;
+
+  return {
+    id: entry.id,
+    name: bp.name,
+    role: entry.role,
+    gait: capitalize(bp.locomotion.gait),
+    color: liveColors.get(entry.id) ?? entry.color,
+    blurb: entry.blurb,
+    modified,
+    stats: {
+      hp: liveHp,
+      speed: liveSpeed,
+      poise: livePoise,
+      power: livePower,
+    },
+    moves: {
+      primary: abName(0, entry.moves.primary),
+      secondary: abName(1, entry.moves.secondary),
+      dash: abName(2, entry.moves.dash),
+    },
+  };
+}
+
+function setEditorStatus(tone: StatusTone, text: string, outputText?: string | null, span?: Span | null): void {
+  editorStatusBarEl.className = tone;
+  edStatusTextEl.textContent = text;
+  lastErrorSpan = span ?? null;
+
+  if (outputText && outputText.length > 0) {
+    consoleOutEl.hidden = false;
+    consoleOutEl.className = tone === 'pending' ? 'ok' : tone;
+    consoleOutEl.textContent = outputText;
+    consoleOutEl.title = span ? `Click to jump to line ${span.line}, col ${span.col}` : '';
+  } else {
+    consoleOutEl.hidden = true;
+    consoleOutEl.textContent = '';
+    consoleOutEl.title = '';
+  }
+}
+
+const editor = new SclEditor({
+  container: editorHostEl,
+  onChange: (code) => handleEditorInput(code),
+  onEval: (code) => {
+    audio.unlock();
+    cancelLiveDebounce();
+    evaluateCurrentBuffer(code, 'manual');
+  },
+  onCursor: (line, col) => {
+    edCursorPosEl.textContent = `Ln ${line}, Col ${col}`;
+  },
+});
+
+consoleOutEl.addEventListener('click', () => {
+  if (lastErrorSpan) {
+    editor.jumpToLine(lastErrorSpan.line, lastErrorSpan.col);
+  }
+});
+
+// ── Blueprint Loading & Portrait Caching ─────────────────────────────────
 
 function loadAllRosterBlueprints(): void {
   const sRes = world.evalScript(SHARED_AUDIO_SCL, 'shared-audio.scl');
@@ -97,14 +296,18 @@ function loadAllRosterBlueprints(): void {
       console.error(`Failed loading ${entry.id}:`, formatDiagnostic(res.error));
     }
   }
+  world.drainEvents();
 }
 
-function capturePortrait(entry: RosterEntry): string | null {
-  const existing = portraitUrls.get(entry.id);
-  if (existing) return existing;
+function capturePortrait(entry: RosterEntry, force = false): string | null {
+  if (!force) {
+    const existing = portraitUrls.get(entry.id);
+    if (existing) return existing;
+  }
   const bp = world.blueprints.beings.get(entry.id);
   if (!bp) return null;
-  const url = renderer.renderPortrait(bp, entry.color, 192);
+  const accent = liveColors.get(entry.id) ?? entry.color;
+  const url = renderer.renderPortrait(bp, accent, 192);
   if (url) {
     portraitUrls.set(entry.id, url);
   }
@@ -115,50 +318,450 @@ function generateAllPortraitsNow(): void {
   for (const entry of ROSTER) {
     capturePortrait(entry);
   }
-  portraitQueue.length = 0;
+  dirtyPortraits.clear();
 }
+
+function flushDirtyPortraits(): boolean {
+  if (dirtyPortraits.size === 0) return false;
+  const ids = [...dirtyPortraits];
+  dirtyPortraits.clear();
+  for (const id of ids) {
+    const entry = findRosterEntry(id);
+    if (entry) capturePortrait(entry, true);
+  }
+  if (screenMode === 'select') {
+    renderRosterUi();
+  } else {
+    syncFightHeaderMeta();
+  }
+  return true;
+}
+
+function syncFightHeaderMeta(): void {
+  const v1 = getLiveEntryView(p1Entry);
+  const v2 = getLiveEntryView(p2Entry);
+  const u1 = portraitUrls.get(p1Entry.id);
+  const u2 = portraitUrls.get(p2Entry.id);
+  if (u1) p1HudAvatarEl.src = u1;
+  if (u2) p2HudAvatarEl.src = u2;
+  p1NameEl.textContent = v1.name;
+  p1HpFill.style.background = v1.color;
+  p2NameEl.textContent = v2.name;
+  p2HpFill.style.background = v2.color;
+  if (!aiVsAi) {
+    controlsHintEl.innerHTML =
+      `<kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; ` +
+      `<kbd>LMB</kbd>/<kbd>J</kbd> ${escapeHtml(v1.moves.primary)} &nbsp; ` +
+      `<kbd>RMB</kbd>/<kbd>K</kbd> ${escapeHtml(v1.moves.secondary)} &nbsp; ` +
+      `<kbd>Shift</kbd> ${escapeHtml(v1.moves.dash)} &nbsp; ` +
+      `<kbd>E</kbd> Taunt &nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
+  }
+}
+
+// ── Live Editor Evaluation & Panel Management ────────────────────────────
+
+function cancelLiveDebounce(): void {
+  if (liveDebounceTimer !== null) {
+    window.clearTimeout(liveDebounceTimer);
+    liveDebounceTimer = null;
+  }
+}
+
+function saveActiveDraft(): void {
+  if (!editorOpen) return;
+  const text = editor.getValue();
+  if (editorTarget === 'repl') {
+    replDraft = text;
+    return;
+  }
+  const entry = activeEditedEntry();
+  if (!entry) return;
+  if (text === currentSavedSource(entry)) {
+    draftSources.delete(entry.id);
+  } else {
+    draftSources.set(entry.id, text);
+  }
+}
+
+function updateSidebarChrome(): void {
+  const v1 = getLiveEntryView(p1Entry);
+  const v2 = getLiveEntryView(p2Entry);
+  const p1Label = aiVsAi ? 'AI1' : '1P';
+  const p2Label = aiVsAi ? 'AI2' : '2P';
+
+  tabP1Btn.className = 'ed-tab' + (editorTarget === 'p1' ? ' active-p1' : '');
+  tabP1Btn.innerHTML =
+    `<span class="ed-tab-chip p1">${p1Label}</span>` +
+    `<span class="ed-tab-name">${escapeHtml(v1.name)}</span>` +
+    (hasAnyChangeFor(p1Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+
+  tabP2Btn.className = 'ed-tab' + (editorTarget === 'p2' ? ' active-p2' : '');
+  tabP2Btn.innerHTML =
+    `<span class="ed-tab-chip p2">${p2Label}</span>` +
+    `<span class="ed-tab-name">${escapeHtml(v2.name)}</span>` +
+    (hasAnyChangeFor(p2Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+
+  tabConsoleBtn.hidden = screenMode !== 'fight';
+  tabConsoleBtn.className = 'ed-tab' + (editorTarget === 'repl' ? ' active-repl' : '');
+
+  const isRepl = editorTarget === 'repl';
+  liveToggleBtn.hidden = isRepl;
+  liveToggleBtn.className = 'sm-btn' + (livePreviewEnabled ? ' on' : '');
+  liveToggleBtn.innerHTML = `<span class="live-dot"></span><span>${livePreviewEnabled ? 'Live' : 'Manual'}</span>`;
+
+  previewViewBtn.hidden = screenMode !== 'select' || isRepl;
+  previewViewBtn.className = 'sm-btn' + (editorFocusSolo ? '' : ' vs');
+  previewViewBtn.textContent = editorFocusSolo ? 'View: Solo' : 'View: VS';
+
+  const entry = activeEditedEntry();
+  const changed = entry ? hasAnyChangeFor(entry) : false;
+  resetSclBtn.hidden = isRepl;
+  resetSclBtn.disabled = !changed;
+  resetSclBtn.className = 'sm-btn' + (changed ? ' modified' : '');
+
+  runBtn.textContent = isRepl ? 'Eval (⌘↵)' : 'Apply (⌘↵)';
+
+  selectEditBtn.classList.toggle('active', editorOpen);
+  consoleToggleBtn.classList.toggle('active', editorOpen);
+  layoutEl.classList.toggle('editor-open', editorOpen);
+
+  const solo = isSoloPreview();
+  previewOrbitHintEl.hidden = !solo;
+  vsBadgeEl.hidden = screenMode !== 'select' || solo;
+  viewportEl.classList.toggle('orbitable', solo);
+  if (!solo) viewportEl.classList.remove('orbiting');
+}
+
+function updateDeckNarrowClass(): void {
+  stageWrapEl.classList.toggle('deck-narrow', editorOpen && stageWrapEl.clientWidth < 620);
+}
+
+function syncStageSize(): void {
+  updateDeckNarrowClass();
+  renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 12.6 : 10.6;
+  renderer.resize();
+}
+
+function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void {
+  cancelLiveDebounce();
+  editor.setErrorLine(null);
+
+  if (editorTarget === 'repl') {
+    editor.setValue(replDraft, opts);
+    setEditorStatus('ok', 'REPL ready — press ⌘↵ to evaluate');
+    updateSidebarChrome();
+    return;
+  }
+
+  const entry = activeEditedEntry()!;
+  const code = currentEditorSourceFor(entry);
+  editor.setValue(code, opts);
+
+  if (draftSources.has(entry.id) && draftSources.get(entry.id) !== currentSavedSource(entry)) {
+    // Re-check draft silently so status bar accurately shows pending or diagnostic line
+    evaluateCurrentBuffer(code, 'live');
+  } else if (isFighterModified(entry)) {
+    setEditorStatus('ok', `Live • ${getLiveEntryView(entry).name} (modified)`);
+  } else {
+    setEditorStatus('ok', livePreviewEnabled ? `Live • edit ${entry.name} to preview` : `Manual • press ⌘↵ to apply`);
+  }
+  updateSidebarChrome();
+}
+
+function openEditor(target?: EditorTarget, opts: { focusEditor?: boolean } = {}): void {
+  const wasOpen = editorOpen;
+  if (wasOpen) saveActiveDraft();
+
+  if (target) {
+    editorTarget = target;
+  } else if (screenMode === 'select') {
+    editorTarget = activeSlot === 1 ? 'p1' : 'p2';
+  }
+
+  if (editorTarget === 'p1') activeSlot = 1;
+  else if (editorTarget === 'p2') activeSlot = 2;
+
+  editorOpen = true;
+  sidebarEl.classList.remove('collapsed');
+  updateSidebarChrome();
+  syncStageSize();
+  loadEditorForCurrentTarget({ resetScroll: true });
+
+  if (screenMode === 'select') {
+    resetPreviewOrbit();
+    renderRosterUi();
+    spawnPreviewStage();
+  }
+  if (opts.focusEditor) {
+    editor.focus();
+  }
+}
+
+function closeEditor(): void {
+  if (!editorOpen) return;
+  cancelLiveDebounce();
+  saveActiveDraft();
+  editorOpen = false;
+  sidebarEl.classList.add('collapsed');
+  updateSidebarChrome();
+  syncStageSize();
+  if (screenMode === 'select') {
+    renderRosterUi();
+    spawnPreviewStage();
+  }
+}
+
+function switchEditorTarget(next: EditorTarget): void {
+  if (editorTarget === next && editorOpen) return;
+  cancelLiveDebounce();
+  saveActiveDraft();
+  editorTarget = next;
+  if (next === 'p1') activeSlot = 1;
+  else if (next === 'p2') activeSlot = 2;
+
+  if (!editorOpen) {
+    openEditor(next);
+    return;
+  }
+  loadEditorForCurrentTarget({ resetScroll: true });
+  if (screenMode === 'select') {
+    resetPreviewOrbit();
+    renderRosterUi();
+    spawnPreviewStage();
+  }
+}
+
+function handleEditorInput(code: string): void {
+  if (editorTarget === 'repl') {
+    replDraft = code;
+    return;
+  }
+  const entry = activeEditedEntry();
+  if (!entry) return;
+
+  if (code === currentSavedSource(entry)) {
+    draftSources.delete(entry.id);
+  } else {
+    draftSources.set(entry.id, code);
+  }
+  updateSidebarChrome();
+
+  if (!livePreviewEnabled) {
+    setEditorStatus('pending', 'Unsaved edits — press ⌘↵ to apply');
+    return;
+  }
+
+  setEditorStatus('pending', 'Typing… live preview pending');
+  cancelLiveDebounce();
+  liveDebounceTimer = window.setTimeout(() => {
+    liveDebounceTimer = null;
+    evaluateCurrentBuffer(editor.getValue(), 'live');
+  }, LIVE_DEBOUNCE_MS);
+}
+
+function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
+  const t0 = performance.now();
+
+  if (editorTarget === 'repl') {
+    const res = world.evalScript(source, 'console.scl');
+    const ms = Math.max(1, Math.round(performance.now() - t0));
+    if (!res.ok) {
+      editor.setErrorLine(res.error.span?.line ?? null);
+      const loc = res.error.span ? `Line ${res.error.span.line}:${res.error.span.col}` : res.error.phase;
+      setEditorStatus('err', `Error (${loc})`, formatDiagnostic(res.error), res.error.span);
+      return;
+    }
+    editor.setErrorLine(null);
+    const updatedBeings = collectUpdatedBeingIds();
+    for (const id of updatedBeings) {
+      world.hotReloadBlueprint(id);
+      dirtyPortraits.add(id);
+    }
+    setEditorStatus(
+      'ok',
+      `Evaluated in ${ms}ms • ${res.fuelUsed.toLocaleString()} fuel`,
+      `=> ${prStr(res.value)}`,
+    );
+    return;
+  }
+
+  const entry = activeEditedEntry();
+  if (!entry) return;
+
+  // Discard stale pending events in select mode so we accurately detect what this script defines
+  if (screenMode === 'select') {
+    world.drainEvents();
+  }
+
+  const res = world.evalScript(source, `${entry.id}.scl`);
+  const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+
+  if (!res.ok) {
+    editor.setErrorLine(res.error.span?.line ?? null);
+    const loc = res.error.span ? `Line ${res.error.span.line}:${res.error.span.col}` : res.error.phase;
+    setEditorStatus(
+      'err',
+      `${loc} — keeping last valid preview`,
+      formatDiagnostic(res.error),
+      res.error.span,
+    );
+    return;
+  }
+
+  editor.setErrorLine(null);
+  const updatedBeings = collectUpdatedBeingIds();
+  const def = defaultFighterSource(entry);
+  if (source === def) {
+    editedSources.delete(entry.id);
+    liveColors.delete(entry.id);
+  } else {
+    editedSources.set(entry.id, source);
+    const extracted = extractPrimaryHexColor(source);
+    if (extracted) liveColors.set(entry.id, extracted);
+    else liveColors.delete(entry.id);
+  }
+  draftSources.delete(entry.id);
+
+  // Hot-reload target fighter (plus any additional beings defined in the script)
+  const reloadIds = new Set<string>(updatedBeings);
+  reloadIds.add(entry.id);
+  for (const id of reloadIds) {
+    world.hotReloadBlueprint(id);
+    if (findRosterEntry(id)) dirtyPortraits.add(id);
+  }
+
+  if (screenMode === 'select') {
+    world.stepIdlePreview();
+    renderRosterUi();
+  } else {
+    syncFightHeaderMeta();
+  }
+  updateSidebarChrome();
+
+  if (!updatedBeings.includes(entry.id)) {
+    const others = updatedBeings.length > 0 ? ` (updated ${updatedBeings.map((i) => `:${i}`).join(', ')})` : '';
+    setEditorStatus(
+      'warn',
+      `Evaluated (${elapsedMs}ms) — expected (defbeing :${entry.id})`,
+      `Note: script ran cleanly${others}, but did not redefine :${entry.id}.`,
+    );
+    return;
+  }
+
+  const verb = mode === 'live' ? 'Live' : 'Applied';
+  setEditorStatus('ok', `${verb} • ${elapsedMs}ms • ${res.fuelUsed.toLocaleString()} fuel`);
+}
+
+function collectUpdatedBeingIds(): string[] {
+  const out: string[] = [];
+  const events = world.drainEvents();
+  for (const ev of events) {
+    if (ev.kind === 'blueprint-updated' && ev.blueprintKind === 'being') {
+      out.push(ev.id);
+    }
+  }
+  return out;
+}
+
+function resetCurrentFighter(): void {
+  const entry = activeEditedEntry();
+  if (!entry) return;
+  cancelLiveDebounce();
+  const def = defaultFighterSource(entry);
+  editedSources.delete(entry.id);
+  draftSources.delete(entry.id);
+  liveColors.delete(entry.id);
+
+  const res = world.evalScript(def, `${entry.id}.scl`);
+  world.drainEvents();
+  if (res.ok) {
+    world.hotReloadBlueprint(entry.id);
+    dirtyPortraits.add(entry.id);
+  }
+  editor.setErrorLine(null);
+  editor.setValue(def, { resetScroll: false });
+  if (screenMode === 'select') {
+    world.stepIdlePreview();
+    resetPreviewOrbit();
+    renderRosterUi();
+  } else {
+    syncFightHeaderMeta();
+  }
+  updateSidebarChrome();
+  setEditorStatus('ok', `Restored default ${entry.name}`);
+}
+
+function resetPreviewOrbit(): void {
+  renderer.previewOrbitYaw = 0.0;
+  renderer.previewOrbitPitch = 0.19;
+  const entry = activeEditedEntry();
+  const bp = entry ? world.blueprints.beings.get(entry.id) : undefined;
+  renderer.previewOrbitDist = bp ? renderer.recommendedPreviewDist(bp) : 6.2;
+}
+
+// ── Character Select UI ──────────────────────────────────────────────────
 
 function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry, isPreviewing: boolean): void {
   const isP1 = slot === 1;
   const isActive = activeSlot === slot;
+  const isEditingThis = editorOpen && ((isP1 && editorTarget === 'p1') || (!isP1 && editorTarget === 'p2'));
+  const view = getLiveEntryView(entry);
+
   el.className =
     'slot-card' +
     (!isP1 ? ' p2-layout' : '') +
     (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
 
-  const cornerTag = isP1 ? (aiVsAi ? 'AI 1' : '1P') : '2P';
+  const cornerTag = isP1 ? (aiVsAi ? 'AI 1' : '1P') : (aiVsAi ? 'AI 2' : '2P');
   const pickHint = isActive
     ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">${isPreviewing ? 'Previewing' : 'Selecting…'}</span>`
     : `<span class="slot-pick-hint idle">Click to Pick</span>`;
 
-  const hpPct = Math.round((entry.stats.hp / 340) * 100);
-  const spdPct = Math.round((entry.stats.speed / 6.5) * 100);
-  const pwrPct = Math.round((entry.stats.power / 10) * 100);
+  const hpPct = Math.max(4, Math.min(100, Math.round((view.stats.hp / 340) * 100)));
+  const spdPct = Math.max(4, Math.min(100, Math.round((view.stats.speed / 6.5) * 100)));
+  const pwrPct = Math.max(4, Math.min(100, Math.round((view.stats.power / 10) * 100)));
   const url = portraitUrls.get(entry.id);
 
   el.innerHTML = `
-    <div class="slot-portrait-wrap" style="background:${entry.color}33">
-      ${url ? `<img src="${url}" alt="${entry.name}" class="${!isP1 ? 'flipped' : ''}">` : ''}
+    <div class="slot-portrait-wrap" style="background:${view.color}33">
+      ${url ? `<img src="${url}" alt="${escapeHtml(view.name)}" class="${!isP1 ? 'flipped' : ''}">` : ''}
       <span class="slot-portrait-corner ${isP1 ? 'p1' : 'p2'}">${cornerTag}</span>
     </div>
     <div class="slot-info">
       <div class="slot-head">
-        <span class="slot-name">${entry.name}</span>
-        ${pickHint}
+        <span class="slot-title-wrap">
+          <span class="slot-name">${escapeHtml(view.name)}</span>
+          ${view.modified ? '<span class="mod-pill">MOD</span>' : ''}
+        </span>
+        <span class="slot-head-actions">
+          <button type="button" class="slot-edit-btn${isEditingThis ? ' editing' : ''}" data-edit-slot="${slot}" title="Live-edit ${escapeHtml(view.name)} SCL code"><span class="cg">&lt;/&gt;</span>Code</button>
+          ${pickHint}
+        </span>
       </div>
-      <div class="slot-role">${entry.role} • ${entry.gait} gait</div>
+      <div class="slot-role">${escapeHtml(view.role)} • ${escapeHtml(view.gait)} gait</div>
       <div class="slot-stats">
-        <div>HP ${entry.stats.hp}<div class="mini-bar"><div style="width:${hpPct}%;background:#22c55e"></div></div></div>
-        <div>SPD ${entry.stats.speed}<div class="mini-bar"><div style="width:${spdPct}%;background:#3b82f6"></div></div></div>
-        <div>PWR ${entry.stats.power}/10<div class="mini-bar"><div style="width:${pwrPct}%;background:#f97316"></div></div></div>
+        <div>HP ${view.stats.hp}<div class="mini-bar"><div style="width:${hpPct}%;background:#22c55e"></div></div></div>
+        <div>SPD ${view.stats.speed}<div class="mini-bar"><div style="width:${spdPct}%;background:#3b82f6"></div></div></div>
+        <div>PWR ${view.stats.power}/10<div class="mini-bar"><div style="width:${pwrPct}%;background:#f97316"></div></div></div>
       </div>
       <div class="slot-moves">
-        <strong>LMB:</strong> ${entry.moves.primary} &nbsp;•&nbsp;
-        <strong>RMB:</strong> ${entry.moves.secondary} &nbsp;•&nbsp;
-        <strong>Shift:</strong> ${entry.moves.dash}
+        <strong>LMB:</strong> ${escapeHtml(view.moves.primary)} &nbsp;•&nbsp;
+        <strong>RMB:</strong> ${escapeHtml(view.moves.secondary)} &nbsp;•&nbsp;
+        <strong>Shift:</strong> ${escapeHtml(view.moves.dash)}
       </div>
     </div>
   `;
+
+  const editBtn = el.querySelector<HTMLButtonElement>('[data-edit-slot]');
+  editBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const target: EditorTarget = isP1 ? 'p1' : 'p2';
+    if (editorOpen && editorTarget === target) {
+      closeEditor();
+    } else {
+      openEditor(target, { focusEditor: true });
+    }
+  });
 }
 
 function updateSlotCards(): void {
@@ -175,6 +778,7 @@ function renderRosterUi(): void {
 
   rosterGridEl.innerHTML = '';
   for (const entry of ROSTER) {
+    const view = getLiveEntryView(entry);
     const isP1 = entry.id === p1Entry.id;
     const isP2 = entry.id === p2Entry.id;
     const btn = document.createElement('button');
@@ -182,19 +786,21 @@ function renderRosterUi(): void {
     btn.className =
       'roster-tile' +
       (isP1 && isP2 ? ' sel-both' : isP1 ? ' sel-p1' : isP2 ? ' sel-p2' : '');
-    btn.style.background = `${entry.color}33`;
+    btn.style.background = `${view.color}33`;
 
     const url = portraitUrls.get(entry.id);
     const p1Tag = isP1 ? `<span class="rt-badge p1">${aiVsAi ? 'AI1' : '1P'}</span>` : '';
-    const p2Tag = isP2 ? '<span class="rt-badge p2">2P</span>' : '';
+    const p2Tag = isP2 ? `<span class="rt-badge p2">${aiVsAi ? 'AI2' : '2P'}</span>` : '';
+    const modTag = view.modified ? '<span class="rt-mod-dot">MOD</span>' : '';
 
     btn.innerHTML = `
-      ${url ? `<img class="rt-img" src="${url}" alt="${entry.name}">` : ''}
+      ${url ? `<img class="rt-img" src="${url}" alt="${escapeHtml(view.name)}">` : ''}
       <div class="rt-badges">${p1Tag}${p2Tag}</div>
-      <div class="rt-namebar">${entry.name}</div>
-      <div class="rt-accent-bar" style="background:${entry.color}"></div>
+      ${modTag}
+      <div class="rt-namebar">${escapeHtml(view.name)}</div>
+      <div class="rt-accent-bar" style="background:${view.color}"></div>
     `;
-    btn.title = `${entry.name} (${entry.role}) — ${entry.blurb}`;
+    btn.title = `${view.name} (${view.role}) — ${view.blurb}`;
 
     btn.addEventListener('mouseenter', () => {
       hoveredEntry = entry;
@@ -209,7 +815,15 @@ function renderRosterUi(): void {
     btn.addEventListener('click', () => {
       audio.unlock();
       hoveredEntry = null;
-      if (activeSlot === 1) {
+      if (editorOpen && editorTarget !== 'repl') {
+        // When editor is open, assign directly to the slot being edited and load its code!
+        saveActiveDraft();
+        if (editorTarget === 'p1') p1Entry = entry;
+        else p2Entry = entry;
+        activeSlot = editorTarget === 'p1' ? 1 : 2;
+        resetPreviewOrbit();
+        loadEditorForCurrentTarget({ resetScroll: true });
+      } else if (activeSlot === 1) {
         p1Entry = entry;
         activeSlot = 2;
       } else {
@@ -222,8 +836,15 @@ function renderRosterUi(): void {
       e.preventDefault();
       audio.unlock();
       hoveredEntry = null;
+      if (editorOpen && editorTarget === 'p2') {
+        saveActiveDraft();
+      }
       p2Entry = entry;
       activeSlot = 2;
+      if (editorOpen && editorTarget === 'p2') {
+        resetPreviewOrbit();
+        loadEditorForCurrentTarget({ resetScroll: true });
+      }
       renderRosterUi();
       spawnPreviewStage();
     });
@@ -239,46 +860,74 @@ function spawnPreviewStage(): void {
   renderer.clearVfx();
   renderer.previewMode = true;
 
-  // Position both selected fighters side-by-side in a heroic 3/4 face-off above the select deck
-  const f1 = world.spawnBeing(p1Entry.id, {
-    at: [-2.45, 0, 0.35],
-    yawDeg: 30,
-    faction: 'player',
-    tag: 'preview',
-  });
-  const f2 = world.spawnBeing(p2Entry.id, {
-    at: [2.45, 0, 0.35],
-    yawDeg: -30,
-    faction: 'enemy',
-    tag: 'preview',
-  });
-  fighter1Id = f1.id;
-  fighter2Id = f2.id;
+  if (isSoloPreview()) {
+    // Clean unobstructed 360° studio turntable for the fighter being edited!
+    const entry = editorTarget === 'p2' ? p2Entry : p1Entry;
+    const f = world.spawnBeing(entry.id, {
+      at: [0, 0, 0],
+      yawDeg: 22,
+      faction: editorTarget === 'p2' ? 'enemy' : 'player',
+      tag: 'preview',
+    });
+    fighter1Id = editorTarget === 'p1' ? f.id : null;
+    fighter2Id = editorTarget === 'p2' ? f.id : null;
+    renderer.previewFocusEntityId = f.id;
+  } else {
+    // Position both selected fighters side-by-side in a heroic 3/4 face-off above the select deck
+    const f1 = world.spawnBeing(p1Entry.id, {
+      at: [-2.45, 0, 0.35],
+      yawDeg: 30,
+      faction: 'player',
+      tag: 'preview',
+    });
+    const f2 = world.spawnBeing(p2Entry.id, {
+      at: [2.45, 0, 0.35],
+      yawDeg: -30,
+      faction: 'enemy',
+      tag: 'preview',
+    });
+    fighter1Id = f1.id;
+    fighter2Id = f2.id;
+    renderer.previewFocusEntityId = null;
+  }
+
   world.stepIdlePreview();
-  renderer.snapCamera();
+  renderer.snapCamera(world);
   renderer.syncAndRender(world, [], SIM_DT);
 }
 
 function enterSelectScreen(): void {
+  if (editorOpen) saveActiveDraft();
   screenMode = 'select';
   matchEnded = false;
   hoveredEntry = null;
   selectTopEl.hidden = false;
-  vsBadgeEl.hidden = false;
   selectDeckEl.hidden = false;
   hudTopEl.hidden = true;
   hudBottomEl.hidden = true;
   victoryBannerEl.hidden = true;
   overlayEl.innerHTML = '';
+
+  if (editorTarget === 'repl') {
+    editorTarget = activeSlot === 1 ? 'p1' : 'p2';
+  }
+  updateSidebarChrome();
+  if (editorOpen) {
+    resetPreviewOrbit();
+    loadEditorForCurrentTarget({ resetScroll: false });
+  }
+  flushDirtyPortraits();
   renderRosterUi();
   spawnPreviewStage();
 }
 
 function startMatch(): void {
   audio.unlock();
+  if (editorOpen) saveActiveDraft();
   screenMode = 'fight';
   matchEnded = false;
   selectTopEl.hidden = true;
+  previewOrbitHintEl.hidden = true;
   vsBadgeEl.hidden = true;
   selectDeckEl.hidden = true;
   hudTopEl.hidden = false;
@@ -286,7 +935,9 @@ function startMatch(): void {
   victoryBannerEl.hidden = true;
   overlayEl.innerHTML = '';
 
-  // Ensure corner HUD portraits are ready for both fighters
+  // Ensure any recently edited portraits are fresh before drawing the combat scene
+  if (dirtyPortraits.has(p1Entry.id)) { capturePortrait(p1Entry, true); dirtyPortraits.delete(p1Entry.id); }
+  if (dirtyPortraits.has(p2Entry.id)) { capturePortrait(p2Entry, true); dirtyPortraits.delete(p2Entry.id); }
   const p1Url = capturePortrait(p1Entry);
   const p2Url = capturePortrait(p2Entry);
   if (p1Url) p1HudAvatarEl.src = p1Url;
@@ -299,6 +950,7 @@ function startMatch(): void {
   world.drainEvents();
   renderer.clearVfx();
   renderer.previewMode = false;
+  renderer.previewFocusEntityId = null;
   renderer.cameraYaw = aiVsAi ? 0.15 : 0.22;
   renderer.cameraPitch = 0.44;
   renderer.cameraDist = aiVsAi ? 12.8 : 11.2;
@@ -320,46 +972,57 @@ function startMatch(): void {
   fighter1Id = f1.id;
   fighter2Id = f2.id;
 
-  p1NameEl.textContent = p1Entry.name;
-  p1HpFill.style.background = p1Entry.color;
-
-  p2NameEl.textContent = p2Entry.name;
-  p2HpFill.style.background = p2Entry.color;
-
   if (aiVsAi) {
     controlsHintEl.innerHTML =
       `<strong>Spectator Mode (AI vs AI)</strong> &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Orbit &nbsp; <kbd>Scroll</kbd> Zoom`;
-  } else {
-    controlsHintEl.innerHTML =
-      `<kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; ` +
-      `<kbd>LMB</kbd>/<kbd>J</kbd> ${p1Entry.moves.primary} &nbsp; ` +
-      `<kbd>RMB</kbd>/<kbd>K</kbd> ${p1Entry.moves.secondary} &nbsp; ` +
-      `<kbd>Shift</kbd> ${p1Entry.moves.dash} &nbsp; ` +
-      `<kbd>E</kbd> Taunt &nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
   }
-
-  editorEl.value =
-    `; Live SCL Console — edit & hot-reload mid-fight (⌘↵)!\n` +
-    `; Click "Edit P1" or "Edit P2" above to load a fighter's full source.\n` +
-    `(world/spawn :being/frame-spider {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
+  syncFightHeaderMeta();
+  updateSidebarChrome();
+  if (editorOpen) {
+    loadEditorForCurrentTarget({ resetScroll: false });
+  }
 }
 
 // ── Event Wiring ─────────────────────────────────────────────────────────
 
-slotP1El.addEventListener('click', () => { activeSlot = 1; renderRosterUi(); });
-slotP2El.addEventListener('click', () => { activeSlot = 2; renderRosterUi(); });
-mode1pBtn.addEventListener('click', () => { aiVsAi = false; renderRosterUi(); });
-modeAiBtn.addEventListener('click', () => { aiVsAi = true; renderRosterUi(); });
+slotP1El.addEventListener('click', () => {
+  activeSlot = 1;
+  if (editorOpen && editorTarget !== 'p1') {
+    switchEditorTarget('p1');
+    return;
+  }
+  renderRosterUi();
+});
+slotP2El.addEventListener('click', () => {
+  activeSlot = 2;
+  if (editorOpen && editorTarget !== 'p2') {
+    switchEditorTarget('p2');
+    return;
+  }
+  renderRosterUi();
+});
+mode1pBtn.addEventListener('click', () => { aiVsAi = false; updateSidebarChrome(); renderRosterUi(); });
+modeAiBtn.addEventListener('click', () => { aiVsAi = true; updateSidebarChrome(); renderRosterUi(); });
 fightBtn.addEventListener('click', () => startMatch());
 randomBtn.addEventListener('click', () => {
+  if (editorOpen) saveActiveDraft();
   const i1 = Math.floor(Math.random() * ROSTER.length);
   let i2 = Math.floor(Math.random() * (ROSTER.length - 1));
   if (i2 >= i1) i2++;
   p1Entry = ROSTER[i1];
   p2Entry = ROSTER[i2];
   hoveredEntry = null;
+  if (editorOpen && editorTarget !== 'repl') {
+    resetPreviewOrbit();
+    loadEditorForCurrentTarget({ resetScroll: true });
+  }
   renderRosterUi();
   spawnPreviewStage();
+});
+
+selectEditBtn.addEventListener('click', () => {
+  if (editorOpen) closeEditor();
+  else openEditor(activeSlot === 1 ? 'p1' : 'p2', { focusEditor: true });
 });
 
 rosterBtn.addEventListener('click', () => enterSelectScreen());
@@ -373,45 +1036,54 @@ muteBtn.addEventListener('click', () => {
 });
 
 consoleToggleBtn.addEventListener('click', () => {
-  sidebarEl.classList.toggle('collapsed');
-  requestAnimationFrame(() => renderer.resize());
+  if (editorOpen) closeEditor();
+  else openEditor('p1', { focusEditor: true });
 });
 
-loadP1SclBtn.addEventListener('click', () => {
-  editorEl.value = p1Entry.source.trimStart() + `\n(world/hot-reload :${p1Entry.id})\n`;
-});
-loadP2SclBtn.addEventListener('click', () => {
-  editorEl.value = p2Entry.source.trimStart() + `\n(world/hot-reload :${p2Entry.id})\n`;
-});
+tabP1Btn.addEventListener('click', () => switchEditorTarget('p1'));
+tabP2Btn.addEventListener('click', () => switchEditorTarget('p2'));
+tabConsoleBtn.addEventListener('click', () => switchEditorTarget('repl'));
+sidebarCloseBtn.addEventListener('click', () => closeEditor());
 
-function runConsoleScript(source: string): void {
-  const res = world.evalScript(source, 'console.scl');
-  if (!res.ok) {
-    consoleOutEl.className = 'err';
-    consoleOutEl.textContent = formatDiagnostic(res.error);
-  } else {
-    consoleOutEl.className = 'ok';
-    consoleOutEl.textContent = `=> ${prStr(res.value)}  (fuel: ${res.fuelUsed.toLocaleString()})`;
-    // Refresh portraits if P1 or P2 blueprint was redefined
-    portraitUrls.delete(p1Entry.id);
-    portraitUrls.delete(p2Entry.id);
-    const u1 = capturePortrait(p1Entry);
-    const u2 = capturePortrait(p2Entry);
-    if (u1) p1HudAvatarEl.src = u1;
-    if (u2) p2HudAvatarEl.src = u2;
-  }
-}
-
-runBtn.addEventListener('click', () => { audio.unlock(); runConsoleScript(editorEl.value); });
-editorEl.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-    e.preventDefault();
-    audio.unlock();
-    runConsoleScript(editorEl.value);
+liveToggleBtn.addEventListener('click', () => {
+  livePreviewEnabled = !livePreviewEnabled;
+  updateSidebarChrome();
+  if (livePreviewEnabled && editorTarget !== 'repl') {
+    cancelLiveDebounce();
+    evaluateCurrentBuffer(editor.getValue(), 'live');
+  } else if (!livePreviewEnabled) {
+    cancelLiveDebounce();
+    setEditorStatus('ok', 'Manual mode — press ⌘↵ to apply');
   }
 });
 
-// ── Player Input Handling ────────────────────────────────────────────────
+previewViewBtn.addEventListener('click', () => {
+  editorFocusSolo = !editorFocusSolo;
+  if (editorFocusSolo) resetPreviewOrbit();
+  updateSidebarChrome();
+  spawnPreviewStage();
+});
+
+resetSclBtn.addEventListener('click', () => {
+  audio.unlock();
+  resetCurrentFighter();
+});
+
+runBtn.addEventListener('click', () => {
+  audio.unlock();
+  cancelLiveDebounce();
+  evaluateCurrentBuffer(editor.getValue(), 'manual');
+});
+
+// Drag-resize handle on the left edge of the editor sidebar
+let resizingSidebar = false;
+sidebarResizerEl.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  resizingSidebar = true;
+  sidebarResizerEl.classList.add('dragging');
+});
+
+// ── Player & Preview Orbit Input Handling ────────────────────────────────
 
 const keysDown = new Set<string>();
 let queuedJump = false;
@@ -424,7 +1096,7 @@ let lastPointerX = 0;
 let lastPointerY = 0;
 
 function isTyping(): boolean {
-  return document.activeElement === editorEl;
+  return editor.hasFocus();
 }
 
 window.addEventListener('keydown', (e) => {
@@ -447,6 +1119,13 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
 
 viewportEl.addEventListener('mousedown', (e) => {
+  if (isSoloPreview()) {
+    draggingCam = true;
+    lastPointerX = e.clientX;
+    lastPointerY = e.clientY;
+    viewportEl.classList.add('orbiting');
+    return;
+  }
   if (screenMode !== 'fight') return;
   audio.unlock();
   if (e.button === 0 && !e.altKey && !aiVsAi) {
@@ -459,25 +1138,53 @@ viewportEl.addEventListener('mousedown', (e) => {
     lastPointerY = e.clientY;
   }
 });
+viewportEl.addEventListener('dblclick', () => {
+  if (isSoloPreview()) {
+    resetPreviewOrbit();
+  }
+});
 viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousemove', (e) => {
+  if (resizingSidebar) {
+    const maxW = Math.floor(window.innerWidth * 0.66);
+    const nextW = Math.max(340, Math.min(maxW, window.innerWidth - e.clientX));
+    sidebarEl.style.width = `${nextW}px`;
+    syncStageSize();
+    return;
+  }
   if (!draggingCam) return;
   const dx = e.clientX - lastPointerX;
   const dy = e.clientY - lastPointerY;
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
-  renderer.cameraYaw -= dx * 0.008;
-  renderer.cameraPitch = Math.max(0.18, Math.min(1.15, renderer.cameraPitch + dy * 0.006));
+  if (isSoloPreview()) {
+    renderer.previewOrbitYaw -= dx * 0.01;
+    renderer.previewOrbitPitch = Math.max(-0.08, Math.min(0.95, renderer.previewOrbitPitch + dy * 0.007));
+  } else {
+    renderer.cameraYaw -= dx * 0.008;
+    renderer.cameraPitch = Math.max(0.18, Math.min(1.15, renderer.cameraPitch + dy * 0.006));
+  }
 });
-window.addEventListener('mouseup', () => { draggingCam = false; });
+window.addEventListener('mouseup', () => {
+  draggingCam = false;
+  viewportEl.classList.remove('orbiting');
+  if (resizingSidebar) {
+    resizingSidebar = false;
+    sidebarResizerEl.classList.remove('dragging');
+  }
+});
 
 viewportEl.addEventListener('wheel', (e) => {
+  if (isSoloPreview()) {
+    renderer.previewOrbitDist = Math.max(3.2, Math.min(15, renderer.previewOrbitDist + e.deltaY * 0.008));
+    return;
+  }
   if (screenMode !== 'fight') return;
   renderer.cameraDist = Math.max(5.5, Math.min(22, renderer.cameraDist + e.deltaY * 0.01));
 }, { passive: true });
 
-window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('resize', () => syncStageSize());
 
 function samplePlayerInput(dt: number): PlayerInput {
   if (keysDown.has('KeyQ')) renderer.cameraYaw += dt * 1.8;
@@ -611,12 +1318,8 @@ function frame(now: number): void {
   lastNow = now;
   accum += dt;
 
-  // Render any queued background portraits cleanly BEFORE the main scene draw (zero flicker!)
-  if (portraitQueue.length > 0 && screenMode === 'select') {
-    const next = portraitQueue.shift()!;
-    capturePortrait(next);
-    renderRosterUi();
-  }
+  // Re-render any edited portraits BEFORE drawing the live scene (zero viewport flicker!)
+  flushDirtyPortraits();
 
   if (screenMode === 'select') {
     let steps = 0;
@@ -657,6 +1360,9 @@ async function boot(): Promise<void> {
 
   if (startInFight) {
     startMatch();
+    if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'repl') {
+      openEditor(paramEdit);
+    }
     if (simTicksParam > 0) {
       for (let i = 0; i < simTicksParam; i++) world.step(EMPTY_PLAYER_INPUT);
     }
@@ -667,6 +1373,9 @@ async function boot(): Promise<void> {
     // Render all 8 crisp 3D cel-shaded avatar portraits into cache (also pre-warms meshes for instant stage swaps!)
     generateAllPortraitsNow();
     enterSelectScreen();
+    if (paramEdit === 'p1' || paramEdit === 'p2') {
+      openEditor(paramEdit);
+    }
   }
 
   (window as unknown as { __SCL_READY__?: boolean; __SCL_WORLD__?: GameWorld }).__SCL_READY__ = true;
