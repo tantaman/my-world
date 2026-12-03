@@ -120,7 +120,7 @@ export class ArenaRenderer {
   previewOrbitPitch = 0.20;
   previewOrbitDist = 6.2;
   /** Subtle extra horizontal distance when sidebar narrows the VS viewport. */
-  previewVsDist = 10.6;
+  previewVsDist = 11.1;
   private readonly camTarget = new Vector3(0, 1.0, 0);
   private shakeTime = 0;
   private shakeIntensity = 0;
@@ -604,11 +604,11 @@ export class ArenaRenderer {
       if (focusEnt) {
         const cache = this.beingCache.get(focusEnt.blueprintId);
         const h = cache ? Math.max(1.2, cache.bounds[4] - cache.bounds[1]) : 2.2;
-        // Shift slightly below vertical center so the fighter stands heroically above the compact select deck
-        desiredTarget.set(focusEnt.x, h * 0.26, focusEnt.z);
+        // Shift below vertical center so the fighter stands heroically above the compact 8x2 select deck
+        desiredTarget.set(focusEnt.x, h * 0.14, focusEnt.z);
       } else {
-        // Shift target down slightly so the two 3D fighters stand prominently above the Street Fighter portrait deck
-        desiredTarget.set(0, 0.18, 0);
+        // Shift target down so both 3D fighters stand prominently above the 8x2 Street Fighter portrait deck
+        desiredTarget.set(0, -0.26, 0);
       }
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
@@ -719,9 +719,9 @@ export class ArenaRenderer {
     if (focusEnt) {
       const cache = this.getOrBuildBeingCache(focusEnt.blueprint);
       const h = Math.max(1.2, cache.bounds[4] - cache.bounds[1]);
-      this.camTarget.set(focusEnt.x, h * 0.26, focusEnt.z);
+      this.camTarget.set(focusEnt.x, h * 0.14, focusEnt.z);
     } else {
-      this.camTarget.set(0, 0.18, 0);
+      this.camTarget.set(0, -0.26, 0);
     }
   }
 

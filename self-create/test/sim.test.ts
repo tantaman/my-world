@@ -174,12 +174,12 @@ test('simulation is strictly deterministic across independent GameWorld instance
   assert.deepEqual(a, b);
 });
 
-test('all 8 roster monsters load, expose 4 abilities, and mesh cleanly', () => {
+test('all 16 roster monsters load, expose 4 abilities, and mesh cleanly', () => {
   const world = new GameWorld({ seed: 42 });
   const aRes = world.evalScript(SHARED_AUDIO_SCL, 'audio.scl');
   assert.equal(aRes.ok, true, aRes.ok ? '' : formatDiagnostic(aRes.error));
 
-  assert.equal(ROSTER.length, 8);
+  assert.equal(ROSTER.length, 16);
   const countPartTris = (part: CompiledRigPart): number => {
     let tris = 0;
     if (part.sdfParts.length > 0) {
@@ -212,6 +212,10 @@ test('AI-vs-AI head-to-head matchups (including mirror match) fight cleanly with
     ['being/tesla-cyclops', 'being/bramble-brute'],
     ['being/pipe-hauler', 'being/furnace-golem'],
     ['being/frame-spider', 'being/tinker-goblin'],
+    ['being/toaster-knight', 'being/bubblegum-slime'],
+    ['being/clockwork-owl', 'being/cactus-punk'],
+    ['being/anvil-crab', 'being/volt-beetle'],
+    ['being/gumball-mech', 'being/boombox-ape'],
     ['being/tinker-goblin', 'being/tinker-goblin'], // mirror match!
   ];
 
