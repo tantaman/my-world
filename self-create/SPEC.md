@@ -30,6 +30,15 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
    - The language runtime (`src/lang/`), blueprint IR/compiler (`src/ir/`), and deterministic world simulation (`src/sim/`) are pure TypeScript with zero DOM or Three.js dependencies — running identically in the browser, Node.js tests, local Agent/MCP bridges, and Cloudflare Workers.
    - Rendering lives in a thin `three/webgpu` layer (`src/render/`, with automatic WebGL2 fallback and TSL procedural surface shaders); CPU-heavy SDF meshing runs in a Web Worker over typed arrays (with a clean escape hatch to WebGPU compute or WASM if ever needed).
 
+### Art Direction & Visual Style
+
+**self-create** uses a **bold, playful 3D cel-shaded cartoon aesthetic** (chunky storybook/tinkerer-workshop silhouettes translated into 3D):
+
+- **3-band quantized cel lighting**: crisp lit, shaded, and rim-highlighted bands with rich color-shifted shadows (never muddy grey/black PBR grime).
+- **Color-tinted ink outlines**: every solid carries a crisp silhouette/crease outline automatically tinted to a deep saturated shade of its own base color (~28% brightness — forest-green ink on lime green, navy on sky blue, maroon on red, burnt umber on tangerine orange, deep plum on charcoal-violet), with an optional explicit `:ink` override in `paint`.
+- **Vibrant, readable palettes & chunky proportions**: bold primary/secondary tones, oversized expressive eyes, tapered sturdy limbs, ribbed flexible hoses, flared pipes, bevelled plates, and soft cool-gray contact shadows on a bright open stage.
+- **Why this pairs with SDF/CSG + LLM agents**: clean geometric primitives, smooth blends, and procedural character parts look charming and cohesive immediately in cel-shaded + ink-outlined 3D without needing photorealistic textures.
+
 ### Compilation & Execution Pipeline
 
 ```text
@@ -214,7 +223,9 @@ All primitives are centered at the local origin unless specified:
 (torus {:major R :minor r})            ; lies in XZ plane
 (prism {:sides n :r r :h h})           ; regular n-gon prism (hex towers, crystals)
 (tube {:points [[x y z] ...] :r r})    ; polyline/spline tube; :r may be a scalar or vector of per-point radii
+(ribbed-tube {:points [[x y z] ...] :r r :ribs n :amp a}) ; corrugated/accordion hose limbs & cables
 (arch {:width w :height h :depth d :thickness t})
+(eye {:r r :pupil 0.45 :look [0 0] :lid 0.0 :iris [0.1 0.1 0.12]}) ; expressive cartoon eye (sclera, pupil, optional sloped eyelid)
 ```
 
 #### CSG Combinators
@@ -247,21 +258,23 @@ All primitives are centered at the local origin unless specified:
 (displace {:noise :fbm :freq 1.5 :amp 0.12 :octaves 3 :seed 1} form)
 ```
 
-#### Materials & Procedural Surface Painting
+#### Materials & Stylized Cel Painting
 
-Materials attach to any SDF node and smoothly blend across `smooth-union` / `smooth-subtract`:
+Materials attach to any SDF node and cleanly blend across `smooth-union` / `smooth-subtract`:
 
 ```clojure
 (paint
-  {:color [0.16 0.14 0.15]             ; base albedo RGB
-   :roughness 0.85                     ; 0.0 (mirror) .. 1.0 (matte)
-   :metallic 0.15                      ; 0.0 .. 1.0
-   :emissive [1.0 0.35 0.05]           ; optional glow color
-   :emissive-strength 2.5              ; optional HDR multiplier (0.0 .. 10.0)
-   :pattern {:kind :cracks             ; :solid :noise :veins :scales :stone :wood :stripes :cracks :gradient
+  {:color [0.46 0.41 0.52]             ; base cel albedo RGB (or (rgb "#766985"))
+   :ink [0.14 0.11 0.18]               ; optional explicit ink outline color (defaults to darkened/saturated :color)
+   :shade [0.30 0.25 0.38]             ; optional explicit cel shadow tint (defaults to hue-shifted darker :color)
+   :rim 0.35                           ; crisp cartoon rim highlight strength (0.0 .. 1.0)
+   :metallic 0.15                      ; adds a crisp cel specular band for metal/pipes (0.0 .. 1.0)
+   :emissive [1.0 0.65 0.12]           ; optional glow color (eyes, furnace grates, cores)
+   :emissive-strength 2.5              ; optional glow multiplier (0.0 .. 10.0)
+   :pattern {:kind :stripes            ; :solid :stripes :bands :dots :cracks :scales :stone :grid :noise
              :scale 2.5
-             :color2 [1.0 0.3 0.05]
-             :emissive2 3.0}}
+             :color2 [1.0 0.72 0.12]
+             :emissive2 2.0}}
   form)
 ```
 
