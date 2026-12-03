@@ -17,17 +17,17 @@ function bootWorld(seed = 2026): GameWorld {
 
 test('starter world loads all rigged beings, abilities, projectiles, and sounds cleanly', () => {
   const world = bootWorld();
-  assert.ok(world.blueprints.beings.has('being/tinker-goblin'));
-  assert.ok(world.blueprints.beings.has('being/furnace-golem'));
-  assert.ok(world.blueprints.beings.has('being/frame-spider'));
-  assert.ok(world.blueprints.abilities.has('ability/wrench-swing'));
-  assert.ok(world.blueprints.abilities.has('ability/furnace-slam'));
-  assert.ok(world.blueprints.projectiles.has('proj/hex-bolt'));
-  assert.ok(world.blueprints.sounds.has('sound/furnace-slam'));
+  assert.ok(world.blueprints.beings.has('being/sprocket-frog'));
+  assert.ok(world.blueprints.beings.has('being/magma-kettle'));
+  assert.ok(world.blueprints.beings.has('being/shutter-bug'));
+  assert.ok(world.blueprints.abilities.has('ability/plunger-smack'));
+  assert.ok(world.blueprints.abilities.has('ability/boil-slam'));
+  assert.ok(world.blueprints.projectiles.has('proj/lily-disc'));
+  assert.ok(world.blueprints.sounds.has('sound/kettle-whistle'));
 
   const player = world.getPlayer();
   assert.ok(player !== null);
-  assert.equal(player.blueprintId, 'being/tinker-goblin');
+  assert.equal(player.blueprintId, 'being/sprocket-frog');
   assert.equal(world.entities.size, 2);
 });
 
@@ -64,13 +64,13 @@ test('procedural locomotion animates legs in opposing phase and triggers springy
   assert.equal(world.warnings.length, 0, `Unexpected warnings: ${world.warnings.join('; ')}`);
 });
 
-test('full combat loop: wrench melee hits, poise stagger, phase 2 enrage, boss slam telegraph, and projectiles', () => {
+test('full combat loop: plunger melee hits, poise stagger, phase 2 enrage, boss slam telegraph, and projectiles', () => {
   const world = bootWorld();
   const player = world.getPlayer()!;
   const boss = [...world.entities.values()].find((e) => e.tags.has('boss'))!;
   assert.ok(boss);
 
-  // Move player right in front of the Furnace Golem facing it
+  // Move player right in front of Magma Kettle facing it
   player.x = boss.x;
   player.z = boss.z + 2.5;
   player.yaw = Math.PI; // facing -Z toward boss
@@ -80,7 +80,7 @@ test('full combat loop: wrench melee hits, poise stagger, phase 2 enrage, boss s
   let sawStagger = false;
   let sawPhase2 = false;
 
-  // Fight for 360 ticks (~6 seconds): repeatedly swing wrench & toss bolts
+  // Fight for 360 ticks (~6 seconds): repeatedly swing plunger & toss lily discs
   for (let i = 0; i < 360; i++) {
     // Keep player close & facing boss, healthy for test duration
     player.hp = player.maxHp;
@@ -102,12 +102,12 @@ test('full combat loop: wrench melee hits, poise stagger, phase 2 enrage, boss s
       if (ev.kind === 'telegraph-ring') sawTelegraph = true;
     }
     if (boss.staggerTimer > 0) sawStagger = true;
-    if (boss.speech?.text.includes('STOKED')) sawPhase2 = true;
+    if (boss.speech?.text.includes('FULL BOIL')) sawPhase2 = true;
   }
 
   assert.ok(boss.hp < initialBossHp * 0.5, `Expected boss HP < 50%, got ${boss.hp}/${initialBossHp}`);
-  assert.equal(sawTelegraph, true, 'Boss should cast telegraphed Furnace Smash');
-  assert.equal(sawStagger, true, 'Repeated wrench swings should break boss poise into stagger');
+  assert.equal(sawTelegraph, true, 'Boss should cast telegraphed Boil Slam');
+  assert.equal(sawStagger, true, 'Repeated plunger swings should break boss poise into stagger');
   assert.equal(sawPhase2, true, 'Dropping boss below 50% HP should trigger Phase 2 enrage');
   assert.equal(world.warnings.length, 0, `Unexpected handler warnings: ${world.warnings.join('; ')}`);
 });
@@ -128,17 +128,17 @@ test('transactional eval rolls back invalid blueprints and hot-reload updates li
   const posX = boss.x;
   const posZ = boss.z;
   const ok = world.evalScript(`
-    (defbeing :being/furnace-golem
-      {:name "Mega Furnace"
+    (defbeing :being/magma-kettle
+      {:name "Mega Kettle"
        :tags #{:boss}
        :stats {:hp 999 :poise 200 :speed 4.0 :radius 1.3 :faction :enemy}
        :body (part :torso {:role :torso :form (sphere 1.0)})})
-    (world/hot-reload :being/furnace-golem)
+    (world/hot-reload :being/magma-kettle)
   `);
   assert.equal(ok.ok, true);
   assert.equal(boss.maxHp, 999);
   assert.notEqual(boss.maxHp, origMaxHp);
-  assert.equal(boss.name, 'Mega Furnace');
+  assert.equal(boss.name, 'Mega Kettle');
   assert.equal(boss.x, posX);
   assert.equal(boss.z, posZ);
 });
@@ -146,7 +146,7 @@ test('transactional eval rolls back invalid blueprints and hot-reload updates li
 test('simulation is strictly deterministic across independent GameWorld instances', () => {
   const runSim = () => {
     const w = bootWorld(777);
-    w.evalScript('(world/spawn :being/frame-spider {:at [4 0 -2] :tag :encounter})');
+    w.evalScript('(world/spawn :being/shutter-bug {:at [4 0 -2] :tag :encounter})');
     for (let i = 0; i < 200; i++) {
       w.step({
         ...EMPTY_PLAYER_INPUT,
@@ -208,15 +208,15 @@ test('all 16 roster monsters load, expose 4 abilities, and mesh cleanly', () => 
 
 test('AI-vs-AI head-to-head matchups (including mirror match) fight cleanly with zero handler warnings', () => {
   const pairs: readonly (readonly [string, string])[] = [
-    ['being/bolt-hound', 'being/drafter-bot'],
+    ['being/sprocket-frog', 'being/magma-kettle'],
+    ['being/shutter-bug', 'being/arcade-cab'],
+    ['being/dozer-bull', 'being/pengu-tank'],
     ['being/tesla-cyclops', 'being/bramble-brute'],
-    ['being/pipe-hauler', 'being/furnace-golem'],
-    ['being/frame-spider', 'being/tinker-goblin'],
     ['being/toaster-knight', 'being/bubblegum-slime'],
     ['being/clockwork-owl', 'being/cactus-punk'],
     ['being/anvil-crab', 'being/volt-beetle'],
     ['being/gumball-mech', 'being/boombox-ape'],
-    ['being/tinker-goblin', 'being/tinker-goblin'], // mirror match!
+    ['being/sprocket-frog', 'being/sprocket-frog'], // mirror match!
   ];
 
   for (const [id1, id2] of pairs) {
