@@ -14,6 +14,7 @@ import {
 import type { MapVal, Val } from '../lang/index.ts';
 import { compileFormParts } from './sdf-compiler.ts';
 import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
+import type { CompiledWorld } from './world-dsl.ts';
 
 export type RigRole =
   | 'torso'
@@ -247,6 +248,7 @@ export interface BlueprintSnapshot {
   readonly abilities: Map<string, CompiledAbility>;
   readonly projectiles: Map<string, CompiledProjectile>;
   readonly sounds: Map<string, CompiledSound>;
+  readonly worlds: Map<string, CompiledWorld>;
 }
 
 export class BlueprintStore {
@@ -254,6 +256,7 @@ export class BlueprintStore {
   abilities = new Map<string, CompiledAbility>();
   projectiles = new Map<string, CompiledProjectile>();
   sounds = new Map<string, CompiledSound>();
+  worlds = new Map<string, CompiledWorld>();
 
   snapshot(): BlueprintSnapshot {
     return {
@@ -261,6 +264,7 @@ export class BlueprintStore {
       abilities: new Map(this.abilities),
       projectiles: new Map(this.projectiles),
       sounds: new Map(this.sounds),
+      worlds: new Map(this.worlds),
     };
   }
 
@@ -269,6 +273,7 @@ export class BlueprintStore {
     this.abilities = snap.abilities;
     this.projectiles = snap.projectiles;
     this.sounds = snap.sounds;
+    this.worlds = snap.worlds;
   }
 }
 

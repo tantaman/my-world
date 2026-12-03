@@ -1,6 +1,15 @@
 export { installFormDsl } from './form-dsl.ts';
 export { installBeingDsl } from './being-dsl.ts';
 export type { BeingDslHooks } from './being-dsl.ts';
+export { compileWorld, compileWorldNodes, installWorldDsl } from './world-dsl.ts';
+export type {
+  CompiledWorld,
+  CompiledWorldBlock,
+  CompiledWorldSpawn,
+  WorldBlockStyle,
+  WorldCollider,
+  WorldDslHooks,
+} from './world-dsl.ts';
 export {
   BlueprintStore,
   compileAbility,

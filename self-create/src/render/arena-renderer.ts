@@ -21,11 +21,13 @@ import {
   Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import type { CompiledBeing, CompiledProjectile, CompiledRigPart } from '../ir/index.ts';
+import type { CompiledBeing, CompiledProjectile, CompiledRigPart, CompiledWorld } from '../ir/index.ts';
 import { meshSdfParts } from '../sim/index.ts';
 import type { Entity, GameWorld, ProjectileEntity, WorldEvent } from '../sim/index.ts';
 import { buildMeshedGeometry, createCelMaterialRig } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
+import { buildWorldVisual } from './world-builder.ts';
+import type { BuiltWorldVisual } from './world-builder.ts';
 
 interface CachedPartMesh {
   readonly geometries: readonly BufferGeometry[];
@@ -100,6 +102,9 @@ export class ArenaRenderer {
   private readonly projCache = new Map<string, CachedProjMeshes>();
   private readonly entityVisuals = new Map<number, EntityVisual>();
   private readonly projVisuals = new Map<number, Group>();
+  private fallbackStageGroup: Group | null = null;
+  private activeWorldBlueprint: CompiledWorld | null = null;
+  private activeWorldVisual: BuiltWorldVisual | null = null;
 
   private readonly telegraphs: TelegraphVisual[] = [];
   private readonly shockwaves: ShockwaveVisual[] = [];
@@ -114,13 +119,18 @@ export class ArenaRenderer {
   cameraPitch = 0.44;
   cameraDist = 11.5;
   previewMode = false;
+  /** Elevated 3/4 isometric diorama orbit camera used when live-editing the WORLD tab! */
+  worldOverviewMode = false;
+  worldOrbitYaw = 0.44;
+  worldOrbitPitch = 0.56;
+  worldOrbitDist = 38.0;
   /** When set in previewMode, focuses & orbits around a single fighter during live code editing. */
   previewFocusEntityId: number | null = null;
   previewOrbitYaw = 0.0;
   previewOrbitPitch = 0.20;
   previewOrbitDist = 6.2;
   /** Subtle extra horizontal distance when sidebar narrows the VS viewport. */
-  previewVsDist = 11.1;
+  previewVsDist = 12.6;
   private readonly camTarget = new Vector3(0, 1.0, 0);
   private shakeTime = 0;
   private shakeIntensity = 0;
@@ -153,12 +163,12 @@ export class ArenaRenderer {
   private buildArenaStage(radius: number): void {
     // Upper-left-front directional light matching our cel shader keyDir
     const keyLight = new DirectionalLight(0xffffff, 1.0);
-    keyLight.position.set(-10, 22, 12);
+    keyLight.position.set(-14, 30, 16);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 55;
-    const ext = radius + 4;
+    keyLight.shadow.camera.far = 85;
+    const ext = Math.max(26, radius + 6);
     keyLight.shadow.camera.left = -ext;
     keyLight.shadow.camera.right = ext;
     keyLight.shadow.camera.top = ext;
@@ -167,36 +177,37 @@ export class ArenaRenderer {
     keyLight.shadow.radius = 2.5;
     this.scene.add(keyLight);
 
-    // Bright cartoon circular workshop arena slab + ink rim!
+    const stage = new Group();
+    this.fallbackStageGroup = stage;
+    this.scene.add(stage);
+
+    // Fallback flat circular arena slab (hidden automatically whenever a `defworld` is active)
     const topMat = new MeshBasicNodeMaterial({ color: new Color(0xf7f8fc), toneMapped: false });
     const rimMat = new MeshBasicNodeMaterial({ color: new Color(0x28324a), toneMapped: false });
     const sideMat = new MeshBasicNodeMaterial({ color: new Color(0xdbe3f0), toneMapped: false });
 
     const slab = new Mesh(new CylinderGeometry(radius, radius + 0.35, 0.9, 64), sideMat);
     slab.position.y = -0.46;
-    this.scene.add(slab);
+    stage.add(slab);
 
     const floorTop = new Mesh(new CircleGeometry(radius, 64), topMat);
     floorTop.rotation.x = -Math.PI / 2;
     floorTop.position.y = -0.006;
-    this.scene.add(floorTop);
+    stage.add(floorTop);
 
-    // Bold dark cartoon ink border ring around arena edge
     const outerInk = new Mesh(new RingGeometry(radius - 0.16, radius + 0.06, 64), rimMat);
     outerInk.rotation.x = -Math.PI / 2;
     outerInk.position.y = 0.004;
-    this.scene.add(outerInk);
+    stage.add(outerInk);
 
-    // Subtle blueprint concentric rings & crosshairs on the workshop floor
     const gridMat = new MeshBasicNodeMaterial({ color: new Color(0xdce5f4), toneMapped: false });
     for (const r of [radius * 0.33, radius * 0.66]) {
       const ring = new Mesh(new RingGeometry(r - 0.05, r + 0.05, 64), gridMat);
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.001;
-      this.scene.add(ring);
+      stage.add(ring);
     }
 
-    // Soft cool-gray directional ground shadow receiver (matches reference illustration!)
     const shadowMat = new ShadowNodeMaterial({
       color: new Color(0x46526b),
       opacity: 0.18,
@@ -206,9 +217,8 @@ export class ArenaRenderer {
     shadowPlane.rotation.x = -Math.PI / 2;
     shadowPlane.position.y = 0.003;
     shadowPlane.receiveShadow = true;
-    this.scene.add(shadowPlane);
+    stage.add(shadowPlane);
 
-    // Chunky cel-shaded workshop perimeter bollards for strong 3D spatial reference
     const postGeo = new BoxGeometry(0.7, 1.0, 0.7);
     const postMat = new MeshBasicNodeMaterial({ color: new Color(0x88b4e8), toneMapped: false });
     const postInkMat = new MeshBasicNodeMaterial({ color: new Color(0x1f365c), side: BackSide, toneMapped: false });
@@ -244,7 +254,30 @@ export class ArenaRenderer {
       capOutline.scale.set(1.08, 1.24, 1.08);
       postGroup.add(capOutline);
 
-      this.scene.add(postGroup);
+      stage.add(postGroup);
+    }
+  }
+
+  /** Rebuilds the 3D cel-shaded world scene whenever `world.activeWorld` reference changes. */
+  private syncWorldVisual(compiled: CompiledWorld | null): void {
+    if (compiled === this.activeWorldBlueprint) return;
+    this.activeWorldBlueprint = compiled;
+
+    if (this.activeWorldVisual) {
+      this.scene.remove(this.activeWorldVisual.group);
+      this.activeWorldVisual.dispose();
+      this.activeWorldVisual = null;
+    }
+
+    if (compiled) {
+      const built = buildWorldVisual(compiled, this.rig);
+      this.activeWorldVisual = built;
+      this.scene.add(built.group);
+      this.scene.background = built.skyColor;
+      if (this.fallbackStageGroup) this.fallbackStageGroup.visible = false;
+    } else {
+      this.scene.background = new Color(0xedf3fb);
+      if (this.fallbackStageGroup) this.fallbackStageGroup.visible = true;
     }
   }
 
@@ -397,7 +430,7 @@ export class ArenaRenderer {
   private handleEvent(ev: WorldEvent): void {
     if (ev.kind === 'telegraph-ring') {
       const group = new Group();
-      group.position.set(ev.x, ev.y, ev.z);
+      group.position.set(ev.x, ev.y + 0.035, ev.z);
       const col = new Color(ev.color[0], ev.color[1], ev.color[2]);
 
       const outerMat = new MeshBasicNodeMaterial({ color: col, side: DoubleSide, transparent: true, opacity: 0.9, toneMapped: false });
@@ -420,7 +453,7 @@ export class ArenaRenderer {
       const mat = new MeshBasicNodeMaterial({ color: col, side: DoubleSide, transparent: true, opacity: 0.9, toneMapped: false });
       const mesh = new Mesh(this.ringGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set(ev.x, ev.y, ev.z);
+      mesh.position.set(ev.x, ev.y + 0.035, ev.z);
       mesh.scale.setScalar(0.2);
       this.scene.add(mesh);
       this.shockwaves.push({ mesh, maxRadius: ev.radius, mat, age: 0, duration: 0.38 });
@@ -478,6 +511,9 @@ export class ArenaRenderer {
   /** Syncs Three.js scene with GameWorld state, updates VFX, renders frame, and returns screen-space overlays. */
   syncAndRender(world: GameWorld, events: readonly WorldEvent[], dt: number): ScreenOverlayItem[] {
     if (!this.initialized) return [];
+
+    // 0. Sync cel-shaded 3D diorama world blueprint (rebuilds only on live world edits!)
+    this.syncWorldVisual(world.activeWorld);
 
     for (const ev of events) this.handleEvent(ev);
 
@@ -599,35 +635,45 @@ export class ArenaRenderer {
     const player = world.getPlayer();
 
     let focusEnt: Entity | undefined;
-    if (this.previewMode) {
+    if (this.previewMode && this.worldOverviewMode) {
+      // Hero elevated 3/4 isometric diorama view shifted comfortably above the 8x2 select deck!
+      desiredTarget.set(-0.3, -2.6, -0.2);
+    } else if (this.previewMode) {
       focusEnt = this.previewFocusEntityId !== null ? world.entities.get(this.previewFocusEntityId) : undefined;
       if (focusEnt) {
         const cache = this.beingCache.get(focusEnt.blueprintId);
         const h = cache ? Math.max(1.2, cache.bounds[4] - cache.bounds[1]) : 2.2;
         // Shift below vertical center so the fighter stands heroically above the compact 8x2 select deck
-        desiredTarget.set(focusEnt.x, h * 0.14, focusEnt.z);
+        desiredTarget.set(focusEnt.x, focusEnt.y + h * 0.14, focusEnt.z);
       } else {
-        // Shift target down so both 3D fighters stand prominently above the 8x2 Street Fighter portrait deck
-        desiredTarget.set(0, -0.26, 0);
+        // Shift target down so both 3D fighters + Corner Market rooftop sign frame cleanly above the deck
+        desiredTarget.set(0, -0.18, 0.2);
       }
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
       const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
       if (foe) {
         desiredTarget.x = player.x * 0.66 + foe.x * 0.34;
+        desiredTarget.y = player.y * 0.66 + foe.y * 0.34 + 1.0;
         desiredTarget.z = player.z * 0.66 + foe.z * 0.34;
       }
     } else if (living.length > 0) {
-      // AI vs AI spectator camera: average all living fighters
-      let sx = 0, sz = 0;
-      for (const e of living) { sx += e.x; sz += e.z; }
-      desiredTarget.set(sx / living.length, 1.1, sz / living.length);
+      // AI vs AI spectator camera: average all living fighters (including roof elevation!)
+      let sx = 0, sy = 0, sz = 0;
+      for (const e of living) { sx += e.x; sy += e.y; sz += e.z; }
+      desiredTarget.set(sx / living.length, sy / living.length + 1.1, sz / living.length);
     }
-    this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * dt));
+    this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * Math.max(0, dt)));
 
-    const activeYaw = this.previewMode ? (focusEnt ? this.previewOrbitYaw : 0.0) : this.cameraYaw;
-    const activePitch = this.previewMode ? (focusEnt ? this.previewOrbitPitch : 0.22) : this.cameraPitch;
-    const activeDist = this.previewMode ? (focusEnt ? this.previewOrbitDist : this.previewVsDist) : this.cameraDist;
+    const activeYaw = this.previewMode
+      ? (this.worldOverviewMode ? this.worldOrbitYaw : focusEnt ? this.previewOrbitYaw : 0.08)
+      : this.cameraYaw;
+    const activePitch = this.previewMode
+      ? (this.worldOverviewMode ? this.worldOrbitPitch : focusEnt ? this.previewOrbitPitch : 0.28)
+      : this.cameraPitch;
+    const activeDist = this.previewMode
+      ? (this.worldOverviewMode ? this.worldOrbitDist : focusEnt ? this.previewOrbitDist : this.previewVsDist)
+      : this.cameraDist;
 
     const horiz = Math.cos(activePitch) * activeDist;
     const camY = this.camTarget.y + Math.sin(activePitch) * activeDist;
@@ -647,8 +693,11 @@ export class ArenaRenderer {
     this.camera.lookAt(this.camTarget);
     this.camera.updateMatrixWorld();
 
-    // Dynamic ink line thickness proportional to camera distance (~2.5px crisp comic lines)
-    this.rig.outlineWidth.value = Math.max(0.018, activeDist * 0.0029);
+    // Dynamic ink line thickness proportional to camera distance (subtler on world blocks so fighters pop!)
+    const charOutline = Math.max(0.018, activeDist * 0.0029);
+    this.rig.outlineWidth.value = charOutline;
+    const wScale = this.activeWorldVisual?.outlineScale ?? 0.60;
+    this.rig.worldOutlineWidth.value = Math.max(0.010, Math.min(0.055, activeDist * 0.0019 * wScale / 0.60));
 
     this.renderer.render(this.scene, this.camera);
 
@@ -712,6 +761,10 @@ export class ArenaRenderer {
 
   snapCamera(world?: GameWorld): void {
     if (!this.previewMode) return;
+    if (this.worldOverviewMode) {
+      this.camTarget.set(-0.3, -2.6, -0.2);
+      return;
+    }
     const focusEnt =
       world && this.previewFocusEntityId !== null
         ? world.entities.get(this.previewFocusEntityId)
@@ -719,9 +772,9 @@ export class ArenaRenderer {
     if (focusEnt) {
       const cache = this.getOrBuildBeingCache(focusEnt.blueprint);
       const h = Math.max(1.2, cache.bounds[4] - cache.bounds[1]);
-      this.camTarget.set(focusEnt.x, h * 0.14, focusEnt.z);
+      this.camTarget.set(focusEnt.x, focusEnt.y + h * 0.14, focusEnt.z);
     } else {
-      this.camTarget.set(0, -0.26, 0);
+      this.camTarget.set(0, -0.18, 0.2);
     }
   }
 
@@ -822,6 +875,10 @@ export class ArenaRenderer {
   }
 
   dispose(): void {
+    if (this.activeWorldVisual) {
+      this.activeWorldVisual.dispose();
+      this.activeWorldVisual = null;
+    }
     this.renderer.dispose();
   }
 }
