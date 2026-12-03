@@ -253,6 +253,7 @@ export class GameWorld {
       yawDeg?: number;
       tag?: string;
       isPlayer?: boolean;
+      faction?: 'player' | 'enemy' | 'neutral';
     } = {},
   ): Entity {
     if (this.entities.size >= MAX_ENTITIES) {
@@ -283,7 +284,7 @@ export class GameWorld {
       blueprint: bp,
       name: bp.name,
       tags,
-      faction: opts.isPlayer ? 'player' : bp.stats.faction,
+      faction: opts.faction ?? (opts.isPlayer ? 'player' : bp.stats.faction),
       x: at[0], y: Math.max(0, at[1]), z: at[2],
       vx: 0, vy: 0, vz: 0,
       yaw,
@@ -346,6 +347,35 @@ export class GameWorld {
       updated++;
     }
     return updated;
+  }
+
+  /** Advances ONLY idle/breathing/spring animations (no movement, combat, or AI) for the matchup select screen. */
+  stepIdlePreview(): void {
+    for (const ent of this.entities.values()) {
+      let lookYawOffset = 0;
+      for (const other of this.entities.values()) {
+        if (other.id !== ent.id && other.alive) {
+          const desiredYaw = Math.atan2(other.x - ent.x, other.z - ent.z);
+          lookYawOffset = wrapAngle(desiredYaw - ent.yaw);
+          break;
+        }
+      }
+      stepAnimation(ent.anim, {
+        dt: SIM_DT,
+        being: ent.blueprint,
+        velX: 0,
+        velY: 0,
+        velZ: 0,
+        yaw: ent.yaw,
+        grounded: true,
+        alive: true,
+        deathTime: 0,
+        staggered: false,
+        lookYawOffset,
+        activeAction: null,
+        manualPose: null,
+      });
+    }
   }
 
   /** Applies player controls through the exact same Action Verb / Locomotion pipeline as AI. */
@@ -1441,7 +1471,13 @@ export class GameWorld {
       const tag = tagVal.tag === 'key' ? fullName(tagVal) : undefined;
       const playerVal = mapGet(opts, makeKey('player?'), NIL);
       const isPlayer = playerVal.tag === 'bool' && playerVal.value;
-      const ent = this.spawnBeing(bpId, { at, yawDeg, tag, isPlayer });
+      const factionVal = mapGet(opts, makeKey('faction'), NIL);
+      let faction: 'player' | 'enemy' | 'neutral' | undefined;
+      if (factionVal.tag === 'key') {
+        const fn = fullName(factionVal);
+        if (fn === 'player' || fn === 'enemy' || fn === 'neutral') faction = fn;
+      }
+      const ent = this.spawnBeing(bpId, { at, yawDeg, tag, isPlayer, faction });
       return makeHandle('entity', ent.id);
     });
 

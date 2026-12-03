@@ -1,48 +1,341 @@
 import { formatDiagnostic, prStr } from './lang/index.ts';
 import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT } from './sim/index.ts';
-import type { PlayerInput } from './sim/index.ts';
+import type { Entity, PlayerInput } from './sim/index.ts';
 import { ArenaRenderer } from './render/index.ts';
 import { ProceduralAudio } from './audio/synth.ts';
-import { AGENT_SNIPPET_DEFAULT, STARTER_WORLD_SCL } from './world-presets.ts';
+import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
+import type { RosterEntry } from './roster.ts';
 
 const params = new URLSearchParams(location.search);
 const forceWebGL = params.has('webgl');
-const cleanMode = params.has('clean');
-const autoDemo = params.has('demo');
+const startInFight = params.has('fight');
+const startAiVsAi = params.has('ai');
+const paramP1 = params.get('p1');
+const paramP2 = params.get('p2');
+const simTicksParam = Number(params.get('ticks') ?? '0');
 
 const viewportEl = document.getElementById('viewport')!;
 const overlayEl = document.getElementById('overlays')!;
+const selectTopEl = document.getElementById('select-top')!;
+const vsBadgeEl = document.getElementById('vs-badge')!;
+const selectDeckEl = document.getElementById('select-deck')!;
+const slotP1El = document.getElementById('slot-p1')!;
+const slotP2El = document.getElementById('slot-p2')!;
+const rosterGridEl = document.getElementById('roster-grid')!;
+const mode1pBtn = document.getElementById('mode-1p') as HTMLButtonElement;
+const modeAiBtn = document.getElementById('mode-ai') as HTMLButtonElement;
+const fightBtn = document.getElementById('fight-btn') as HTMLButtonElement;
+const randomBtn = document.getElementById('random-btn') as HTMLButtonElement;
+
+const hudTopEl = document.getElementById('hud-top')!;
+const hudBottomEl = document.getElementById('hud-bottom')!;
 const statusEl = document.getElementById('status')!;
-const playerHpFill = document.getElementById('player-hp-fill')!;
-const playerHpText = document.getElementById('player-hp-text')!;
-const bossBarWrap = document.getElementById('boss-bar-wrap')!;
-const bossNameEl = document.getElementById('boss-name')!;
-const bossHpFill = document.getElementById('boss-hp-fill')!;
-const bossPoiseFill = document.getElementById('boss-poise-fill')!;
-const bossBadgeEl = document.getElementById('boss-badge')!;
+const controlsHintEl = document.getElementById('controls-hint')!;
+const p1SwatchEl = document.getElementById('p1-swatch')!;
+const p1NameEl = document.getElementById('p1-name')!;
+const p1BadgeEl = document.getElementById('p1-badge')!;
+const p1HpFill = document.getElementById('p1-hp-fill')!;
+const p1PoiseFill = document.getElementById('p1-poise-fill')!;
+const p2SwatchEl = document.getElementById('p2-swatch')!;
+const p2NameEl = document.getElementById('p2-name')!;
+const p2BadgeEl = document.getElementById('p2-badge')!;
+const p2HpFill = document.getElementById('p2-hp-fill')!;
+const p2PoiseFill = document.getElementById('p2-poise-fill')!;
+
+const victoryBannerEl = document.getElementById('victory-banner')!;
+const victoryTitleEl = document.getElementById('victory-title')!;
+const victorySubEl = document.getElementById('victory-sub')!;
+const victoryRematchBtn = document.getElementById('victory-rematch') as HTMLButtonElement;
+const victoryRosterBtn = document.getElementById('victory-roster') as HTMLButtonElement;
+
+const rosterBtn = document.getElementById('roster-btn') as HTMLButtonElement;
+const rematchBtn = document.getElementById('rematch-btn') as HTMLButtonElement;
+const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
+const consoleToggleBtn = document.getElementById('console-toggle-btn') as HTMLButtonElement;
 const sidebarEl = document.getElementById('sidebar')!;
 const editorEl = document.getElementById('editor') as HTMLTextAreaElement;
 const consoleOutEl = document.getElementById('console-out')!;
 const runBtn = document.getElementById('run-btn') as HTMLButtonElement;
-const spawnSpiderBtn = document.getElementById('spawn-spider-btn') as HTMLButtonElement;
-const resetBtn = document.getElementById('reset-btn') as HTMLButtonElement;
-const consoleToggleBtn = document.getElementById('console-toggle-btn') as HTMLButtonElement;
-const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
-
-if (cleanMode) {
-  document.body.classList.add('clean-mode');
-}
+const loadP1SclBtn = document.getElementById('load-p1-scl') as HTMLButtonElement;
+const loadP2SclBtn = document.getElementById('load-p2-scl') as HTMLButtonElement;
 
 const audio = new ProceduralAudio();
 const world = new GameWorld({ seed: 2026, arenaRadius: 14.5 });
 const renderer = new ArenaRenderer({
   container: viewportEl,
   arenaRadius: world.arenaRadius,
-  resolution: 42,
+  resolution: 40,
   forceWebGL,
 });
 
-// ── Input State (Player Parity: WASD/Space/Shift/LMB/RMB/E -> World Verbs) ──
+// ── Screen & Selection State ─────────────────────────────────────────────
+
+type ScreenMode = 'select' | 'fight';
+let screenMode: ScreenMode = 'select';
+let aiVsAi = startAiVsAi;
+let activeSlot: 1 | 2 = 1;
+let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0]; // Tinkerer Goblin
+let p2Entry: RosterEntry = (paramP2 ? findRosterEntry(paramP2) : undefined) ?? ROSTER[1]; // Furnace Golem
+let fighter1Id: number | null = null;
+let fighter2Id: number | null = null;
+let matchEnded = false;
+
+function loadAllRosterBlueprints(): void {
+  const sRes = world.evalScript(SHARED_AUDIO_SCL, 'shared-audio.scl');
+  if (!sRes.ok) {
+    console.error('Audio prelude failed:', formatDiagnostic(sRes.error));
+  }
+  for (const entry of ROSTER) {
+    const res = world.evalScript(entry.source, `${entry.id}.scl`);
+    if (!res.ok) {
+      console.error(`Failed loading ${entry.id}:`, formatDiagnostic(res.error));
+    }
+  }
+}
+
+function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry): void {
+  const isP1 = slot === 1;
+  const isActive = activeSlot === slot;
+  el.className = 'slot-card' + (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
+  const label = isP1 ? (aiVsAi ? 'Fighter 1 • AI' : 'Fighter 1 • YOU') : 'Fighter 2 • AI';
+  const hpPct = Math.round((entry.stats.hp / 340) * 100);
+  const spdPct = Math.round((entry.stats.speed / 6.5) * 100);
+  const pwrPct = Math.round((entry.stats.power / 10) * 100);
+
+  el.innerHTML = `
+    <div class="slot-head">
+      <div class="slot-name-row">
+        <span class="swatch" style="background:${entry.color}"></span>
+        <span class="slot-name">${entry.name}</span>
+      </div>
+      <span class="slot-tag ${isP1 ? 'p1' : 'p2'}">${label}</span>
+    </div>
+    <div class="slot-role">${entry.role} • ${entry.gait} gait</div>
+    <div class="slot-stats">
+      <div>HP ${entry.stats.hp}<div class="mini-bar"><div style="width:${hpPct}%;background:#22c55e"></div></div></div>
+      <div>SPD ${entry.stats.speed}<div class="mini-bar"><div style="width:${spdPct}%;background:#3b82f6"></div></div></div>
+      <div>PWR ${entry.stats.power}/10<div class="mini-bar"><div style="width:${pwrPct}%;background:#f97316"></div></div></div>
+    </div>
+    <div class="slot-moves">
+      <strong>LMB:</strong> ${entry.moves.primary} &nbsp;•&nbsp;
+      <strong>RMB:</strong> ${entry.moves.secondary} &nbsp;•&nbsp;
+      <strong>Shift:</strong> ${entry.moves.dash}
+    </div>
+  `;
+}
+
+function renderRosterUi(): void {
+  renderSlotCard(slotP1El, 1, p1Entry);
+  renderSlotCard(slotP2El, 2, p2Entry);
+  mode1pBtn.className = 'mode-btn' + (!aiVsAi ? ' active' : '');
+  modeAiBtn.className = 'mode-btn' + (aiVsAi ? ' active' : '');
+
+  rosterGridEl.innerHTML = '';
+  for (const entry of ROSTER) {
+    const isP1 = entry.id === p1Entry.id;
+    const isP2 = entry.id === p2Entry.id;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className =
+      'roster-card' +
+      (isP1 && isP2 ? ' sel-both' : isP1 ? ' sel-p1' : isP2 ? ' sel-p2' : '');
+
+    const badges =
+      (isP1 ? '<span class="rc-badge p1">P1</span>' : '') +
+      (isP2 ? '<span class="rc-badge p2">P2</span>' : '');
+
+    btn.innerHTML = `
+      <div class="rc-band" style="background:${entry.color}">${badges}</div>
+      <div class="rc-body">
+        <div class="rc-name">${entry.name}</div>
+        <div class="rc-role">${entry.role}</div>
+        <div class="rc-meta">${entry.stats.hp} HP • ${entry.gait}</div>
+      </div>
+    `;
+    btn.title = `${entry.name}: ${entry.blurb}`;
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      if (activeSlot === 1) {
+        p1Entry = entry;
+        activeSlot = 2; // naturally advance to picking opponent next!
+      } else {
+        p2Entry = entry;
+      }
+      renderRosterUi();
+      spawnPreviewStage();
+    });
+    rosterGridEl.appendChild(btn);
+  }
+}
+
+function spawnPreviewStage(): void {
+  world.entities.clear();
+  world.projectiles.clear();
+  world.playerId = null;
+  world.drainEvents();
+  renderer.clearVfx();
+  renderer.previewMode = true;
+
+  // Position both selected fighters side-by-side in a heroic 3/4 face-off!
+  const f1 = world.spawnBeing(p1Entry.id, {
+    at: [-2.35, 0, 0.45],
+    yawDeg: 30,
+    faction: 'player',
+    tag: 'preview',
+  });
+  const f2 = world.spawnBeing(p2Entry.id, {
+    at: [2.35, 0, 0.45],
+    yawDeg: -30,
+    faction: 'enemy',
+    tag: 'preview',
+  });
+  fighter1Id = f1.id;
+  fighter2Id = f2.id;
+  world.stepIdlePreview();
+  renderer.snapCamera();
+  renderer.syncAndRender(world, [], SIM_DT);
+}
+
+function enterSelectScreen(): void {
+  screenMode = 'select';
+  matchEnded = false;
+  selectTopEl.hidden = false;
+  vsBadgeEl.hidden = false;
+  selectDeckEl.hidden = false;
+  hudTopEl.hidden = true;
+  hudBottomEl.hidden = true;
+  victoryBannerEl.hidden = true;
+  overlayEl.innerHTML = '';
+  renderRosterUi();
+  spawnPreviewStage();
+}
+
+function startMatch(): void {
+  audio.unlock();
+  screenMode = 'fight';
+  matchEnded = false;
+  selectTopEl.hidden = true;
+  vsBadgeEl.hidden = true;
+  selectDeckEl.hidden = true;
+  hudTopEl.hidden = false;
+  hudBottomEl.hidden = false;
+  victoryBannerEl.hidden = true;
+  overlayEl.innerHTML = '';
+
+  world.entities.clear();
+  world.projectiles.clear();
+  world.playerId = null;
+  world.hitstopTicks = 0;
+  world.drainEvents();
+  renderer.clearVfx();
+  renderer.previewMode = false;
+  renderer.cameraYaw = aiVsAi ? 0.15 : 0.22;
+  renderer.cameraPitch = 0.44;
+  renderer.cameraDist = aiVsAi ? 12.8 : 11.2;
+
+  const f1 = world.spawnBeing(p1Entry.id, {
+    at: aiVsAi ? [-4.2, 0, 0] : [0, 0, 4.8],
+    yawDeg: aiVsAi ? 90 : 180,
+    isPlayer: !aiVsAi,
+    faction: 'player',
+    tag: 'fighter-1',
+  });
+  const f2 = world.spawnBeing(p2Entry.id, {
+    at: aiVsAi ? [4.2, 0, 0] : [0, 0, -4.2],
+    yawDeg: aiVsAi ? -90 : 0,
+    isPlayer: false,
+    faction: 'enemy',
+    tag: 'fighter-2',
+  });
+  fighter1Id = f1.id;
+  fighter2Id = f2.id;
+
+  p1SwatchEl.style.background = p1Entry.color;
+  p1NameEl.textContent = p1Entry.name;
+  p1HpFill.style.background = p1Entry.color;
+
+  p2SwatchEl.style.background = p2Entry.color;
+  p2NameEl.textContent = p2Entry.name;
+  p2HpFill.style.background = p2Entry.color;
+
+  if (aiVsAi) {
+    controlsHintEl.innerHTML =
+      `<strong>Spectator Mode (AI vs AI)</strong> &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Orbit &nbsp; <kbd>Scroll</kbd> Zoom`;
+  } else {
+    controlsHintEl.innerHTML =
+      `<kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump &nbsp; ` +
+      `<kbd>LMB</kbd>/<kbd>J</kbd> ${p1Entry.moves.primary} &nbsp; ` +
+      `<kbd>RMB</kbd>/<kbd>K</kbd> ${p1Entry.moves.secondary} &nbsp; ` +
+      `<kbd>Shift</kbd> ${p1Entry.moves.dash} &nbsp; ` +
+      `<kbd>E</kbd> Taunt &nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
+  }
+
+  editorEl.value =
+    `; Live SCL Console — edit & hot-reload mid-fight (⌘↵)!\n` +
+    `; Click "Edit P1" or "Edit P2" above to load a fighter's full source.\n` +
+    `(world/spawn :being/frame-spider {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
+}
+
+// ── Event Wiring ─────────────────────────────────────────────────────────
+
+slotP1El.addEventListener('click', () => { activeSlot = 1; renderRosterUi(); });
+slotP2El.addEventListener('click', () => { activeSlot = 2; renderRosterUi(); });
+mode1pBtn.addEventListener('click', () => { aiVsAi = false; renderRosterUi(); });
+modeAiBtn.addEventListener('click', () => { aiVsAi = true; renderRosterUi(); });
+fightBtn.addEventListener('click', () => startMatch());
+randomBtn.addEventListener('click', () => {
+  const i1 = Math.floor(Math.random() * ROSTER.length);
+  let i2 = Math.floor(Math.random() * (ROSTER.length - 1));
+  if (i2 >= i1) i2++;
+  p1Entry = ROSTER[i1];
+  p2Entry = ROSTER[i2];
+  renderRosterUi();
+  spawnPreviewStage();
+});
+
+rosterBtn.addEventListener('click', () => enterSelectScreen());
+rematchBtn.addEventListener('click', () => startMatch());
+victoryRematchBtn.addEventListener('click', () => startMatch());
+victoryRosterBtn.addEventListener('click', () => enterSelectScreen());
+
+muteBtn.addEventListener('click', () => {
+  audio.muted = !audio.muted;
+  muteBtn.textContent = audio.muted ? 'Sound: Off' : 'Sound: On';
+});
+
+consoleToggleBtn.addEventListener('click', () => {
+  sidebarEl.classList.toggle('collapsed');
+  requestAnimationFrame(() => renderer.resize());
+});
+
+loadP1SclBtn.addEventListener('click', () => {
+  editorEl.value = p1Entry.source.trimStart() + `\n(world/hot-reload :${p1Entry.id})\n`;
+});
+loadP2SclBtn.addEventListener('click', () => {
+  editorEl.value = p2Entry.source.trimStart() + `\n(world/hot-reload :${p2Entry.id})\n`;
+});
+
+function runConsoleScript(source: string): void {
+  const res = world.evalScript(source, 'console.scl');
+  if (!res.ok) {
+    consoleOutEl.className = 'err';
+    consoleOutEl.textContent = formatDiagnostic(res.error);
+  } else {
+    consoleOutEl.className = 'ok';
+    consoleOutEl.textContent = `=> ${prStr(res.value)}  (fuel: ${res.fuelUsed.toLocaleString()})`;
+  }
+}
+
+runBtn.addEventListener('click', () => { audio.unlock(); runConsoleScript(editorEl.value); });
+editorEl.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    audio.unlock();
+    runConsoleScript(editorEl.value);
+  }
+});
+
+// ── Player Input Handling ────────────────────────────────────────────────
 
 const keysDown = new Set<string>();
 let queuedJump = false;
@@ -61,32 +354,35 @@ function isTyping(): boolean {
 window.addEventListener('keydown', (e) => {
   if (isTyping()) return;
   audio.unlock();
-  const code = e.code;
-  if (code === 'Space') { e.preventDefault(); queuedJump = true; }
-  if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyL') queuedDash = true;
-  if (code === 'KeyJ') queuedPrimary = true;
-  if (code === 'KeyK') queuedSecondary = true;
-  if (code === 'KeyE') queuedUse = true;
-  keysDown.add(code);
+  if (screenMode === 'select' && e.code === 'Enter') {
+    e.preventDefault();
+    startMatch();
+    return;
+  }
+  if (screenMode !== 'fight') return;
+  if (e.code === 'Space') { e.preventDefault(); queuedJump = true; }
+  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') queuedDash = true;
+  if (e.code === 'KeyJ') queuedPrimary = true;
+  if (e.code === 'KeyK') queuedSecondary = true;
+  if (e.code === 'KeyE') queuedUse = true;
+  keysDown.add(e.code);
 });
 
-window.addEventListener('keyup', (e) => {
-  keysDown.delete(e.code);
-});
+window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
 
 viewportEl.addEventListener('mousedown', (e) => {
+  if (screenMode !== 'fight') return;
   audio.unlock();
-  if (e.button === 0 && !e.altKey) {
+  if (e.button === 0 && !e.altKey && !aiVsAi) {
     queuedPrimary = true;
-  } else if (e.button === 2) {
+  } else if (e.button === 2 && !aiVsAi) {
     queuedSecondary = true;
-  } else if (e.button === 1 || (e.button === 0 && e.altKey)) {
+  } else {
     draggingCam = true;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
   }
 });
-
 viewportEl.addEventListener('contextmenu', (e) => e.preventDefault());
 
 window.addEventListener('mousemove', (e) => {
@@ -98,16 +394,19 @@ window.addEventListener('mousemove', (e) => {
   renderer.cameraYaw -= dx * 0.008;
   renderer.cameraPitch = Math.max(0.18, Math.min(1.15, renderer.cameraPitch + dy * 0.006));
 });
-
 window.addEventListener('mouseup', () => { draggingCam = false; });
 
 viewportEl.addEventListener('wheel', (e) => {
+  if (screenMode !== 'fight') return;
   renderer.cameraDist = Math.max(5.5, Math.min(22, renderer.cameraDist + e.deltaY * 0.01));
 }, { passive: true });
+
+window.addEventListener('resize', () => renderer.resize());
 
 function samplePlayerInput(dt: number): PlayerInput {
   if (keysDown.has('KeyQ')) renderer.cameraYaw += dt * 1.8;
   if (keysDown.has('KeyR')) renderer.cameraYaw -= dt * 1.8;
+  if (aiVsAi) return EMPTY_PLAYER_INPUT;
 
   let forward = 0;
   let right = 0;
@@ -116,18 +415,14 @@ function samplePlayerInput(dt: number): PlayerInput {
   if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) right += 1;
   if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) right -= 1;
 
-  // Camera-relative world movement vector
   const camFwdX = -Math.sin(renderer.cameraYaw);
   const camFwdZ = -Math.cos(renderer.cameraYaw);
   const camRightX = Math.cos(renderer.cameraYaw);
   const camRightZ = -Math.sin(renderer.cameraYaw);
 
-  const moveX = camFwdX * forward + camRightX * right;
-  const moveZ = camFwdZ * forward + camRightZ * right;
-
   const input: PlayerInput = {
-    moveX,
-    moveZ,
+    moveX: camFwdX * forward + camRightX * right,
+    moveZ: camFwdZ * forward + camRightZ * right,
     sprint: keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'),
     aimYaw: null,
     jump: queuedJump,
@@ -136,114 +431,71 @@ function samplePlayerInput(dt: number): PlayerInput {
     secondary: queuedSecondary,
     use: queuedUse,
   };
-
-  queuedJump = false;
-  queuedDash = false;
-  queuedPrimary = false;
-  queuedSecondary = false;
-  queuedUse = false;
+  queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
   return input;
 }
 
-// ── Live SCL Agent Console & Controls ────────────────────────────────────
+// ── HUD & Victory Sync ───────────────────────────────────────────────────
 
-function runConsoleScript(source: string, file = 'console.scl'): void {
-  const res = world.evalScript(source, file);
-  if (!res.ok) {
-    consoleOutEl.className = 'err';
-    consoleOutEl.textContent = formatDiagnostic(res.error);
+function updateFighterHud(
+  ent: Entity | undefined,
+  hpFill: HTMLElement,
+  poiseFill: HTMLElement,
+  badgeEl: HTMLElement,
+  defaultLabel: string,
+): void {
+  if (!ent) {
+    hpFill.style.width = '0%';
+    poiseFill.style.width = '0%';
+    badgeEl.textContent = 'KO';
+    badgeEl.className = 'fh-badge ko';
+    return;
+  }
+  hpFill.style.width = `${Math.max(0, (ent.hp / ent.maxHp) * 100)}%`;
+  poiseFill.style.width = `${Math.max(0, (ent.poise / ent.maxPoise) * 100)}%`;
+  if (!ent.alive) {
+    badgeEl.textContent = 'KO!';
+    badgeEl.className = 'fh-badge ko';
+  } else if (ent.staggerTimer > 0) {
+    badgeEl.textContent = 'STAGGERED!';
+    badgeEl.className = 'fh-badge stagger';
+  } else if (ent.hp / ent.maxHp < 0.5 && ent.id !== world.playerId) {
+    badgeEl.textContent = 'PHASE 2';
+    badgeEl.className = 'fh-badge phase2';
   } else {
-    consoleOutEl.className = 'ok';
-    consoleOutEl.textContent = `=> ${prStr(res.value)}  (fuel: ${res.fuelUsed.toLocaleString()})`;
+    badgeEl.textContent = `${Math.ceil(ent.hp)} / ${ent.maxHp} • ${defaultLabel}`;
+    badgeEl.className = 'fh-badge';
   }
 }
 
-runBtn.addEventListener('click', () => {
-  audio.unlock();
-  runConsoleScript(editorEl.value);
-});
+function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
+  const f1 = fighter1Id !== null ? world.entities.get(fighter1Id) : undefined;
+  const f2 = fighter2Id !== null ? world.entities.get(fighter2Id) : undefined;
 
-editorEl.addEventListener('keydown', (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-    e.preventDefault();
-    audio.unlock();
-    runConsoleScript(editorEl.value);
-  }
-});
+  updateFighterHud(f1, p1HpFill, p1PoiseFill, p1BadgeEl, aiVsAi ? 'AI 1' : 'YOU');
+  updateFighterHud(f2, p2HpFill, p2PoiseFill, p2BadgeEl, 'AI 2');
 
-spawnSpiderBtn.addEventListener('click', () => {
-  audio.unlock();
-  const a = (world.tick * 1.1) % (Math.PI * 2);
-  const x = (Math.cos(a) * 6.5).toFixed(2);
-  const z = (Math.sin(a) * 6.5).toFixed(2);
-  runConsoleScript(`(world/spawn :being/frame-spider {:at [${x} 0 ${z}] :tag :encounter})`, 'spawn.scl');
-});
-
-resetBtn.addEventListener('click', () => {
-  audio.unlock();
-  world.entities.clear();
-  world.projectiles.clear();
-  world.playerId = null;
-  runConsoleScript(
-    `(do
-       (world/spawn :being/tinker-goblin {:at [0 0 5.5] :yaw 180 :player? true})
-       (world/spawn :being/furnace-golem {:at [0 0 -4.0] :yaw 0 :tag :encounter}))`,
-    'reset.scl',
-  );
-});
-
-consoleToggleBtn.addEventListener('click', () => {
-  sidebarEl.classList.toggle('collapsed');
-  consoleToggleBtn.textContent = sidebarEl.classList.contains('collapsed') ? 'SCL Console' : 'Hide SCL';
-  requestAnimationFrame(() => renderer.resize());
-});
-
-muteBtn.addEventListener('click', () => {
-  audio.muted = !audio.muted;
-  muteBtn.textContent = audio.muted ? 'Sound: Off' : 'Sound: On';
-});
-
-window.addEventListener('resize', () => renderer.resize());
-
-// ── HUD & Floating Overlays ──────────────────────────────────────────────
-
-function updateHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
-  const player = world.getPlayer();
-  if (player) {
-    const pct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
-    playerHpFill.style.width = `${pct}%`;
-    playerHpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
-  }
-
-  let boss = null;
-  for (const e of world.entities.values()) {
-    if (e.tags.has('boss')) { boss = e; break; }
-  }
-  if (boss) {
-    bossBarWrap.hidden = false;
-    bossNameEl.textContent = boss.name;
-    bossHpFill.style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
-    bossPoiseFill.style.width = `${Math.max(0, (boss.poise / boss.maxPoise) * 100)}%`;
-    if (!boss.alive) {
-      bossBadgeEl.textContent = 'DEFEATED';
-      bossBadgeEl.className = 'boss-badge defeated';
-    } else if (boss.staggerTimer > 0) {
-      bossBadgeEl.textContent = 'STAGGERED!';
-      bossBadgeEl.className = 'boss-badge stagger';
-    } else if (boss.hp / boss.maxHp < 0.5) {
-      bossBadgeEl.textContent = 'PHASE 2';
-      bossBadgeEl.className = 'boss-badge phase2';
+  if (!matchEnded && f1 && f2 && (!f1.alive || !f2.alive)) {
+    matchEnded = true;
+    victoryBannerEl.hidden = false;
+    if (!f1.alive && !f2.alive) {
+      victorySubEl.textContent = 'DOUBLE KNOCKOUT!';
+      victoryTitleEl.textContent = "IT'S A DRAW!";
+    } else if (f1.alive) {
+      victorySubEl.textContent = aiVsAi ? 'FIGHTER 1 VICTORY!' : 'VICTORY!';
+      victoryTitleEl.textContent = `${f1.name} Wins!`;
     } else {
-      bossBadgeEl.textContent = 'PHASE 1';
-      bossBadgeEl.className = 'boss-badge';
+      victorySubEl.textContent = aiVsAi ? 'FIGHTER 2 VICTORY!' : 'DEFEAT!';
+      victoryTitleEl.textContent = `${f2.name} Wins!`;
     }
-  } else {
-    bossBarWrap.hidden = true;
   }
 
-  // Render floating speech bubbles, damage pops, and enemy mini-bars
   overlayEl.innerHTML = '';
   for (const item of overlays) {
+    // Main two fighters already have big top HUD bars
+    if (item.kind === 'health' && (item.name === f1?.name || item.name === f2?.name) && world.entities.size <= 2) {
+      continue;
+    }
     const el = document.createElement('div');
     if (item.kind === 'speech') {
       el.className = 'speech-bubble';
@@ -268,7 +520,7 @@ function updateHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
     `${world.projectiles.size} proj • tick ${world.tick}`;
 }
 
-// ── Boot & Fixed-Timestep 60Hz Loop ──────────────────────────────────────
+// ── Main Loop ────────────────────────────────────────────────────────────
 
 let accum = 0;
 let lastNow = 0;
@@ -278,6 +530,17 @@ function frame(now: number): void {
   const dt = Math.min(0.05, (now - lastNow) * 0.001);
   lastNow = now;
   accum += dt;
+
+  if (screenMode === 'select') {
+    let steps = 0;
+    while (accum >= SIM_DT && steps < 4) {
+      world.stepIdlePreview();
+      accum -= SIM_DT;
+      steps++;
+    }
+    renderer.syncAndRender(world, [], dt);
+    return;
+  }
 
   const input = samplePlayerInput(dt);
   let consumed = false;
@@ -298,54 +561,30 @@ function frame(now: number): void {
   }
 
   const overlays = renderer.syncAndRender(world, events, dt);
-  updateHud(overlays);
+  updateCombatHud(overlays);
 }
 
 async function boot(): Promise<void> {
   await renderer.init();
-  editorEl.value = AGENT_SNIPPET_DEFAULT.trimStart();
+  loadAllRosterBlueprints();
 
-  const initRes = world.evalScript(STARTER_WORLD_SCL, 'workshop-arena.scl');
-  if (!initRes.ok) {
-    consoleOutEl.className = 'err';
-    consoleOutEl.textContent = formatDiagnostic(initRes.error);
-  } else {
-    consoleOutEl.className = 'ok';
-    consoleOutEl.textContent = `Loaded workshop.arena (fuel: ${initRes.fuelUsed.toLocaleString()})`;
-  }
-
-  // Optional automated combat demo frames for visual inspection (?demo)
-  if (autoDemo) {
-    world.evalScript(`(world/spawn :being/frame-spider {:at [4.2 0 -1.2] :yaw -35 :tag :encounter})`, 'demo.scl');
-    // Walk goblin forward & trigger combat + boss telegraph for lively action capture!
-    for (let i = 0; i < 65; i++) {
-      world.step({
-        ...EMPTY_PLAYER_INPUT,
-        moveZ: i < 48 ? -1 : 0,
-        primary: i === 54,
-        secondary: i === 38,
-      });
+  if (startInFight) {
+    startMatch();
+    if (simTicksParam > 0) {
+      for (let i = 0; i < simTicksParam; i++) world.step(EMPTY_PLAYER_INPUT);
+      const events = world.drainEvents();
+      const overlays = renderer.syncAndRender(world, events, SIM_DT);
+      updateCombatHud(overlays);
     }
-    const events = world.drainEvents();
-    const overlays = renderer.syncAndRender(world, events, SIM_DT);
-    updateHud(overlays);
   } else {
-    const events = world.drainEvents();
-    const overlays = renderer.syncAndRender(world, events, SIM_DT);
-    updateHud(overlays);
+    enterSelectScreen();
   }
 
-  // Expose debug handle for automated inspection & external agent hooks
-  (window as unknown as {
-    __SCL_READY__?: boolean;
-    __SCL_WORLD__?: GameWorld;
-    __SCL_RENDERER__?: ArenaRenderer;
-  }).__SCL_READY__ = true;
+  (window as unknown as { __SCL_READY__?: boolean; __SCL_WORLD__?: GameWorld }).__SCL_READY__ = true;
   (window as unknown as { __SCL_WORLD__?: GameWorld }).__SCL_WORLD__ = world;
-  (window as unknown as { __SCL_RENDERER__?: ArenaRenderer }).__SCL_RENDERER__ = renderer;
 
   lastNow = performance.now();
-  if (!autoDemo) {
+  if (!(startInFight && simTicksParam > 0)) {
     requestAnimationFrame(frame);
   }
 }

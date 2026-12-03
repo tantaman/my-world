@@ -112,6 +112,7 @@ export class ArenaRenderer {
   cameraYaw = 0.25; // slight 3/4 angle
   cameraPitch = 0.44;
   cameraDist = 11.5;
+  previewMode = false;
   private readonly camTarget = new Vector3(0, 1.0, 0);
   private shakeTime = 0;
   private shakeIntensity = 0;
@@ -567,26 +568,37 @@ export class ArenaRenderer {
       }
     }
 
-    // 4. Smooth 3rd-person follow camera focusing cleanly on Player + Boss midpoint bias
-    const player = world.getPlayer();
+    // 4. Smooth camera framing (showcase face-off in previewMode, follow + opponent bias in combat/spectate)
     const desiredTarget = new Vector3(0, 1.1, 0);
-    if (player) {
+    const living = [...world.entities.values()].filter((e) => e.alive);
+    const player = world.getPlayer();
+
+    if (this.previewMode) {
+      // Frame the two preview fighters cleanly in the upper half of the viewport above the roster tray
+      desiredTarget.set(0, 0.72, 0);
+    } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
-      // Gently bias look target toward nearest living boss so fights frame naturally!
-      for (const e of world.entities.values()) {
-        if (e.id !== player.id && e.alive && e.tags.has('boss')) {
-          desiredTarget.x = player.x * 0.72 + e.x * 0.28;
-          desiredTarget.z = player.z * 0.72 + e.z * 0.28;
-          break;
-        }
+      const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
+      if (foe) {
+        desiredTarget.x = player.x * 0.66 + foe.x * 0.34;
+        desiredTarget.z = player.z * 0.66 + foe.z * 0.34;
       }
+    } else if (living.length > 0) {
+      // AI vs AI spectator camera: average all living fighters
+      let sx = 0, sz = 0;
+      for (const e of living) { sx += e.x; sz += e.z; }
+      desiredTarget.set(sx / living.length, 1.1, sz / living.length);
     }
     this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * dt));
 
-    const horiz = Math.cos(this.cameraPitch) * this.cameraDist;
-    const camY = this.camTarget.y + Math.sin(this.cameraPitch) * this.cameraDist;
+    const activeYaw = this.previewMode ? 0.0 : this.cameraYaw;
+    const activePitch = this.previewMode ? 0.24 : this.cameraPitch;
+    const activeDist = this.previewMode ? 9.6 : this.cameraDist;
+
+    const horiz = Math.cos(activePitch) * activeDist;
+    const camY = this.camTarget.y + Math.sin(activePitch) * activeDist;
     let shakeX = 0, shakeY = 0;
-    if (this.shakeTime > 0) {
+    if (this.shakeTime > 0 && !this.previewMode) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
       const s = this.shakeIntensity * (this.shakeTime * 3);
       shakeX = Math.sin(world.tick * 1.9) * s * 0.35;
@@ -594,15 +606,15 @@ export class ArenaRenderer {
     }
 
     this.camera.position.set(
-      this.camTarget.x + Math.sin(this.cameraYaw) * horiz + shakeX,
+      this.camTarget.x + Math.sin(activeYaw) * horiz + shakeX,
       Math.max(1.2, camY + shakeY),
-      this.camTarget.z + Math.cos(this.cameraYaw) * horiz,
+      this.camTarget.z + Math.cos(activeYaw) * horiz,
     );
     this.camera.lookAt(this.camTarget);
     this.camera.updateMatrixWorld();
 
     // Dynamic ink line thickness proportional to camera distance (~2.5px crisp comic lines)
-    this.rig.outlineWidth.value = Math.max(0.018, this.cameraDist * 0.0029);
+    this.rig.outlineWidth.value = Math.max(0.018, activeDist * 0.0029);
 
     this.renderer.render(this.scene, this.camera);
 
@@ -651,6 +663,23 @@ export class ArenaRenderer {
     }
 
     return overlays;
+  }
+
+  clearVfx(): void {
+    for (const t of this.telegraphs) this.scene.remove(t.group);
+    this.telegraphs.length = 0;
+    for (const sw of this.shockwaves) { this.scene.remove(sw.mesh); sw.mat.dispose(); }
+    this.shockwaves.length = 0;
+    for (const pt of this.particles) this.scene.remove(pt.mesh);
+    this.particles.length = 0;
+    this.damageNumbers.length = 0;
+    this.shakeTime = 0;
+  }
+
+  snapCamera(): void {
+    if (this.previewMode) {
+      this.camTarget.set(0, 0.72, 0);
+    }
   }
 
   dispose(): void {
