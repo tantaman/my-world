@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EMPTY_PLAYER_INPUT, GameWorld } from '../src/sim/index.ts';
+import { EMPTY_PLAYER_INPUT, GameWorld, meshSdfParts } from '../src/sim/index.ts';
 import { formatDiagnostic } from '../src/lang/index.ts';
 import { STARTER_WORLD_SCL } from '../src/world-presets.ts';
+import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
+import type { CompiledRigPart } from '../src/ir/index.ts';
 
 function bootWorld(seed = 2026): GameWorld {
   const world = new GameWorld({ seed });
@@ -170,4 +172,67 @@ test('simulation is strictly deterministic across independent GameWorld instance
   const a = runSim();
   const b = runSim();
   assert.deepEqual(a, b);
+});
+
+test('all 8 roster monsters load, expose 4 abilities, and mesh cleanly', () => {
+  const world = new GameWorld({ seed: 42 });
+  const aRes = world.evalScript(SHARED_AUDIO_SCL, 'audio.scl');
+  assert.equal(aRes.ok, true, aRes.ok ? '' : formatDiagnostic(aRes.error));
+
+  assert.equal(ROSTER.length, 8);
+  const countPartTris = (part: CompiledRigPart): number => {
+    let tris = 0;
+    if (part.sdfParts.length > 0) {
+      for (const m of meshSdfParts(part.sdfParts, { resolution: 20 })) {
+        tris += m.triangleCount;
+      }
+    }
+    for (const j of part.joints) tris += countPartTris(j.child);
+    return tris;
+  };
+
+  for (const entry of ROSTER) {
+    const res = world.evalScript(entry.source, `${entry.id}.scl`);
+    assert.equal(res.ok, true, res.ok ? '' : `${entry.id}: ${formatDiagnostic(res.error)}`);
+    const bp = world.blueprints.beings.get(entry.id);
+    assert.ok(bp, `Missing blueprint ${entry.id}`);
+    assert.ok(bp.abilities.length >= 4, `${entry.id} should have 4 abilities`);
+    for (const abId of bp.abilities) {
+      assert.ok(world.blueprints.abilities.has(abId), `${entry.id} references missing ability ${abId}`);
+    }
+    assert.ok(bp.brain !== null, `${entry.id} should have an AI brain`);
+    const tris = countPartTris(bp.body);
+    assert.ok(tris > 500, `${entry.id} produced too few triangles: ${tris}`);
+  }
+});
+
+test('AI-vs-AI head-to-head matchups (including mirror match) fight cleanly with zero handler warnings', () => {
+  const pairs: readonly (readonly [string, string])[] = [
+    ['being/bolt-hound', 'being/drafter-bot'],
+    ['being/tesla-cyclops', 'being/bramble-brute'],
+    ['being/pipe-hauler', 'being/furnace-golem'],
+    ['being/frame-spider', 'being/tinker-goblin'],
+    ['being/tinker-goblin', 'being/tinker-goblin'], // mirror match!
+  ];
+
+  for (const [id1, id2] of pairs) {
+    const world = new GameWorld({ seed: 99 });
+    assert.equal(world.evalScript(SHARED_AUDIO_SCL).ok, true);
+    for (const entry of ROSTER) {
+      if (entry.id === id1 || entry.id === id2) {
+        assert.equal(world.evalScript(entry.source).ok, true);
+      }
+    }
+    const f1 = world.spawnBeing(id1, { at: [-3.2, 0, 0], yawDeg: 90, faction: 'player' });
+    const f2 = world.spawnBeing(id2, { at: [3.2, 0, 0], yawDeg: -90, faction: 'enemy' });
+    for (let i = 0; i < 300; i++) {
+      world.step(EMPTY_PLAYER_INPUT);
+      world.drainEvents();
+    }
+    assert.equal(world.warnings.length, 0, `${id1} vs ${id2} warnings: ${world.warnings.join('; ')}`);
+    assert.ok(
+      f1.hp < f1.maxHp || f2.hp < f2.maxHp,
+      `${id1} vs ${id2} dealt no damage after 300 ticks (f1=${f1.hp}/${f1.maxHp}, f2=${f2.hp}/${f2.maxHp})`,
+    );
+  }
 });

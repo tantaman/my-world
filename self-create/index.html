@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>self-create — Playable Workshop Arena</title>
+  <title>self-create — Monster Roster Arena</title>
   <style>
     :root {
       color-scheme: light;
@@ -14,8 +14,8 @@
       --muted: #5a667e;
       --accent: #ff7a14;
       --accent-dark: #c95200;
-      --hp: #65d936;
-      --boss-hp: #f23827;
+      --p1: #16a34a;
+      --p2: #e11d48;
       --poise: #ffb71b;
       --code-bg: #171b27;
       --code-fg: #eef2fb;
@@ -30,95 +30,252 @@
       color: var(--ink);
       font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
     }
+    [hidden] { display: none !important; }
     #layout { display: flex; width: 100%; height: 100%; }
     #stage-wrap { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; }
     #viewport { width: 100%; height: 100%; cursor: crosshair; }
     #overlays { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
 
-    /* Top HUD & Boss Bar */
+    /* ── Matchup Select Overlay (Live 3D Preview Above!) ──────────────── */
+    #select-top {
+      position: absolute; top: 14px; left: 0; right: 0;
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      pointer-events: none; z-index: 8;
+    }
+    .title-pill {
+      display: inline-flex; align-items: center; gap: 10px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 3px solid var(--ink);
+      border-radius: 999px;
+      padding: 6px 18px;
+      font-weight: 900; font-size: 16px; letter-spacing: -0.01em;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+    .title-sub {
+      font-size: 11px; font-weight: 800; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--muted);
+    }
+    #vs-badge {
+      position: absolute; top: 31%; left: 50%; transform: translate(-50%, -50%);
+      font-weight: 900; font-size: 28px; font-style: italic; color: #fff;
+      background: var(--accent); border: 3.5px solid var(--ink); border-radius: 999px;
+      width: 58px; height: 58px; display: grid; place-items: center;
+      box-shadow: 0 5px 0 var(--ink);
+      pointer-events: none; z-index: 7;
+    }
+
+    #select-deck {
+      position: absolute; left: 16px; right: 16px; bottom: 14px;
+      max-width: 1160px; margin: 0 auto;
+      background: rgba(255, 255, 255, 0.96);
+      border: 3px solid var(--ink);
+      border-radius: 18px;
+      padding: 12px 14px;
+      box-shadow: 0 6px 0 rgba(30, 36, 51, 0.22);
+      display: flex; flex-direction: column; gap: 10px;
+      z-index: 9;
+    }
+    .deck-top {
+      display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: stretch;
+    }
+    .slot-card {
+      border: 2.5px solid var(--border);
+      border-radius: 12px; padding: 8px 11px;
+      background: #f8fafd; cursor: pointer;
+      display: flex; flex-direction: column; gap: 5px;
+      transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
+    }
+    .slot-card.active-p1 {
+      border-color: var(--p1); background: #f0fdf4;
+      box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22);
+    }
+    .slot-card.active-p2 {
+      border-color: var(--p2); background: #fff1f2;
+      box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22);
+    }
+    .slot-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .slot-tag {
+      font-size: 10px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em;
+      padding: 2px 7px; border-radius: 999px; color: #fff; border: 1.5px solid var(--ink);
+    }
+    .slot-tag.p1 { background: var(--p1); }
+    .slot-tag.p2 { background: var(--p2); }
+    .slot-name-row { display: flex; align-items: center; gap: 7px; }
+    .swatch {
+      width: 15px; height: 15px; border-radius: 50%;
+      border: 2px solid var(--ink); flex-shrink: 0;
+    }
+    .slot-name { font-weight: 900; font-size: 15px; }
+    .slot-role { font-size: 11px; font-weight: 700; color: var(--muted); }
+    .slot-stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+      font-size: 10px; font-weight: 800; color: var(--muted);
+    }
+    .mini-bar {
+      height: 6px; background: #e2e8f2; border: 1.5px solid var(--ink);
+      border-radius: 999px; overflow: hidden; margin-top: 2px;
+    }
+    .mini-bar > div { height: 100%; border-radius: 999px; }
+    .slot-moves { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+    .slot-moves strong { color: var(--ink); }
+
+    .deck-center {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+      min-width: 170px;
+    }
+    .mode-switch {
+      display: flex; background: #eef2fa; border: 2px solid var(--ink);
+      border-radius: 999px; padding: 2px; gap: 2px;
+    }
+    .mode-btn {
+      font: 800 11px ui-sans-serif, system-ui, sans-serif;
+      border: none; background: transparent; color: var(--muted);
+      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+    }
+    .mode-btn.active { background: var(--ink); color: #fff; }
+    #fight-btn {
+      width: 100%; font: 900 17px/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.04em; background: var(--accent); color: #fff;
+      border: 3px solid var(--ink); border-radius: 12px;
+      padding: 11px 20px; cursor: pointer;
+      box-shadow: 0 4px 0 var(--ink);
+      transition: transform 0.06s, box-shadow 0.06s, background 0.1s;
+    }
+    #fight-btn:hover { background: var(--accent-dark); }
+    #fight-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
+    #random-btn {
+      font: 800 11px ui-sans-serif, system-ui, sans-serif;
+      background: #fff; color: var(--ink); border: 2px solid var(--ink);
+      border-radius: 999px; padding: 4px 12px; cursor: pointer;
+    }
+    #random-btn:hover { background: #eef2fa; }
+
+    #roster-grid {
+      display: grid; grid-template-columns: repeat(8, 1fr); gap: 7px;
+    }
+    @media (max-width: 940px) {
+      #roster-grid { grid-template-columns: repeat(4, 1fr); }
+    }
+    .roster-card {
+      position: relative;
+      display: flex; flex-direction: column; align-items: stretch; text-align: left;
+      background: #fff; border: 2.5px solid var(--ink); border-radius: 11px;
+      padding: 0; overflow: hidden; cursor: pointer;
+      box-shadow: 0 2px 0 rgba(30, 36, 51, 0.14);
+      transition: transform 0.08s, box-shadow 0.08s;
+    }
+    .roster-card:hover { transform: translateY(-2px); box-shadow: 0 4px 0 rgba(30, 36, 51, 0.2); }
+    .roster-card.sel-p1 { box-shadow: 0 0 0 3px var(--p1); }
+    .roster-card.sel-p2 { box-shadow: 0 0 0 3px var(--p2); }
+    .roster-card.sel-both { box-shadow: 0 0 0 3px var(--p1), 0 0 0 5px var(--p2); }
+    .rc-band {
+      height: 16px; width: 100%; border-bottom: 2px solid var(--ink);
+      display: flex; align-items: center; justify-content: flex-end; gap: 3px; padding: 0 4px;
+    }
+    .rc-badge {
+      font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 1.5px 4px; border-radius: 4px; color: #fff;
+      border: 1px solid var(--ink);
+    }
+    .rc-badge.p1 { background: var(--p1); }
+    .rc-badge.p2 { background: var(--p2); }
+    .rc-body { padding: 6px 7px 7px; display: flex; flex-direction: column; gap: 2px; }
+    .rc-name { font-weight: 900; font-size: 11.5px; line-height: 1.15; color: var(--ink); }
+    .rc-role { font-weight: 700; font-size: 9.5px; color: var(--muted); }
+    .rc-meta { font-weight: 800; font-size: 9px; color: var(--ink); opacity: 0.72; margin-top: 2px; }
+
+    /* ── Combat Arcade HUD ────────────────────────────────────────────── */
     #hud-top {
       position: absolute; top: 12px; left: 12px; right: 12px;
-      display: flex; align-items: flex-start; justify-content: space-between;
-      gap: 12px; pointer-events: none; z-index: 6;
+      display: grid; grid-template-columns: minmax(210px, 1fr) auto minmax(210px, 1fr);
+      align-items: start; gap: 12px; pointer-events: none; z-index: 6;
     }
     #hud-top > * { pointer-events: auto; }
 
+    .fighter-hud {
+      background: rgba(255, 255, 255, 0.95);
+      border: 2.5px solid var(--ink); border-radius: 14px;
+      padding: 8px 12px;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.16);
+    }
+    .fh-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px; }
+    .fh-title { display: flex; align-items: center; gap: 6px; font-weight: 900; font-size: 13.5px; }
+    .fh-badge {
+      font-weight: 800; font-size: 10px; padding: 2px 7px; border-radius: 999px;
+      background: #e6ecf7; color: var(--ink); border: 1.5px solid var(--ink);
+    }
+    .fh-badge.phase2 { background: #ff7a14; color: #fff; }
+    .fh-badge.stagger { background: #ffde38; color: var(--ink); }
+    .fh-badge.ko { background: #1e2433; color: #fff; }
+    .bar-track {
+      height: 12px; background: #e3e8f2; border: 2px solid var(--ink); border-radius: 999px; overflow: hidden;
+    }
+    .bar-fill { height: 100%; width: 100%; transition: width 0.08s linear; }
+    .poise-track {
+      height: 5px; margin-top: 4px; background: #e3e8f2; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden;
+    }
+    .poise-fill { height: 100%; width: 100%; background: var(--poise); transition: width 0.08s linear; }
+
     .pill {
-      display: flex; align-items: center; gap: 6px;
-      background: rgba(255, 255, 255, 0.94);
-      border: 2.5px solid var(--ink);
-      border-radius: 999px;
-      padding: 5px 10px;
+      display: flex; align-items: center; gap: 4px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 2.5px solid var(--ink); border-radius: 999px;
+      padding: 4px 8px;
       box-shadow: 0 3px 0 rgba(30, 36, 51, 0.16);
     }
-    .brand { font-weight: 900; font-size: 14px; letter-spacing: -0.02em; padding: 0 4px; }
     .tool-btn {
-      font: 700 12px/1 ui-sans-serif, system-ui, sans-serif;
+      font: 800 11.5px/1 ui-sans-serif, system-ui, sans-serif;
       border: 1.5px solid transparent; background: transparent; color: var(--ink);
-      padding: 6px 10px; border-radius: 999px; cursor: pointer;
+      padding: 6px 9px; border-radius: 999px; cursor: pointer;
     }
     .tool-btn:hover { background: #eef2fa; border-color: var(--border); }
     .tool-btn.primary { background: var(--accent); color: #fff; border-color: var(--ink); }
     .tool-btn.primary:hover { background: var(--accent-dark); }
 
-    /* Boss HP + Poise Bar */
-    #boss-bar-wrap {
-      flex: 0 1 380px;
-      background: rgba(255, 255, 255, 0.95);
-      border: 2.5px solid var(--ink);
-      border-radius: 14px;
-      padding: 8px 12px;
-      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
-    }
-    .boss-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px; }
-    #boss-name { font-weight: 900; font-size: 14px; letter-spacing: 0.01em; }
-    .boss-badge {
-      font-weight: 800; font-size: 10px; padding: 2px 7px; border-radius: 999px;
-      background: #e6ecf7; color: var(--ink); border: 1.5px solid var(--ink);
-    }
-    .boss-badge.phase2 { background: #ff7a14; color: #fff; }
-    .boss-badge.stagger { background: #ffde38; color: var(--ink); }
-    .boss-badge.defeated { background: #8ef043; color: var(--ink); }
-    .bar-track {
-      height: 12px; background: #e3e8f2; border: 2px solid var(--ink); border-radius: 999px; overflow: hidden;
-    }
-    #boss-hp-fill { height: 100%; width: 100%; background: var(--boss-hp); transition: width 0.08s linear; }
-    .poise-track {
-      height: 6px; margin-top: 4px; background: #e3e8f2; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden;
-    }
-    #boss-poise-fill { height: 100%; width: 100%; background: var(--poise); transition: width 0.08s linear; }
-
-    /* Bottom Player HUD & Key Hints */
     #hud-bottom {
       position: absolute; left: 14px; right: 14px; bottom: 12px;
       display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
       pointer-events: none; z-index: 6;
     }
-    .player-card {
-      background: rgba(255, 255, 255, 0.94);
-      border: 2.5px solid var(--ink); border-radius: 14px;
-      padding: 8px 12px; min-width: 220px;
-      box-shadow: 0 3px 0 rgba(30, 36, 51, 0.16);
+    #status {
+      font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted); background: rgba(255, 255, 255, 0.90);
+      border: 1.5px solid var(--border); border-radius: 8px; padding: 5px 9px;
     }
-    .player-head { display: flex; justify-content: space-between; font-size: 12px; font-weight: 800; margin-bottom: 4px; }
-    #player-hp-fill { height: 100%; width: 100%; background: var(--hp); transition: width 0.08s linear; }
-    .controls-hint {
+    #controls-hint {
       font: 700 11.5px/1.4 ui-sans-serif, system-ui, sans-serif;
-      color: var(--ink); background: rgba(255, 255, 255, 0.90);
+      color: var(--ink); background: rgba(255, 255, 255, 0.92);
       border: 2px solid var(--ink); border-radius: 10px;
       padding: 6px 10px; box-shadow: 0 3px 0 rgba(30, 36, 51, 0.14);
     }
-    .controls-hint kbd {
+    #controls-hint kbd {
       display: inline-block; padding: 1px 5px; margin: 0 1px;
       background: #edf2fa; border: 1.5px solid var(--ink); border-radius: 5px;
       font: 800 11px ui-monospace, monospace;
     }
-    #status {
-      font: 600 11px ui-monospace, SFMono-Regular, Menlo, monospace;
-      color: var(--muted); margin-top: 4px;
-    }
 
-    /* Floating Overlays (Speech, Damage, Enemy Mini-HP) */
+    /* ── Victory Banner ───────────────────────────────────────────────── */
+    #victory-banner {
+      position: absolute; top: 44%; left: 50%; transform: translate(-50%, -50%);
+      background: rgba(255, 255, 255, 0.97);
+      border: 3.5px solid var(--ink); border-radius: 20px;
+      padding: 18px 28px; text-align: center;
+      box-shadow: 0 8px 0 rgba(30, 36, 51, 0.24);
+      z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    }
+    #victory-sub { font-size: 11px; font-weight: 900; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+    #victory-title { font-size: 28px; font-weight: 900; letter-spacing: -0.02em; margin: 0; }
+    .victory-actions { display: flex; gap: 10px; margin-top: 4px; }
+    .big-btn {
+      font: 800 13px ui-sans-serif, system-ui, sans-serif;
+      border: 2.5px solid var(--ink); border-radius: 10px;
+      padding: 9px 16px; cursor: pointer; background: #fff; color: var(--ink);
+      box-shadow: 0 3px 0 var(--ink);
+    }
+    .big-btn.primary { background: var(--accent); color: #fff; }
+    .big-btn:hover { filter: brightness(0.96); }
+
+    /* ── Floating Overlays ────────────────────────────────────────────── */
     .speech-bubble {
       position: absolute; transform: translate(-50%, -100%);
       background: #fff; color: var(--ink);
@@ -139,41 +296,43 @@
     }
     .mini-hp-fill { height: 100%; background: var(--accent); }
 
-    /* Live SCL Agent Console Sidebar */
+    /* ── Live SCL Agent Console Sidebar ───────────────────────────────── */
     #sidebar {
-      width: 400px; max-width: 42vw; height: 100%;
+      width: 420px; max-width: 44vw; height: 100%;
       display: flex; flex-direction: column;
-      background: var(--panel); border-left: 2.5px solid var(--ink); z-index: 7;
+      background: var(--panel); border-left: 2.5px solid var(--ink); z-index: 12;
     }
     #sidebar.collapsed { display: none; }
     #sidebar-header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 10px 12px; border-bottom: 1.5px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      padding: 9px 12px; border-bottom: 1.5px solid var(--border); flex-wrap: wrap;
     }
-    #sidebar-header h2 { margin: 0; font-size: 12.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+    #sidebar-header h2 { margin: 0; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+    .hdr-btns { display: flex; gap: 5px; align-items: center; }
+    .sm-btn {
+      font: 700 11px ui-sans-serif, system-ui, sans-serif;
+      background: #eef2fa; color: var(--ink); border: 1.5px solid var(--ink);
+      border-radius: 6px; padding: 4px 8px; cursor: pointer;
+    }
     #run-btn {
       font: 800 12px ui-sans-serif, system-ui, sans-serif;
       background: var(--accent); color: #fff;
       border: 2px solid var(--ink); border-radius: 8px;
-      padding: 6px 12px; cursor: pointer; box-shadow: 0 2px 0 var(--ink);
+      padding: 5px 11px; cursor: pointer; box-shadow: 0 2px 0 var(--ink);
     }
     #run-btn:hover { background: var(--accent-dark); }
     #editor {
       flex: 1 1 auto; width: 100%; border: none; outline: none; resize: none;
       padding: 12px 14px; background: var(--code-bg); color: var(--code-fg);
-      font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      font: 12px/1.48 ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     #console-out {
-      margin: 0; padding: 10px 12px; max-height: 150px; overflow: auto;
-      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      margin: 0; padding: 9px 12px; max-height: 140px; overflow: auto;
+      font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
       white-space: pre-wrap; border-top: 2px solid var(--border);
     }
     #console-out.ok { background: #f0fdf4; color: #166534; }
     #console-out.err { background: #fff1f2; color: #b91c1c; }
-
-    body.clean-mode #hud-top,
-    body.clean-mode #hud-bottom,
-    body.clean-mode #sidebar { display: none !important; }
   </style>
 </head>
 <body>
@@ -182,51 +341,83 @@
       <div id="viewport"></div>
       <div id="overlays"></div>
 
-      <div id="hud-top">
-        <div class="pill">
-          <span class="brand">self-create</span>
-          <button id="spawn-spider-btn" class="tool-btn primary" type="button">+ Spider</button>
-          <button id="reset-btn" class="tool-btn" type="button">Reset</button>
-          <button id="mute-btn" class="tool-btn" type="button">Sound: On</button>
-          <button id="console-toggle-btn" class="tool-btn" type="button">SCL Console</button>
+      <!-- ── Start Matchup Selection UI ── -->
+      <div id="select-top">
+        <div class="title-pill">
+          <span>self-create</span>
+          <span class="title-sub">Choose 2 Monsters to Fight</span>
+        </div>
+      </div>
+      <div id="vs-badge">VS</div>
+
+      <section id="select-deck">
+        <div class="deck-top">
+          <div id="slot-p1" class="slot-card active-p1"></div>
+          <div class="deck-center">
+            <div class="mode-switch">
+              <button id="mode-1p" class="mode-btn active" type="button">1P vs AI</button>
+              <button id="mode-ai" class="mode-btn" type="button">AI vs AI</button>
+            </div>
+            <button id="fight-btn" type="button">FIGHT!</button>
+            <button id="random-btn" type="button">Random Matchup</button>
+          </div>
+          <div id="slot-p2" class="slot-card"></div>
+        </div>
+        <div id="roster-grid"></div>
+      </section>
+
+      <!-- ── Combat HUD ── -->
+      <div id="hud-top" hidden>
+        <div class="fighter-hud">
+          <div class="fh-head">
+            <span class="fh-title"><span id="p1-swatch" class="swatch"></span><span id="p1-name">Fighter 1</span></span>
+            <span id="p1-badge" class="fh-badge">YOU</span>
+          </div>
+          <div class="bar-track"><div id="p1-hp-fill" class="bar-fill"></div></div>
+          <div class="poise-track"><div id="p1-poise-fill" class="poise-fill"></div></div>
         </div>
 
-        <div id="boss-bar-wrap">
-          <div class="boss-head">
-            <span id="boss-name">Furnace Golem</span>
-            <span id="boss-badge" class="boss-badge">PHASE 1</span>
+        <div class="pill">
+          <button id="roster-btn" class="tool-btn primary" type="button">Roster</button>
+          <button id="rematch-btn" class="tool-btn" type="button">Rematch</button>
+          <button id="mute-btn" class="tool-btn" type="button">Sound: On</button>
+          <button id="console-toggle-btn" class="tool-btn" type="button">SCL</button>
+        </div>
+
+        <div class="fighter-hud">
+          <div class="fh-head">
+            <span class="fh-title"><span id="p2-swatch" class="swatch"></span><span id="p2-name">Fighter 2</span></span>
+            <span id="p2-badge" class="fh-badge">PHASE 1</span>
           </div>
-          <div class="bar-track"><div id="boss-hp-fill"></div></div>
-          <div class="poise-track"><div id="boss-poise-fill"></div></div>
+          <div class="bar-track"><div id="p2-hp-fill" class="bar-fill"></div></div>
+          <div class="poise-track"><div id="p2-poise-fill" class="poise-fill"></div></div>
         </div>
       </div>
 
-      <div id="hud-bottom">
-        <div class="player-card">
-          <div class="player-head">
-            <span>Tinkerer Goblin</span>
-            <span id="player-hp-text">140 / 140</span>
-          </div>
-          <div class="bar-track"><div id="player-hp-fill"></div></div>
-          <div id="status">Booting WebGPU...</div>
-        </div>
+      <div id="hud-bottom" hidden>
+        <div id="status">Booting WebGPU...</div>
+        <div id="controls-hint"></div>
+      </div>
 
-        <div class="controls-hint">
-          <kbd>WASD</kbd> Move &nbsp;
-          <kbd>Space</kbd> Jump &nbsp;
-          <kbd>LMB</kbd>/<kbd>J</kbd> Wrench &nbsp;
-          <kbd>RMB</kbd>/<kbd>K</kbd> Bolt &nbsp;
-          <kbd>Shift</kbd> Dash &nbsp;
-          <kbd>E</kbd> Taunt &nbsp;
-          <kbd>Q</kbd>/<kbd>R</kbd> Cam
+      <!-- ── Victory Overlay ── -->
+      <div id="victory-banner" hidden>
+        <div id="victory-sub">KNOCKOUT!</div>
+        <h2 id="victory-title">Winner!</h2>
+        <div class="victory-actions">
+          <button id="victory-rematch" class="big-btn primary" type="button">Rematch</button>
+          <button id="victory-roster" class="big-btn" type="button">Change Fighters</button>
         </div>
       </div>
     </div>
 
     <aside id="sidebar" class="collapsed">
       <div id="sidebar-header">
-        <h2>Live SCL Agent Console</h2>
-        <button id="run-btn" type="button">Eval (⌘↵)</button>
+        <h2>SCL Agent Console</h2>
+        <div class="hdr-btns">
+          <button id="load-p1-scl" class="sm-btn" type="button">Edit P1</button>
+          <button id="load-p2-scl" class="sm-btn" type="button">Edit P2</button>
+          <button id="run-btn" type="button">Eval (⌘↵)</button>
+        </div>
       </div>
       <textarea id="editor" spellcheck="false"></textarea>
       <pre id="console-out"></pre>
