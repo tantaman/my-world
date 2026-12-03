@@ -286,16 +286,27 @@
     }
     #fight-btn:hover { filter: brightness(1.06); }
     #fight-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 var(--ink); }
-    #random-btn {
+    .deck-sub-actions {
+      display: flex; align-items: center; justify-content: center; gap: 5px; width: 100%;
+    }
+    #random-btn, #new-fighter-btn {
       font: 800 10.5px ui-sans-serif, system-ui, sans-serif;
       background: #fff; color: var(--ink); border: 2px solid var(--ink);
-      border-radius: 999px; padding: 3.5px 12px; cursor: pointer;
+      border-radius: 999px; padding: 3.5px 11px; cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.1s;
     }
     #random-btn:hover { background: #eef2fa; }
+    #new-fighter-btn {
+      background: #ecfeff; color: #115e59; border-color: var(--ink);
+    }
+    #new-fighter-btn:hover { background: #ccfbf1; }
 
-    /* Street Fighter 8x2 Arcade Avatar Tile Grid */
+    /* Street Fighter 8x2+ Arcade Avatar Tile Grid */
     #roster-grid {
       display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px;
+      max-height: 220px; overflow-y: auto;
+      padding: 4px; margin: -4px;
     }
     @media (max-width: 980px) {
       #roster-grid { grid-template-columns: repeat(4, 1fr); }
@@ -360,6 +371,25 @@
       border: 1.5px solid var(--ink);
       pointer-events: none;
     }
+    .rt-mod-dot.custom {
+      background: #2dd4bf; color: #0b3b38;
+    }
+    .rt-del-btn {
+      position: absolute; top: 3px; right: 3px;
+      width: 17px; height: 17px; border-radius: 999px;
+      background: rgba(24, 30, 46, 0.88); color: #fff;
+      border: 1.5px solid #fff;
+      font: 900 11px/1 ui-sans-serif, system-ui, sans-serif;
+      display: grid; place-items: center;
+      cursor: pointer; opacity: 0; pointer-events: none;
+      transition: opacity 0.1s, background 0.1s;
+      z-index: 5;
+    }
+    .roster-tile:hover .rt-del-btn,
+    .roster-tile:focus-within .rt-del-btn { opacity: 1; pointer-events: auto; }
+    .rt-del-btn:hover { background: #e11d48; }
+    .roster-tile.sel-p2 .rt-del-btn,
+    .roster-tile.sel-both .rt-del-btn { top: auto; bottom: 20px; left: 3px; right: auto; }
     .rt-namebar {
       position: absolute; left: 0; right: 0; bottom: 0;
       background: rgba(24, 30, 46, 0.90);
@@ -397,8 +427,9 @@
     #layout.editor-open .deck-center { min-width: 112px; gap: 4px; }
     #layout.editor-open .mode-btn { font-size: 9.5px; padding: 3px 6px; }
     #layout.editor-open #fight-btn { font-size: 14px; padding: 8px 10px; border-radius: 9px; box-shadow: 0 3px 0 var(--ink); }
-    #layout.editor-open #random-btn { font-size: 9.5px; padding: 2px 9px; }
-    #layout.editor-open #roster-grid { gap: 4px; }
+    #layout.editor-open #random-btn,
+    #layout.editor-open #new-fighter-btn { font-size: 9px; padding: 2px 7px; }
+    #layout.editor-open #roster-grid { gap: 4px; max-height: 155px; }
     #layout.editor-open .roster-tile { aspect-ratio: 1 / 0.68; border-radius: 8px; border-width: 2px; }
     #layout.editor-open .rt-badge { font-size: 7.5px; padding: 1px 3px; border-width: 1.5px; }
     #layout.editor-open .rt-namebar { font-size: 7.5px; padding: 2px 2px 3px; }
@@ -980,7 +1011,10 @@
               <button id="mode-ai" class="mode-btn" type="button">AI vs AI</button>
             </div>
             <button id="fight-btn" type="button">FIGHT!</button>
-            <button id="random-btn" type="button">Random</button>
+            <div class="deck-sub-actions">
+              <button id="random-btn" type="button">Random</button>
+              <button id="new-fighter-btn" type="button" title="Add a brand-new custom SCL fighter">+ New</button>
+            </div>
           </div>
           <div id="slot-p2" class="slot-card p2-layout"></div>
         </div>

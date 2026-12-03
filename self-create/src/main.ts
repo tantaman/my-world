@@ -8,7 +8,7 @@ import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
 import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
 import type { WorldPreset } from './world-map.ts';
-import { buildFighterReadme, buildWorldReadme } from './scl-readme.ts';
+import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 
@@ -40,6 +40,7 @@ const mode1pBtn = document.getElementById('mode-1p') as HTMLButtonElement;
 const modeAiBtn = document.getElementById('mode-ai') as HTMLButtonElement;
 const fightBtn = document.getElementById('fight-btn') as HTMLButtonElement;
 const randomBtn = document.getElementById('random-btn') as HTMLButtonElement;
+const newFighterBtn = document.getElementById('new-fighter-btn') as HTMLButtonElement;
 
 const hudTopEl = document.getElementById('hud-top')!;
 const hudBottomEl = document.getElementById('hud-bottom')!;
@@ -134,6 +135,201 @@ let selectedWorld: WorldPreset = findWorldPreset(paramMap) ?? DEFAULT_WORLD_PRES
 const editedWorldSources = new Map<string, string>();
 /** Unsaved/in-progress editor buffer per map preset ID. */
 const draftWorldSources = new Map<string, string>();
+
+/** User-created custom roster fighters persisted in localStorage. */
+const CUSTOM_ROSTER_KEY = 'self-create:custom-fighters:v1';
+const CUSTOM_PALETTES = [
+  { color: '#2dd4bf', shade: '#0d9488', ink: '#0b3b38', glow: '#fde047' },
+  { color: '#a855f7', shade: '#7e22ce', ink: '#3b0764', glow: '#67e8f9' },
+  { color: '#fb7185', shade: '#e11d48', ink: '#4c0519', glow: '#fef08a' },
+  { color: '#38bdf8', shade: '#0284c7', ink: '#082f49', glow: '#a3e635' },
+  { color: '#f97316', shade: '#c2410c', ink: '#431407', glow: '#fde047' },
+  { color: '#4ade80', shade: '#16a34a', ink: '#052e16', glow: '#f472b6' },
+] as const;
+
+interface StoredCustomFighter {
+  readonly id: string;
+  readonly source: string;
+  readonly baseSource?: string;
+}
+
+const customEntries: RosterEntry[] = [];
+const customIdSet = new Set<string>();
+
+function allRoster(): readonly RosterEntry[] {
+  return customEntries.length > 0 ? [...ROSTER, ...customEntries] : ROSTER;
+}
+
+function findAnyRosterEntry(id: string): RosterEntry | undefined {
+  return findRosterEntry(id) ?? customEntries.find((e) => e.id === id);
+}
+
+function isCustomFighter(entry: RosterEntry): boolean {
+  return customIdSet.has(entry.id);
+}
+
+function makeCustomRosterEntry(id: string, baseSource: string, colorHex?: string): RosterEntry {
+  const bp = world.blueprints.beings.get(id);
+  const name = bp?.name ?? id.replace(/^being\//, '').replaceAll('-', ' ');
+  const color = colorHex ?? extractPrimaryHexColor(baseSource) ?? '#2dd4bf';
+  return {
+    id,
+    name,
+    role: 'Custom Fighter',
+    gait: bp ? capitalize(bp.locomotion.gait) : 'Biped',
+    color,
+    ink: '#1e2433',
+    blurb: 'Custom SCL fighter — edit code live or click Copy README to build with an LLM.',
+    stats: {
+      hp: bp?.stats.hp ?? 235,
+      speed: bp?.stats.speed ?? 5.8,
+      poise: bp?.stats.poise ?? 76,
+      power: 7,
+    },
+    moves: { primary: 'Primary', secondary: 'Secondary', dash: 'Dash' },
+    source: baseSource,
+  };
+}
+
+function saveCustomRoster(): void {
+  try {
+    const payload: StoredCustomFighter[] = customEntries.map((entry) => ({
+      id: entry.id,
+      source: editedSources.get(entry.id) ?? entry.source.trimStart(),
+      baseSource: entry.source.trimStart(),
+    }));
+    localStorage.setItem(CUSTOM_ROSTER_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / private-mode restrictions
+  }
+}
+
+function loadStoredCustomFighters(): void {
+  let raw: string | null = null;
+  try {
+    raw = localStorage.getItem(CUSTOM_ROSTER_KEY);
+  } catch {
+    return;
+  }
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Partial<StoredCustomFighter>;
+      if (typeof rec.id !== 'string' || typeof rec.source !== 'string') continue;
+      if (findAnyRosterEntry(rec.id)) continue;
+      const res = world.evalScript(rec.source, `${rec.id}.scl`);
+      if (!res.ok) continue;
+      const updated = collectUpdatedBeingIds();
+      const resolvedId = world.blueprints.beings.has(rec.id) ? rec.id : updated[0];
+      if (!resolvedId || findAnyRosterEntry(resolvedId)) continue;
+      const baseSrc = typeof rec.baseSource === 'string' ? rec.baseSource.trimStart() : rec.source.trimStart();
+      const curSrc = rec.source.trimStart();
+      const entry = makeCustomRosterEntry(resolvedId, baseSrc, extractPrimaryHexColor(curSrc) ?? undefined);
+      customEntries.push(entry);
+      customIdSet.add(entry.id);
+      if (curSrc !== baseSrc) {
+        editedSources.set(entry.id, curSrc);
+        const extracted = extractPrimaryHexColor(curSrc);
+        if (extracted) liveColors.set(entry.id, extracted);
+      }
+    }
+  } catch {
+    // Ignore malformed localStorage entries
+  }
+}
+
+function allocateCustomFighterMeta(): { id: string; prefix: string; name: string; num: number } {
+  let num = customEntries.length + 1;
+  while (findAnyRosterEntry(`being/custom-${num}`) || world.blueprints.beings.has(`being/custom-${num}`)) {
+    num++;
+  }
+  return {
+    id: `being/custom-${num}`,
+    prefix: `c${num}`,
+    name: `Custom ${num}`,
+    num,
+  };
+}
+
+function createNewCustomFighter(): void {
+  audio.unlock();
+  if (editorOpen) {
+    cancelLiveDebounce();
+    saveActiveDraft();
+  }
+  const { id, prefix, name, num } = allocateCustomFighterMeta();
+  const pal = CUSTOM_PALETTES[(num - 1) % CUSTOM_PALETTES.length];
+  const src = buildStarterFighterSource({
+    id,
+    prefix,
+    name,
+    color: pal.color,
+    shade: pal.shade,
+    ink: pal.ink,
+    glow: pal.glow,
+  }).trimStart();
+
+  const res = world.evalScript(src, `${id}.scl`);
+  world.drainEvents();
+  if (!res.ok) {
+    console.error(`Failed creating ${id}:`, formatDiagnostic(res.error));
+    return;
+  }
+
+  const entry = makeCustomRosterEntry(id, src, pal.color);
+  customEntries.push(entry);
+  customIdSet.add(entry.id);
+  capturePortrait(entry, true);
+  saveCustomRoster();
+
+  const targetSlot: 1 | 2 = editorOpen && editorTarget === 'p2' ? 2 : editorOpen && editorTarget === 'p1' ? 1 : activeSlot;
+  if (targetSlot === 1) p1Entry = entry;
+  else p2Entry = entry;
+  hoveredEntry = null;
+
+  openEditor(targetSlot === 1 ? 'p1' : 'p2', { focusEditor: false, skipSaveDraft: true });
+  setEditorStatus('ok', `Created :${entry.id} — edit code or click Copy README`);
+  // Scroll roster grid to reveal the newly added tile
+  rosterGridEl.scrollTop = rosterGridEl.scrollHeight;
+}
+
+function deleteCustomFighter(entry: RosterEntry): void {
+  const idx = customEntries.findIndex((e) => e.id === entry.id);
+  if (idx < 0) return;
+  if (editorOpen) {
+    cancelLiveDebounce();
+    saveActiveDraft();
+  }
+  customEntries.splice(idx, 1);
+  customIdSet.delete(entry.id);
+  editedSources.delete(entry.id);
+  draftSources.delete(entry.id);
+  liveColors.delete(entry.id);
+  portraitUrls.delete(entry.id);
+  dirtyPortraits.delete(entry.id);
+  world.blueprints.beings.delete(entry.id);
+  if (hoveredEntry?.id === entry.id) hoveredEntry = null;
+
+  const p1Was = p1Entry.id === entry.id;
+  const p2Was = p2Entry.id === entry.id;
+  if (p1Was) p1Entry = ROSTER[0];
+  if (p2Was) p2Entry = ROSTER[1].id === p1Entry.id ? ROSTER[0] : ROSTER[1];
+  saveCustomRoster();
+
+  if (editorOpen && ((editorTarget === 'p1' && p1Was) || (editorTarget === 'p2' && p2Was))) {
+    resetPreviewOrbit();
+    loadEditorForCurrentTarget({ resetScroll: true });
+  } else {
+    updateSidebarChrome();
+  }
+  if (screenMode === 'select') {
+    renderRosterUi();
+    spawnPreviewStage();
+  }
+}
 
 /** Last successfully evaluated custom source per fighter blueprint ID. */
 const editedSources = new Map<string, string>();
@@ -373,6 +569,16 @@ function loadAllRosterBlueprints(): void {
       console.error(`Failed loading ${entry.id}:`, formatDiagnostic(res.error));
     }
   }
+  world.drainEvents();
+  loadStoredCustomFighters();
+  if (paramP1) {
+    const found = findAnyRosterEntry(paramP1);
+    if (found) p1Entry = found;
+  }
+  if (paramP2) {
+    const found = findAnyRosterEntry(paramP2);
+    if (found) p2Entry = found;
+  }
   for (const preset of WORLD_PRESETS) {
     const wRes = world.evalScript(defaultWorldSource(preset), `${preset.id}.scl`);
     if (!wRes.ok) {
@@ -400,7 +606,7 @@ function capturePortrait(entry: RosterEntry, force = false): string | null {
 }
 
 function generateAllPortraitsNow(): void {
-  for (const entry of ROSTER) {
+  for (const entry of allRoster()) {
     capturePortrait(entry);
   }
   dirtyPortraits.clear();
@@ -411,7 +617,7 @@ function flushDirtyPortraits(): boolean {
   const ids = [...dirtyPortraits];
   dirtyPortraits.clear();
   for (const id of ids) {
-    const entry = findRosterEntry(id);
+    const entry = findAnyRosterEntry(id);
     if (entry) capturePortrait(entry, true);
   }
   if (screenMode === 'select') {
@@ -592,9 +798,9 @@ function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void 
   updateSidebarChrome();
 }
 
-function openEditor(target?: EditorTarget, opts: { focusEditor?: boolean } = {}): void {
+function openEditor(target?: EditorTarget, opts: { focusEditor?: boolean; skipSaveDraft?: boolean } = {}): void {
   const wasOpen = editorOpen;
-  if (wasOpen) saveActiveDraft();
+  if (wasOpen && !opts.skipSaveDraft) saveActiveDraft();
 
   if (target) {
     editorTarget = target;
@@ -779,40 +985,81 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
 
   editor.setErrorLine(null);
   const updatedBeings = collectUpdatedBeingIds();
-  const def = defaultFighterSource(entry);
-  if (source === def) {
-    editedSources.delete(entry.id);
-    liveColors.delete(entry.id);
-  } else {
-    editedSources.set(entry.id, source);
-    const extracted = extractPrimaryHexColor(source);
-    if (extracted) liveColors.set(entry.id, extracted);
-    else liveColors.delete(entry.id);
+
+  // For user-created custom fighters, seamlessly adopt a new `(defbeing :being/...)` ID
+  // if the user pastes an LLM-generated script with its own custom keyword!
+  let targetEntry = entry;
+  let adoptedId: string | null = null;
+  if (isCustomFighter(entry) && !updatedBeings.includes(entry.id) && updatedBeings.length > 0) {
+    const candidate = updatedBeings.find((id) => !findAnyRosterEntry(id));
+    if (candidate) {
+      const oldId = entry.id;
+      const idx = customEntries.findIndex((e) => e.id === oldId);
+      const renamed: RosterEntry = {
+        ...entry,
+        id: candidate,
+        name: world.blueprints.beings.get(candidate)?.name ?? entry.name,
+        source: entry.source.replace(`(defbeing :${oldId}`, `(defbeing :${candidate}`),
+      };
+      if (idx >= 0) customEntries[idx] = renamed;
+      customIdSet.delete(oldId);
+      customIdSet.add(candidate);
+      editedSources.delete(oldId);
+      draftSources.delete(oldId);
+      liveColors.delete(oldId);
+      portraitUrls.delete(oldId);
+      dirtyPortraits.delete(oldId);
+      world.blueprints.beings.delete(oldId);
+      if (p1Entry.id === oldId) p1Entry = renamed;
+      if (p2Entry.id === oldId) p2Entry = renamed;
+      if (hoveredEntry?.id === oldId) hoveredEntry = renamed;
+      targetEntry = renamed;
+      adoptedId = candidate;
+    }
   }
-  draftSources.delete(entry.id);
+
+  const def = defaultFighterSource(targetEntry);
+  if (source === def) {
+    editedSources.delete(targetEntry.id);
+    liveColors.delete(targetEntry.id);
+  } else {
+    editedSources.set(targetEntry.id, source);
+    const extracted = extractPrimaryHexColor(source);
+    if (extracted) liveColors.set(targetEntry.id, extracted);
+    else liveColors.delete(targetEntry.id);
+  }
+  draftSources.delete(targetEntry.id);
+  if (isCustomFighter(targetEntry)) saveCustomRoster();
 
   // Hot-reload target fighter (plus any additional beings defined in the script)
   const reloadIds = new Set<string>(updatedBeings);
-  reloadIds.add(entry.id);
+  reloadIds.add(targetEntry.id);
   for (const id of reloadIds) {
     world.hotReloadBlueprint(id);
-    if (findRosterEntry(id)) dirtyPortraits.add(id);
+    if (findAnyRosterEntry(id)) dirtyPortraits.add(id);
   }
 
   if (screenMode === 'select') {
-    world.stepIdlePreview();
+    if (adoptedId) spawnPreviewStage();
+    else world.stepIdlePreview();
     renderRosterUi();
   } else {
     syncFightHeaderMeta();
   }
   updateSidebarChrome();
 
-  if (!updatedBeings.includes(entry.id)) {
+  if (adoptedId) {
+    const verb = mode === 'live' ? 'Live' : 'Applied';
+    setEditorStatus('ok', `${verb} • adopted :${adoptedId} • ${elapsedMs}ms`);
+    return;
+  }
+
+  if (!updatedBeings.includes(targetEntry.id)) {
     const others = updatedBeings.length > 0 ? ` (updated ${updatedBeings.map((i) => `:${i}`).join(', ')})` : '';
     setEditorStatus(
       'warn',
-      `Evaluated (${elapsedMs}ms) — expected (defbeing :${entry.id})`,
-      `Note: script ran cleanly${others}, but did not redefine :${entry.id}.`,
+      `Evaluated (${elapsedMs}ms) — expected (defbeing :${targetEntry.id})`,
+      `Note: script ran cleanly${others}, but did not redefine :${targetEntry.id}.`,
     );
     return;
   }
@@ -861,6 +1108,7 @@ function resetCurrentFighter(): void {
     world.hotReloadBlueprint(entry.id);
     dirtyPortraits.add(entry.id);
   }
+  if (isCustomFighter(entry)) saveCustomRoster();
   editor.setErrorLine(null);
   editor.setValue(def, { resetScroll: false });
   if (screenMode === 'select') {
@@ -966,30 +1214,55 @@ function renderRosterUi(): void {
   modeAiBtn.className = 'mode-btn' + (aiVsAi ? ' active' : '');
 
   rosterGridEl.innerHTML = '';
-  for (const entry of ROSTER) {
+  for (const entry of allRoster()) {
     const view = getLiveEntryView(entry);
     const isP1 = entry.id === p1Entry.id;
     const isP2 = entry.id === p2Entry.id;
+    const custom = isCustomFighter(entry);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className =
       'roster-tile' +
       (isP1 && isP2 ? ' sel-both' : isP1 ? ' sel-p1' : isP2 ? ' sel-p2' : '');
+    btn.dataset.beingId = entry.id;
     btn.style.background = `${view.color}33`;
 
     const url = portraitUrls.get(entry.id);
     const p1Tag = isP1 ? `<span class="rt-badge p1">${aiVsAi ? 'AI1' : '1P'}</span>` : '';
     const p2Tag = isP2 ? `<span class="rt-badge p2">${aiVsAi ? 'AI2' : '2P'}</span>` : '';
-    const modTag = view.modified ? '<span class="rt-mod-dot">MOD</span>' : '';
+    const modTag = custom
+      ? '<span class="rt-mod-dot custom">NEW</span>'
+      : view.modified
+        ? '<span class="rt-mod-dot">MOD</span>'
+        : '';
+    const delBtn = custom
+      ? `<span class="rt-del-btn" role="button" tabindex="0" title="Remove ${escapeHtml(view.name)}" aria-label="Remove ${escapeHtml(view.name)}">×</span>`
+      : '';
 
     btn.innerHTML = `
       ${url ? `<img class="rt-img" src="${url}" alt="${escapeHtml(view.name)}">` : ''}
       <div class="rt-badges">${p1Tag}${p2Tag}</div>
+      ${delBtn}
       ${modTag}
       <div class="rt-namebar">${escapeHtml(view.name)}</div>
       <div class="rt-accent-bar" style="background:${view.color}"></div>
     `;
     btn.title = `${view.name} (${view.role}) — ${view.blurb}`;
+
+    if (custom) {
+      const delEl = btn.querySelector('.rt-del-btn') as HTMLElement | null;
+      delEl?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteCustomFighter(entry);
+      });
+      delEl?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          deleteCustomFighter(entry);
+        }
+      });
+    }
 
     btn.addEventListener('mouseenter', () => {
       hoveredEntry = entry;
@@ -1214,11 +1487,12 @@ mapSwitchEl.addEventListener('click', (e) => {
 fightBtn.addEventListener('click', () => startMatch());
 randomBtn.addEventListener('click', () => {
   if (editorOpen) saveActiveDraft();
-  const i1 = Math.floor(Math.random() * ROSTER.length);
-  let i2 = Math.floor(Math.random() * (ROSTER.length - 1));
+  const pool = allRoster();
+  const i1 = Math.floor(Math.random() * pool.length);
+  let i2 = Math.floor(Math.random() * (pool.length - 1));
   if (i2 >= i1) i2++;
-  p1Entry = ROSTER[i1];
-  p2Entry = ROSTER[i2];
+  p1Entry = pool[i1];
+  p2Entry = pool[i2];
   hoveredEntry = null;
   if (editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
     resetPreviewOrbit();
@@ -1227,6 +1501,7 @@ randomBtn.addEventListener('click', () => {
   renderRosterUi();
   spawnPreviewStage();
 });
+newFighterBtn.addEventListener('click', () => createNewCustomFighter());
 
 selectEditBtn.addEventListener('click', () => {
   if (editorOpen) closeEditor();
