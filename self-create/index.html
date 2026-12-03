@@ -17,8 +17,10 @@
       --p1: #16a34a;
       --p2: #e11d48;
       --poise: #ffb71b;
-      --code-bg: #171b27;
-      --code-fg: #eef2fb;
+      --code-bg: #141824;
+      --code-gutter: #10141f;
+      --code-line: #242c40;
+      --code-fg: #e6edf9;
     }
     * { box-sizing: border-box; }
     html, body {
@@ -34,14 +36,17 @@
     #layout { display: flex; width: 100%; height: 100%; }
     #stage-wrap { position: relative; flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden; }
     #viewport { width: 100%; height: 100%; cursor: crosshair; }
+    #viewport.orbitable { cursor: grab; }
+    #viewport.orbiting { cursor: grabbing; }
     #overlays { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
 
     /* ── Street Fighter Character Select Overlay ──────────────────────── */
     #select-top {
-      position: absolute; top: 12px; left: 0; right: 0;
-      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      position: absolute; top: 12px; left: 12px; right: 12px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
       pointer-events: none; z-index: 8;
     }
+    #select-top > * { pointer-events: auto; }
     .title-pill {
       display: inline-flex; align-items: center; gap: 10px;
       background: rgba(255, 255, 255, 0.96);
@@ -55,6 +60,39 @@
       font-size: 11px; font-weight: 900; text-transform: uppercase;
       letter-spacing: 0.08em; color: var(--accent-dark);
     }
+    #select-edit-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--ink);
+      border: 3px solid var(--ink);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font: 900 12px/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+      transition: transform 0.06s, background 0.1s, color 0.1s;
+    }
+    #select-edit-btn:hover { background: #fff5ec; border-color: var(--ink); }
+    #select-edit-btn.active { background: var(--ink); color: #fff; }
+    #select-edit-btn .code-glyph {
+      font: 900 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+    }
+
+    #preview-orbit-hint {
+      position: absolute; top: 54px; left: 50%; transform: translateX(-50%);
+      font: 800 10.5px/1 ui-sans-serif, system-ui, sans-serif;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.86);
+      border: 1.5px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 11px;
+      pointer-events: none;
+      white-space: nowrap;
+      z-index: 7;
+    }
+
     #vs-badge {
       position: absolute; top: 27%; left: 50%; transform: translate(-50%, -50%) rotate(-6deg);
       font-weight: 900; font-size: 30px; font-style: italic; color: #fff;
@@ -64,6 +102,9 @@
       box-shadow: 0 5px 0 var(--ink);
       text-shadow: 0 2px 0 var(--ink);
       pointer-events: none; z-index: 7;
+    }
+    #layout.editor-open #vs-badge {
+      width: 50px; height: 50px; font-size: 23px; border-width: 3px; top: 31%;
     }
 
     #select-deck {
@@ -87,6 +128,7 @@
       border-radius: 13px; padding: 7px 10px;
       background: #f8fafd; cursor: pointer;
       display: flex; align-items: center; gap: 11px;
+      min-width: 0;
       transition: border-color 0.12s, box-shadow 0.12s, background 0.12s;
     }
     .slot-card.p2-layout {
@@ -129,10 +171,45 @@
       flex: 1 1 auto; min-width: 0;
       display: flex; flex-direction: column; gap: 4px;
     }
-    .slot-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+    .slot-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
     .slot-card.p2-layout .slot-head { flex-direction: row-reverse; }
-    .slot-name { font-weight: 900; font-size: 16px; letter-spacing: -0.02em; text-transform: uppercase; }
-    .slot-role { font-size: 10.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .slot-title-wrap {
+      display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+    }
+    .slot-card.p2-layout .slot-title-wrap { flex-direction: row-reverse; }
+    .slot-name {
+      font-weight: 900; font-size: 16px; letter-spacing: -0.02em; text-transform: uppercase;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .mod-pill {
+      font: 900 8.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 2px 4.5px; border-radius: 4px;
+      background: #f59e0b; color: #1e2433;
+      border: 1.5px solid var(--ink);
+      flex-shrink: 0;
+      letter-spacing: 0.04em;
+    }
+    .slot-head-actions {
+      display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    }
+    .slot-card.p2-layout .slot-head-actions { flex-direction: row-reverse; }
+    .slot-edit-btn {
+      font: 900 9.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 3px 7px; border-radius: 999px;
+      background: #fff; color: var(--ink);
+      border: 1.5px solid var(--ink);
+      cursor: pointer;
+      display: inline-flex; align-items: center; gap: 3px;
+      box-shadow: 0 1.5px 0 rgba(30, 36, 51, 0.22);
+      transition: background 0.1s, color 0.1s;
+    }
+    .slot-edit-btn:hover { background: #fff4e8; }
+    .slot-edit-btn.editing { background: var(--ink); color: #fff; }
+    .slot-edit-btn .cg { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--accent); }
+    .slot-role {
+      font-size: 10.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .slot-pick-hint {
       font-size: 9.5px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.05em;
       padding: 2px 6px; border-radius: 999px; color: #fff; border: 1.5px solid var(--ink);
@@ -148,7 +225,7 @@
       height: 6px; background: #e2e8f2; border: 1.5px solid var(--ink);
       border-radius: 999px; overflow: hidden; margin-top: 2px;
     }
-    .mini-bar > div { height: 100%; border-radius: 999px; }
+    .mini-bar > div { height: 100%; border-radius: 999px; transition: width 0.14s ease-out; }
     .slot-moves { font-size: 10.5px; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .slot-moves strong { color: var(--ink); }
 
@@ -233,7 +310,7 @@
     }
     .rt-badges {
       position: absolute; top: 4px; left: 4px; right: 4px;
-      display: flex; justify-content: space-between; pointer-events: none;
+      display: flex; align-items: center; gap: 3px; pointer-events: none;
     }
     .rt-badge {
       font: 900 10px/1 ui-sans-serif, system-ui, sans-serif;
@@ -244,6 +321,14 @@
     }
     .rt-badge.p1 { background: var(--p1); }
     .rt-badge.p2 { background: var(--p2); margin-left: auto; }
+    .rt-mod-dot {
+      position: absolute; right: 4px; bottom: 23px;
+      font: 900 7.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 1.5px 4px; border-radius: 4px;
+      background: #f59e0b; color: var(--ink);
+      border: 1.5px solid var(--ink);
+      pointer-events: none;
+    }
     .rt-namebar {
       position: absolute; left: 0; right: 0; bottom: 0;
       background: rgba(24, 30, 46, 0.90);
@@ -263,10 +348,41 @@
       font-size: 10px; font-weight: 700; color: var(--muted); text-align: center; margin-top: -3px;
     }
 
+    /* Compact deck layout when live SCL edit pane is open beside the stage */
+    #layout.editor-open #select-deck {
+      left: 10px; right: 10px; bottom: 10px;
+      padding: 8px 10px; gap: 7px; border-radius: 15px; border-width: 3px;
+    }
+    #layout.editor-open .deck-top { gap: 8px; }
+    #layout.editor-open .slot-card { padding: 5px 7px; gap: 8px; border-radius: 10px; border-width: 2.5px; }
+    #layout.editor-open .slot-portrait-wrap { width: 52px; height: 52px; border-radius: 8px; border-width: 2.5px; }
+    #layout.editor-open .slot-portrait-corner { font-size: 8px; padding: 1.5px 4px; }
+    #layout.editor-open .slot-name { font-size: 12.5px; }
+    #layout.editor-open .slot-role { font-size: 9px; }
+    #layout.editor-open .slot-stats { gap: 5px; font-size: 9px; }
+    #layout.editor-open .mini-bar { height: 5px; }
+    #layout.editor-open .slot-moves { display: none; }
+    #layout.editor-open .slot-pick-hint { display: none; }
+    #layout.editor-open .deck-center { min-width: 112px; gap: 4px; }
+    #layout.editor-open .mode-btn { font-size: 9.5px; padding: 3px 6px; }
+    #layout.editor-open #fight-btn { font-size: 14px; padding: 8px 10px; border-radius: 9px; box-shadow: 0 3px 0 var(--ink); }
+    #layout.editor-open #random-btn { font-size: 9.5px; padding: 2px 9px; }
+    #layout.editor-open #roster-grid { gap: 5px; }
+    #layout.editor-open .roster-tile { aspect-ratio: 1 / 0.96; border-radius: 9px; border-width: 2.5px; }
+    #layout.editor-open .rt-badge { font-size: 8px; padding: 1.5px 3.5px; border-width: 1.5px; }
+    #layout.editor-open .rt-namebar { font-size: 8px; padding: 2.5px 2px 3.5px; }
+    #layout.editor-open .rt-mod-dot { bottom: 17px; font-size: 6.5px; padding: 1px 3px; }
+    #layout.editor-open .deck-tip { display: none; }
+
+    #stage-wrap.deck-narrow .deck-top { grid-template-columns: 1fr 1fr; }
+    #stage-wrap.deck-narrow .deck-center { grid-column: 1 / -1; flex-direction: row; }
+    #stage-wrap.deck-narrow #fight-btn { width: auto; padding: 7px 18px; }
+    #stage-wrap.deck-narrow #roster-grid { grid-template-columns: repeat(4, 1fr); }
+
     /* ── Combat Arcade HUD (with corner fighter avatars!) ─────────────── */
     #hud-top {
       position: absolute; top: 12px; left: 12px; right: 12px;
-      display: grid; grid-template-columns: minmax(250px, 1fr) auto minmax(250px, 1fr);
+      display: grid; grid-template-columns: minmax(220px, 1fr) auto minmax(220px, 1fr);
       align-items: start; gap: 12px; pointer-events: none; z-index: 6;
     }
     #hud-top > * { pointer-events: auto; }
@@ -277,6 +393,7 @@
       padding: 6px 10px;
       box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
       display: flex; align-items: center; gap: 9px;
+      min-width: 0;
     }
     .fighter-hud.p2-hud { flex-direction: row-reverse; }
     .hud-avatar {
@@ -289,7 +406,10 @@
     .fh-body { flex: 1 1 auto; min-width: 0; }
     .fh-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
     .fighter-hud.p2-hud .fh-head { flex-direction: row-reverse; }
-    .fh-title { font-weight: 900; font-size: 13.5px; text-transform: uppercase; letter-spacing: -0.01em; }
+    .fh-title {
+      font-weight: 900; font-size: 13.5px; text-transform: uppercase; letter-spacing: -0.01em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .fh-badge {
       font-weight: 800; font-size: 10px; padding: 2px 7px; border-radius: 999px;
       background: #e6ecf7; color: var(--ink); border: 1.5px solid var(--ink);
@@ -324,6 +444,7 @@
     .tool-btn:hover { background: #eef2fa; border-color: var(--border); }
     .tool-btn.primary { background: var(--accent); color: #fff; border-color: var(--ink); }
     .tool-btn.primary:hover { background: var(--accent-dark); }
+    .tool-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
 
     #hud-bottom {
       position: absolute; left: 14px; right: 14px; bottom: 12px;
@@ -394,43 +515,242 @@
     }
     .mini-hp-fill { height: 100%; background: var(--accent); }
 
-    /* ── Live SCL Agent Console Sidebar ───────────────────────────────── */
+    /* ── Live SCL Fighter Editor Sidebar ──────────────────────────────── */
     #sidebar {
-      width: 420px; max-width: 44vw; height: 100%;
+      position: relative;
+      width: 496px; min-width: 340px; max-width: 66vw; height: 100%;
+      flex-shrink: 0;
       display: flex; flex-direction: column;
-      background: var(--panel); border-left: 2.5px solid var(--ink); z-index: 12;
+      background: var(--panel); border-left: 3px solid var(--ink); z-index: 12;
+      box-shadow: -4px 0 18px rgba(24, 30, 46, 0.12);
     }
     #sidebar.collapsed { display: none; }
-    #sidebar-header {
+    #sidebar-resizer {
+      position: absolute; top: 0; bottom: 0; left: -5px; width: 9px;
+      cursor: col-resize; z-index: 20;
+    }
+    #sidebar-resizer:hover, #sidebar-resizer.dragging {
+      background: rgba(255, 122, 20, 0.35);
+    }
+
+    #sidebar-tabs {
+      flex: 0 0 auto;
+      display: flex; align-items: center; gap: 5px;
+      padding: 8px 10px 6px;
+      background: #f4f7fc;
+      border-bottom: 1.5px solid var(--border);
+    }
+    .ed-tab {
+      flex: 1 1 0; min-width: 0;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 9px; border-radius: 9px;
+      border: 2px solid var(--border);
+      background: #fff; color: var(--muted);
+      font: 800 11.5px/1 ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer;
+      transition: border-color 0.1s, background 0.1s, color 0.1s;
+    }
+    .ed-tab:hover { border-color: #94a3b8; color: var(--ink); }
+    .ed-tab.active-p1 { border-color: var(--p1); background: #f0fdf4; color: var(--ink); box-shadow: 0 2px 0 rgba(22, 163, 74, 0.25); }
+    .ed-tab.active-p2 { border-color: var(--p2); background: #fff1f2; color: var(--ink); box-shadow: 0 2px 0 rgba(225, 29, 72, 0.25); }
+    .ed-tab.active-repl { border-color: var(--ink); background: var(--ink); color: #fff; }
+    .ed-tab-chip {
+      font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 2px 4.5px; border-radius: 4px; color: #fff; flex-shrink: 0;
+      border: 1px solid var(--ink);
+    }
+    .ed-tab-chip.p1 { background: var(--p1); }
+    .ed-tab-chip.p2 { background: var(--p2); }
+    .ed-tab-chip.repl { background: var(--accent); }
+    .ed-tab-name {
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      text-transform: uppercase; letter-spacing: 0.01em;
+    }
+    .ed-tab-mod {
+      width: 7px; height: 7px; border-radius: 999px;
+      background: #f59e0b; border: 1px solid var(--ink);
+      flex-shrink: 0; margin-left: auto;
+    }
+    #tab-console { flex: 0 0 auto; }
+    #sidebar-close {
+      width: 28px; height: 28px; flex-shrink: 0;
+      border-radius: 8px; border: 2px solid var(--border);
+      background: #fff; color: var(--muted);
+      font: 900 16px/1 ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer; display: grid; place-items: center;
+    }
+    #sidebar-close:hover { border-color: var(--ink); color: var(--ink); background: #eef2fa; }
+
+    #sidebar-toolbar {
+      flex: 0 0 auto;
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      padding: 9px 12px; border-bottom: 1.5px solid var(--border); flex-wrap: wrap;
+      padding: 6px 10px;
+      background: #fff;
+      border-bottom: 2px solid var(--ink);
+      flex-wrap: wrap;
     }
-    #sidebar-header h2 { margin: 0; font-size: 12px; font-weight: 900; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
-    .hdr-btns { display: flex; gap: 5px; align-items: center; }
+    .tb-group { display: flex; align-items: center; gap: 5px; }
     .sm-btn {
-      font: 700 11px ui-sans-serif, system-ui, sans-serif;
+      font: 800 11px/1 ui-sans-serif, system-ui, sans-serif;
       background: #eef2fa; color: var(--ink); border: 1.5px solid var(--ink);
-      border-radius: 6px; padding: 4px 8px; cursor: pointer;
+      border-radius: 7px; padding: 5px 8.5px; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 4px;
     }
+    .sm-btn:hover:not(:disabled) { background: #e1e8f5; }
+    .sm-btn:disabled { opacity: 0.42; cursor: default; }
+    #live-toggle-btn .live-dot {
+      width: 7px; height: 7px; border-radius: 999px; background: #94a3b8;
+    }
+    #live-toggle-btn.on { background: #dcfce7; color: #166534; border-color: #16a34a; }
+    #live-toggle-btn.on .live-dot { background: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.22); }
+    #preview-view-btn.vs { background: #fff4e8; color: var(--accent-dark); border-color: var(--accent-dark); }
+    #reset-scl-btn.modified { background: #fef3c7; border-color: #b45309; color: #78350f; }
     #run-btn {
-      font: 800 12px ui-sans-serif, system-ui, sans-serif;
+      font: 900 11.5px/1 ui-sans-serif, system-ui, sans-serif;
       background: var(--accent); color: #fff;
-      border: 2px solid var(--ink); border-radius: 8px;
-      padding: 5px 11px; cursor: pointer; box-shadow: 0 2px 0 var(--ink);
+      border: 2px solid var(--ink); border-radius: 7px;
+      padding: 5px 10px; cursor: pointer; box-shadow: 0 2px 0 var(--ink);
     }
     #run-btn:hover { background: var(--accent-dark); }
-    #editor {
-      flex: 1 1 auto; width: 100%; border: none; outline: none; resize: none;
-      padding: 12px 14px; background: var(--code-bg); color: var(--code-fg);
-      font: 12px/1.48 ui-monospace, SFMono-Regular, Menlo, monospace;
+    #run-btn:active { transform: translateY(1px); box-shadow: 0 1px 0 var(--ink); }
+
+    /* ── Syntax-Highlighted SCL Editor Overlay ────────────────────────── */
+    #editor-host {
+      flex: 1 1 0; min-height: 0; width: 100%; overflow: hidden;
+      background: var(--code-bg);
+      display: flex;
     }
+    .scl-ed {
+      position: relative; display: flex; width: 100%; height: 100%;
+      overflow: hidden; background: var(--code-bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px; line-height: 17px;
+      font-variant-ligatures: none;
+      letter-spacing: 0;
+      tab-size: 2;
+    }
+    .scl-gutter {
+      width: 34px; flex-shrink: 0; height: 100%;
+      overflow: hidden;
+      padding: 10px 6px 48px 3px;
+      background: var(--code-gutter);
+      border-right: 1px solid var(--code-line);
+      text-align: right;
+      user-select: none;
+      color: #55617d;
+    }
+    .scl-ln { height: 17px; line-height: 17px; font-size: 10px; }
+    .scl-ln.active { color: #d8e2f5; font-weight: 700; }
+    .scl-ln.err { color: #fb7185; font-weight: 900; }
+
+    .scl-code-wrap {
+      position: relative; flex: 1 1 auto; min-width: 0; height: 100%; overflow: hidden;
+    }
+    .scl-line-band {
+      position: absolute; top: 0; left: 0; right: 0; height: 17px;
+      pointer-events: none; z-index: 1;
+      will-change: transform;
+    }
+    .scl-active-band { background: rgba(148, 163, 184, 0.08); }
+    .scl-error-band {
+      background: rgba(244, 63, 94, 0.19);
+      box-shadow: inset 3px 0 0 #fb7185;
+    }
+    .scl-pre, .scl-ta {
+      position: absolute; inset: 0; margin: 0;
+      width: 100%; height: 100%;
+      padding: 10px 48px 48px 12px;
+      border: 0; outline: 0;
+      font: inherit;
+      font-variant-ligatures: none;
+      letter-spacing: 0;
+      tab-size: 2;
+      white-space: pre;
+      word-wrap: normal;
+      overflow-wrap: normal;
+    }
+    .scl-pre {
+      z-index: 2; pointer-events: none; overflow: hidden;
+      color: var(--code-fg);
+      background: transparent;
+    }
+    .scl-ta {
+      z-index: 3; resize: none; overflow: auto;
+      background: transparent;
+      color: transparent;
+      -webkit-text-fill-color: transparent;
+      caret-color: #ff9a3c;
+    }
+    .scl-ta::selection {
+      background: rgba(96, 165, 250, 0.34);
+    }
+
+    /* Vibrant cartoon-workshop SCL syntax palette */
+    .tok-comment  { color: #677798; font-style: italic; }
+    .tok-string   { color: #a8f07e; }
+    .tok-hex      { box-shadow: inset 0 -2.5px 0 var(--hex); border-radius: 1px; }
+    .tok-number   { color: #ffb86c; }
+    .tok-bool     { color: #ff79c6; font-weight: 600; }
+    .tok-keyword  { color: #7dd3fc; }
+    .tok-def      { color: #ff8e3c; font-weight: 700; }
+    .tok-special  { color: #c084fc; font-weight: 700; }
+    .tok-dsl-rig  { color: #f472b6; font-weight: 700; }
+    .tok-dsl-sdf  { color: #4ade80; }
+    .tok-dsl-math { color: #fde047; }
+    .tok-symbol   { color: #e6edf9; }
+    .tok-dispatch { color: #fb7185; font-weight: 700; }
+    .tok-p0 { color: #94a3b8; }
+    .tok-p1 { color: #60a5fa; }
+    .tok-p2 { color: #fbbf24; }
+    .tok-p3 { color: #c084fc; }
+    .tok-match {
+      background: rgba(250, 204, 21, 0.28);
+      box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.78);
+      border-radius: 2px;
+      color: #ffffff;
+    }
+    .tok-unmatched {
+      background: rgba(244, 63, 94, 0.40);
+      box-shadow: 0 0 0 1px #fb7185;
+      border-radius: 2px;
+      color: #ffffff;
+    }
+
+    #editor-statusbar {
+      flex: 0 0 auto;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 5px 11px;
+      background: #10141f;
+      border-top: 1px solid var(--code-line);
+      font: 600 10.5px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #94a3b8;
+    }
+    #ed-status-left {
+      display: inline-flex; align-items: center; gap: 6px;
+      min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .st-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: #64748b; }
+    #editor-statusbar.ok .st-dot { background: #22c55e; }
+    #editor-statusbar.ok #ed-status-text { color: #86efac; }
+    #editor-statusbar.pending .st-dot { background: #fbbf24; }
+    #editor-statusbar.pending #ed-status-text { color: #fde68a; }
+    #editor-statusbar.warn .st-dot { background: #f59e0b; }
+    #editor-statusbar.warn #ed-status-text { color: #fcd34d; }
+    #editor-statusbar.err .st-dot { background: #fb7185; }
+    #editor-statusbar.err #ed-status-text { color: #fda4af; }
+    #ed-cursor-pos { flex-shrink: 0; color: #64748b; }
+
     #console-out {
-      margin: 0; padding: 9px 12px; max-height: 140px; overflow: auto;
-      font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
-      white-space: pre-wrap; border-top: 2px solid var(--border);
+      flex: 0 0 auto;
+      margin: 0; padding: 8px 12px; min-height: 44px; max-height: 128px; overflow: auto;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+      border-top: 2px solid var(--ink);
     }
     #console-out.ok { background: #f0fdf4; color: #166534; }
-    #console-out.err { background: #fff1f2; color: #b91c1c; }
+    #console-out.warn { background: #fffbeb; color: #92400e; }
+    #console-out.err { background: #fff1f2; color: #b91c1c; cursor: pointer; }
+    #console-out.err:hover { background: #ffe4e6; }
   </style>
 </head>
 <body>
@@ -445,7 +765,12 @@
           <span>self-create</span>
           <span class="title-sub">Player Select</span>
         </div>
+        <button id="select-edit-btn" type="button" title="Open live SCL fighter code editor">
+          <span class="code-glyph">&lt;/&gt;</span>
+          <span>Edit Code</span>
+        </button>
       </div>
+      <div id="preview-orbit-hint" hidden>Drag to orbit &nbsp;•&nbsp; Scroll to zoom &nbsp;•&nbsp; Double-click to reset view</div>
       <div id="vs-badge">VS</div>
 
       <section id="select-deck">
@@ -462,7 +787,7 @@
           <div id="slot-p2" class="slot-card p2-layout"></div>
         </div>
         <div id="roster-grid"></div>
-        <div class="deck-tip">Left-click assigns active slot &nbsp;•&nbsp; Right-click assigns 2P directly &nbsp;•&nbsp; Hover portraits to preview stats &nbsp;•&nbsp; Press Enter to fight</div>
+        <div class="deck-tip">Left-click assigns active slot &nbsp;•&nbsp; Right-click assigns 2P directly &nbsp;•&nbsp; Hover portraits to preview stats &nbsp;•&nbsp; Click &lt;/&gt; Code to live-edit SCL &nbsp;•&nbsp; Press Enter to fight</div>
       </section>
 
       <!-- ── Combat Arcade HUD ── -->
@@ -517,16 +842,38 @@
     </div>
 
     <aside id="sidebar" class="collapsed">
-      <div id="sidebar-header">
-        <h2>SCL Agent Console</h2>
-        <div class="hdr-btns">
-          <button id="load-p1-scl" class="sm-btn" type="button">Edit P1</button>
-          <button id="load-p2-scl" class="sm-btn" type="button">Edit P2</button>
-          <button id="run-btn" type="button">Eval (⌘↵)</button>
+      <div id="sidebar-resizer" title="Drag to resize editor"></div>
+      <div id="sidebar-tabs">
+        <button id="tab-p1" class="ed-tab" type="button"></button>
+        <button id="tab-p2" class="ed-tab" type="button"></button>
+        <button id="tab-console" class="ed-tab" type="button" hidden>
+          <span class="ed-tab-chip repl">SCL</span>
+          <span class="ed-tab-name">REPL</span>
+        </button>
+        <button id="sidebar-close" type="button" title="Close editor">×</button>
+      </div>
+      <div id="sidebar-toolbar">
+        <div class="tb-group">
+          <button id="live-toggle-btn" class="sm-btn on" type="button" title="Toggle live preview while typing">
+            <span class="live-dot"></span>
+            <span>Live</span>
+          </button>
+          <button id="preview-view-btn" class="sm-btn" type="button" title="Toggle between solo turntable focus and side-by-side VS view">Solo</button>
+        </div>
+        <div class="tb-group">
+          <button id="reset-scl-btn" class="sm-btn" type="button" title="Restore original built-in fighter code" disabled>Reset</button>
+          <button id="run-btn" type="button">Apply (⌘↵)</button>
         </div>
       </div>
-      <textarea id="editor" spellcheck="false"></textarea>
-      <pre id="console-out"></pre>
+      <div id="editor-host"></div>
+      <div id="editor-statusbar" class="ok">
+        <span id="ed-status-left">
+          <span class="st-dot"></span>
+          <span id="ed-status-text">Live preview ready</span>
+        </span>
+        <span id="ed-cursor-pos">Ln 1, Col 1</span>
+      </div>
+      <pre id="console-out" hidden></pre>
     </aside>
   </div>
   <script type="module" src="./src/main.ts"></script>
