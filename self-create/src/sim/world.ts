@@ -24,8 +24,19 @@ import {
   prStr,
 } from '../lang/index.ts';
 import type { EvalResult, MapEntry, MapVal, Val } from '../lang/index.ts';
-import { BlueprintStore, installBeingDsl, installFormDsl } from '../ir/index.ts';
-import type { CompiledAbility, CompiledBeing, CompiledProjectile } from '../ir/index.ts';
+import {
+  BlueprintStore,
+  compileWorldNodes,
+  installBeingDsl,
+  installFormDsl,
+  installWorldDsl,
+} from '../ir/index.ts';
+import type {
+  CompiledAbility,
+  CompiledBeing,
+  CompiledProjectile,
+  CompiledWorld,
+} from '../ir/index.ts';
 import { createAnimState, stepAnimation, triggerHitFlash, triggerSquash } from './anim.ts';
 import type { ActiveActionAnim, AnimState } from './anim.ts';
 
@@ -167,7 +178,7 @@ export type WorldEvent =
     }
   | {
       readonly kind: 'blueprint-updated';
-      readonly blueprintKind: 'being' | 'ability' | 'projectile' | 'sound';
+      readonly blueprintKind: 'being' | 'ability' | 'projectile' | 'sound' | 'world';
       readonly id: string;
     };
 
@@ -194,6 +205,7 @@ export class GameWorld {
   readonly arenaRadius: number;
 
   playerId: number | null = null;
+  activeWorld: CompiledWorld | null = null;
   tick = 0;
   hitstopTicks = 0;
   warnings: string[] = [];
@@ -217,6 +229,15 @@ export class GameWorld {
         this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind, id });
       },
     });
+    installWorldDsl(this.runtime, {
+      registerWorld: (compiled) => {
+        this.blueprints.worlds.set(compiled.id, compiled);
+        if (!this.activeWorld || this.activeWorld.id === compiled.id) {
+          this.activeWorld = compiled;
+        }
+        this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'world', id: compiled.id });
+      },
+    });
     this.installWorldBuiltins();
   }
 
@@ -231,14 +252,42 @@ export class GameWorld {
     return out;
   }
 
-  /** Evaluates an SCL script transactionally (rolls back namespaces & blueprints on error). */
+  /** Evaluates an SCL script transactionally (rolls back namespaces, blueprints, and active world on error). */
   evalScript(source: string, file = '<eval>'): EvalResult {
     const bpSnap = this.blueprints.snapshot();
+    const prevWorld = this.activeWorld;
     const res = this.runtime.eval(source, { file, transactional: true });
     if (!res.ok) {
       this.blueprints.restore(bpSnap);
+      this.activeWorld = prevWorld;
     }
     return res;
+  }
+
+  /** Activates a defined :world/... blueprint by ID. */
+  setActiveWorld(worldId: string | null): boolean {
+    if (worldId === null) {
+      this.activeWorld = null;
+      return true;
+    }
+    const w = this.blueprints.worlds.get(worldId);
+    if (!w) return false;
+    this.activeWorld = w;
+    return true;
+  }
+
+  /** Returns the highest walkable surface Y under (x, z) (optionally capped at maxStepY). */
+  terrainHeightAt(x: number, z: number, radius = 0, maxStepY = Infinity): number {
+    let best = 0;
+    const w = this.activeWorld;
+    if (!w) return best;
+    for (const c of w.colliders) {
+      if (c.maxY > maxStepY || c.maxY <= best) continue;
+      if (x + radius >= c.minX && x - radius <= c.maxX && z + radius >= c.minZ && z - radius <= c.maxZ) {
+        best = c.maxY;
+      }
+    }
+    return best;
   }
 
   getPlayer(): Entity | null {
@@ -1174,7 +1223,7 @@ export class GameWorld {
         triggerSquash(target.anim, 0.72, -3.0);
         this.pendingEvents.push({
           kind: 'shockwave',
-          x: target.x, y: 0.15, z: target.z,
+          x: target.x, y: target.y + 0.15, z: target.z,
           radius: 2.2,
           color: [1.0, 0.85, 0.2],
         });
@@ -1274,6 +1323,29 @@ export class GameWorld {
         continue;
       }
 
+      // Solid world obstacle cover hit
+      if (this.activeWorld) {
+        const pr = p.blueprint.radius;
+        let hitWall = false;
+        for (const c of this.activeWorld.colliders) {
+          if (!c.blocksProj) continue;
+          const cx = clamp(p.x, c.minX, c.maxX);
+          const cy = clamp(p.y, c.minY, c.maxY);
+          const cz = clamp(p.z, c.minZ, c.maxZ);
+          const ddx = p.x - cx, ddy = p.y - cy, ddz = p.z - cz;
+          if (ddx * ddx + ddy * ddy + ddz * ddz <= pr * pr) {
+            hitWall = true;
+            break;
+          }
+        }
+        if (hitWall) {
+          this.pendingEvents.push({ kind: 'burst', x: p.x, y: p.y, z: p.z, count: 7, color: p.blueprint.color });
+          p.alive = false;
+          this.projectiles.delete(p.id);
+          continue;
+        }
+      }
+
       // Entity hit check
       for (const target of this.entities.values()) {
         if (!target.alive || target.id === p.ownerId) continue;
@@ -1330,6 +1402,10 @@ export class GameWorld {
         ent.vz += (targetVz - ent.vz) * blend;
       }
 
+      const prevY = ent.y;
+      const STEP_UP = 0.44;
+      const entR = ent.blueprint.stats.radius;
+
       // Gravity & landing squash
       if (!ent.grounded) {
         ent.vy += GRAVITY * SIM_DT;
@@ -1339,14 +1415,91 @@ export class GameWorld {
       ent.y += ent.vy * SIM_DT;
       ent.z += ent.vz * SIM_DT;
 
-      if (ent.y <= 0) {
+      // Resolve horizontal collisions against solid world obstacles & buildings
+      if (this.activeWorld) {
+        for (const c of this.activeWorld.colliders) {
+          if (c.maxY <= prevY + STEP_UP) continue; // Low curb / stair / platform we are above or can step onto
+          if (c.minY >= ent.y + 1.55) continue; // Overhead awning / sign well above head
+          const nearX = clamp(ent.x, c.minX, c.maxX);
+          const nearZ = clamp(ent.z, c.minZ, c.maxZ);
+          const dx = ent.x - nearX;
+          const dz = ent.z - nearZ;
+          const distSq = dx * dx + dz * dz;
+          if (distSq >= entR * entR) continue;
+
+          let nx = 0;
+          let nz = 0;
+          let push = 0;
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            nx = dx / dist;
+            nz = dz / dist;
+            push = entR - dist;
+          } else {
+            // Center penetrated AABB — eject along shallowest axis
+            const dLeft = ent.x - c.minX;
+            const dRight = c.maxX - ent.x;
+            const dBack = ent.z - c.minZ;
+            const dFront = c.maxZ - ent.z;
+            const m = Math.min(dLeft, dRight, dBack, dFront);
+            if (m === dLeft) { nx = -1; push = dLeft + entR; }
+            else if (m === dRight) { nx = 1; push = dRight + entR; }
+            else if (m === dBack) { nz = -1; push = dBack + entR; }
+            else { nz = 1; push = dFront + entR; }
+          }
+          ent.x += nx * push;
+          ent.z += nz * push;
+
+          const vn = ent.vx * nx + ent.vz * nz;
+          if (vn < 0) {
+            ent.vx -= vn * nx;
+            ent.vz -= vn * nz;
+          }
+
+          // Smooth deterministic tangent slide so AI fighters wrap naturally around cars & buildings
+          if (ent.id !== this.playerId && (ent.moveDirX !== 0 || ent.moveDirZ !== 0)) {
+            const into = ent.moveDirX * nx + ent.moveDirZ * nz;
+            if (into < -0.45) {
+              const tx = -nz;
+              const tz = nx;
+              const target = ent.targetId !== null ? this.entities.get(ent.targetId) : null;
+              let sign = 1;
+              if (target) {
+                const toT = (target.x - ent.x) * tx + (target.z - ent.z) * tz;
+                if (Math.abs(toT) > 0.1) sign = toT >= 0 ? 1 : -1;
+                else {
+                  const midX = (c.minX + c.maxX) * 0.5;
+                  const midZ = (c.minZ + c.maxZ) * 0.5;
+                  sign = (ent.x - midX) * tx + (ent.z - midZ) * tz >= 0 ? 1 : -1;
+                }
+              }
+              const slideSpd = ent.blueprint.stats.speed * moveScale * 0.85;
+              ent.vx += tx * sign * slideSpd * 0.35;
+              ent.vz += tz * sign * slideSpd * 0.35;
+            }
+          }
+        }
+      }
+
+      // Compute walkable support height (street y=0, raised sidewalks, stairs, cars, crates, roofs)
+      const supportY = this.activeWorld
+        ? this.terrainHeightAt(ent.x, ent.z, entR * 0.55, Math.max(prevY, ent.y) + STEP_UP)
+        : 0;
+
+      if (ent.y <= supportY && ent.vy <= 0) {
         if (!ent.grounded && ent.vy < -3.5) {
           triggerSquash(ent.anim, 0.78, -2.0);
-          this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: 0.08, z: ent.z, count: 4 });
+          this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: supportY + 0.08, z: ent.z, count: 4 });
         }
-        ent.y = 0;
+        ent.y = supportY;
         ent.vy = 0;
         ent.grounded = true;
+      } else if (ent.grounded && ent.y > supportY + 0.02) {
+        if (ent.y - supportY <= STEP_UP) {
+          ent.y = supportY;
+        } else {
+          ent.grounded = false;
+        }
       }
 
       // Smooth yaw turning toward movement or faceTarget
@@ -1367,12 +1520,18 @@ export class GameWorld {
       }
       ent.faceTargetPos = null;
 
-      // Keep inside circular workshop arena
-      const maxR = Math.max(1.0, this.arenaRadius - ent.blueprint.stats.radius);
-      const r = Math.hypot(ent.x, ent.z);
-      if (r > maxR) {
-        ent.x = (ent.x / r) * maxR;
-        ent.z = (ent.z / r) * maxR;
+      // Keep inside active world rectangle bounds (or circular fallback arena when no defworld loaded)
+      if (this.activeWorld) {
+        const [minX, maxX, minZ, maxZ] = this.activeWorld.bounds;
+        ent.x = clamp(ent.x, minX + entR, maxX - entR);
+        ent.z = clamp(ent.z, minZ + entR, maxZ - entR);
+      } else {
+        const maxR = Math.max(1.0, this.arenaRadius - entR);
+        const r = Math.hypot(ent.x, ent.z);
+        if (r > maxR) {
+          ent.x = (ent.x / r) * maxR;
+          ent.z = (ent.z / r) * maxR;
+        }
       }
     }
 
@@ -1424,9 +1583,18 @@ export class GameWorld {
       ]);
     });
 
-    reg('terrain-height', 'Returns ground height Y at (x, z).', (args, ctx, span) => {
+    reg('terrain-height', '(world/terrain-height [x z]) or (world/terrain-height x z) — Returns walkable surface Y at (x, z).', (args, ctx, span) => {
       ctx.requireCapability('read', 'world/terrain-height', span);
-      void args;
+      if (args.length === 1 && args[0].tag === 'vec' && args[0].items.length >= 2) {
+        const x = asNum(args[0].items[0], 'terrain-height x', span);
+        const z = asNum(args[0].items[args[0].items.length === 3 ? 2 : 1], 'terrain-height z', span);
+        return makeFloat(this.terrainHeightAt(x, z));
+      }
+      if (args.length >= 2) {
+        const x = asNum(args[0], 'terrain-height x', span);
+        const z = asNum(args[1], 'terrain-height z', span);
+        return makeFloat(this.terrainHeightAt(x, z));
+      }
       return makeFloat(0);
     });
 
@@ -1455,6 +1623,7 @@ export class GameWorld {
         [makeKey('abilities'), toKeys(this.blueprints.abilities)],
         [makeKey('projectiles'), toKeys(this.blueprints.projectiles)],
         [makeKey('sounds'), toKeys(this.blueprints.sounds)],
+        [makeKey('worlds'), toKeys(this.blueprints.worlds)],
       ]);
     });
 
@@ -1521,6 +1690,56 @@ export class GameWorld {
       ctx.requireCapability('define', 'world/hot-reload', span);
       if (args[0]?.tag !== 'key') return makeInt(0);
       return makeInt(this.hotReloadBlueprint(fullName(args[0])));
+    });
+
+    reg('set-world', '(world/set-world :world/id) — Activates a defined 3D world blueprint.', (args, ctx, span) => {
+      ctx.requireCapability('define', 'world/set-world', span);
+      if (args.length !== 1 || args[0].tag !== 'key') {
+        throw new SclError({ code: 'err/type', message: 'world/set-world expects a :world/id keyword', span });
+      }
+      const id = fullName(args[0]);
+      if (!this.setActiveWorld(id)) {
+        throw new SclError({ code: 'err/domain', message: `Unknown world blueprint :${id}`, span });
+      }
+      this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'world', id });
+      return args[0];
+    });
+
+    reg('add-block', '(world/add-block block) — Appends a wbox/wcyl/wsphere/wsign/wform/wgroup live into the active world.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/add-block', span);
+      if (args.length < 1) {
+        throw new SclError({ code: 'err/arity', message: 'world/add-block expects at least 1 block', span });
+      }
+      const added = compileWorldNodes(makeVec(args), undefined, span);
+      const cur: CompiledWorld = this.activeWorld ?? {
+        id: 'world/custom',
+        name: 'Custom World',
+        sky: [0.94, 0.91, 0.85],
+        shadowColor: [0.28, 0.25, 0.24],
+        shadowOpacity: 0.20,
+        outlineScale: 0.62,
+        bounds: [-this.arenaRadius, this.arenaRadius, -this.arenaRadius, this.arenaRadius],
+        spawns: {
+          p1: { at: [0, 0, 5], yawDeg: 180 },
+          p2: { at: [0, 0, -4], yawDeg: 0 },
+          ai1: { at: [-4.2, 0, 0], yawDeg: 90 },
+          ai2: { at: [4.2, 0, 0], yawDeg: -90 },
+          preview1: { at: [-2.45, 0, 0.35], yawDeg: 30 },
+          preview2: { at: [2.45, 0, 0.35], yawDeg: -30 },
+          previewSolo: { at: [0, 0, 0.35], yawDeg: 20 },
+        },
+        blocks: [],
+        colliders: [],
+      };
+      const next: CompiledWorld = {
+        ...cur,
+        blocks: [...cur.blocks, ...added.blocks],
+        colliders: [...cur.colliders, ...added.colliders],
+      };
+      this.activeWorld = next;
+      this.blueprints.worlds.set(next.id, next);
+      this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'world', id: next.id });
+      return makeInt(added.blocks.length);
     });
 
     void this.rng;

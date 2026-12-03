@@ -31,12 +31,14 @@ import type { MeshedForm } from '../sim/surface-nets.ts';
 export interface CelMaterialRig {
   readonly bodyMaterial: MeshBasicNodeMaterial;
   readonly outlineMaterial: MeshBasicNodeMaterial;
+  readonly worldOutlineMaterial: MeshBasicNodeMaterial;
   readonly hitFlashMaterial: MeshBasicNodeMaterial;
   readonly outlineWidth: { value: number };
+  readonly worldOutlineWidth: { value: number };
 }
 
 /** Exact IEC 61966-2-1 sRGB -> linear transfer so vivid sRGB palettes aren't washed out by SRGBColorSpace output. */
-function srgbToLinear(c: number): number {
+export function srgbToLinear(c: number): number {
   if (c <= 0.04045) return c / 12.92;
   return Math.pow((c + 0.055) / 1.055, 2.4);
 }
@@ -66,6 +68,7 @@ function toLinearColorBuffer(src: Float32Array, hdr = false): Float32Array {
  */
 export function createCelMaterialRig(): CelMaterialRig {
   const outlineWidth = uniform(0.024);
+  const worldOutlineWidth = uniform(0.016);
   // Upper-left-front studio key light matching the reference illustration
   const keyDirUniform = uniform(vec3(-0.46, 0.76, 0.56));
 
@@ -122,6 +125,15 @@ export function createCelMaterialRig(): CelMaterialRig {
   outlineMaterial.positionNode = positionLocal.add(normalize(normalLocal).mul(outlineWidth));
   outlineMaterial.colorNode = aInk;
 
+  // Watertight architectural ink hull using pre-computed mitered corner directions (aOutlineDir)
+  const aOutlineDir = attribute('aOutlineDir', 'vec3');
+  const worldOutlineMaterial = new MeshBasicNodeMaterial({
+    side: BackSide,
+    toneMapped: false,
+  });
+  worldOutlineMaterial.positionNode = positionLocal.add(aOutlineDir.mul(worldOutlineWidth));
+  worldOutlineMaterial.colorNode = aInk;
+
   const hitFlashMaterial = new MeshBasicNodeMaterial({
     color: new Color(0xfffef2),
     side: FrontSide,
@@ -131,8 +143,10 @@ export function createCelMaterialRig(): CelMaterialRig {
   return {
     bodyMaterial,
     outlineMaterial,
+    worldOutlineMaterial,
     hitFlashMaterial,
     outlineWidth,
+    worldOutlineWidth,
   };
 }
 

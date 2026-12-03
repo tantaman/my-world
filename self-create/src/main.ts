@@ -6,6 +6,7 @@ import { ArenaRenderer } from './render/index.ts';
 import { ProceduralAudio } from './audio/synth.ts';
 import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
+import { DEFAULT_WORLD_PRESET } from './world-map.ts';
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 
@@ -70,6 +71,7 @@ const sidebarEl = document.getElementById('sidebar')!;
 const sidebarResizerEl = document.getElementById('sidebar-resizer')!;
 const tabP1Btn = document.getElementById('tab-p1') as HTMLButtonElement;
 const tabP2Btn = document.getElementById('tab-p2') as HTMLButtonElement;
+const tabWorldBtn = document.getElementById('tab-world') as HTMLButtonElement;
 const tabConsoleBtn = document.getElementById('tab-console') as HTMLButtonElement;
 const sidebarCloseBtn = document.getElementById('sidebar-close') as HTMLButtonElement;
 const liveToggleBtn = document.getElementById('live-toggle-btn') as HTMLButtonElement;
@@ -94,7 +96,7 @@ const renderer = new ArenaRenderer({
 // ── Screen, Roster, Portrait & Live Editor State ─────────────────────────
 
 type ScreenMode = 'select' | 'fight';
-type EditorTarget = 'p1' | 'p2' | 'repl';
+type EditorTarget = 'p1' | 'p2' | 'world' | 'repl';
 type StatusTone = 'ok' | 'pending' | 'warn' | 'err';
 
 const LIVE_DEBOUNCE_MS = 220;
@@ -120,6 +122,8 @@ let editorFocusSolo = paramView !== 'vs';
 let liveDebounceTimer: number | null = null;
 let lastErrorSpan: Span | null = null;
 let replDraft = DEFAULT_REPL_SNIPPET;
+let editedWorldSource: string | null = null;
+let draftWorldSource: string | null = null;
 
 /** Last successfully evaluated custom source per fighter blueprint ID. */
 const editedSources = new Map<string, string>();
@@ -172,8 +176,29 @@ function activeEditedEntry(): RosterEntry | null {
   return null;
 }
 
+function isWorldOverview(): boolean {
+  return screenMode === 'select' && editorOpen && editorTarget === 'world';
+}
+
 function isSoloPreview(): boolean {
-  return screenMode === 'select' && editorOpen && editorFocusSolo && editorTarget !== 'repl';
+  return screenMode === 'select' && editorOpen && editorFocusSolo && (editorTarget === 'p1' || editorTarget === 'p2');
+}
+
+function isPreviewOrbitable(): boolean {
+  return isSoloPreview() || isWorldOverview();
+}
+
+function defaultWorldSource(): string {
+  return DEFAULT_WORLD_PRESET.source.trimStart();
+}
+
+function currentSavedWorldSource(): string {
+  return editedWorldSource ?? defaultWorldSource();
+}
+
+function hasAnyWorldChange(): boolean {
+  const def = defaultWorldSource();
+  return editedWorldSource !== null || (draftWorldSource !== null && draftWorldSource !== def);
 }
 
 interface LiveEntryView {
@@ -299,6 +324,10 @@ function loadAllRosterBlueprints(): void {
       console.error(`Failed loading ${entry.id}:`, formatDiagnostic(res.error));
     }
   }
+  const wRes = world.evalScript(defaultWorldSource(), `${DEFAULT_WORLD_PRESET.id}.scl`);
+  if (!wRes.ok) {
+    console.error(`Failed loading ${DEFAULT_WORLD_PRESET.id}:`, formatDiagnostic(wRes.error));
+  }
   world.drainEvents();
 }
 
@@ -374,6 +403,11 @@ function saveActiveDraft(): void {
     replDraft = text;
     return;
   }
+  if (editorTarget === 'world') {
+    if (text === currentSavedWorldSource()) draftWorldSource = null;
+    else draftWorldSource = text;
+    return;
+  }
   const entry = activeEditedEntry();
   if (!entry) return;
   if (text === currentSavedSource(entry)) {
@@ -401,20 +435,27 @@ function updateSidebarChrome(): void {
     `<span class="ed-tab-name">${escapeHtml(v2.name)}</span>` +
     (hasAnyChangeFor(p2Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
 
+  tabWorldBtn.className = 'ed-tab' + (editorTarget === 'world' ? ' active-world' : '');
+  tabWorldBtn.innerHTML =
+    `<span class="ed-tab-chip world">MAP</span>` +
+    `<span class="ed-tab-name">World</span>` +
+    (hasAnyWorldChange() ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+
   tabConsoleBtn.hidden = screenMode !== 'fight';
   tabConsoleBtn.className = 'ed-tab' + (editorTarget === 'repl' ? ' active-repl' : '');
 
   const isRepl = editorTarget === 'repl';
+  const isWorld = editorTarget === 'world';
   liveToggleBtn.hidden = isRepl;
   liveToggleBtn.className = 'sm-btn' + (livePreviewEnabled ? ' on' : '');
   liveToggleBtn.innerHTML = `<span class="live-dot"></span><span>${livePreviewEnabled ? 'Live' : 'Manual'}</span>`;
 
-  previewViewBtn.hidden = screenMode !== 'select' || isRepl;
+  previewViewBtn.hidden = screenMode !== 'select' || isRepl || isWorld;
   previewViewBtn.className = 'sm-btn' + (editorFocusSolo ? '' : ' vs');
   previewViewBtn.textContent = editorFocusSolo ? 'View: Solo' : 'View: VS';
 
   const entry = activeEditedEntry();
-  const changed = entry ? hasAnyChangeFor(entry) : false;
+  const changed = isWorld ? hasAnyWorldChange() : entry ? hasAnyChangeFor(entry) : false;
   resetSclBtn.hidden = isRepl;
   resetSclBtn.disabled = !changed;
   resetSclBtn.className = 'sm-btn' + (changed ? ' modified' : '');
@@ -426,10 +467,12 @@ function updateSidebarChrome(): void {
   layoutEl.classList.toggle('editor-open', editorOpen);
 
   const solo = isSoloPreview();
-  previewOrbitHintEl.hidden = !solo;
-  vsBadgeEl.hidden = screenMode !== 'select' || solo;
-  viewportEl.classList.toggle('orbitable', solo);
-  if (!solo) viewportEl.classList.remove('orbiting');
+  const orbitable = isPreviewOrbitable();
+  renderer.worldOverviewMode = isWorldOverview();
+  previewOrbitHintEl.hidden = !orbitable;
+  vsBadgeEl.hidden = screenMode !== 'select' || solo || isWorldOverview();
+  viewportEl.classList.toggle('orbitable', orbitable);
+  if (!orbitable) viewportEl.classList.remove('orbiting');
 }
 
 function updateDeckNarrowClass(): void {
@@ -438,7 +481,7 @@ function updateDeckNarrowClass(): void {
 
 function syncStageSize(): void {
   updateDeckNarrowClass();
-  renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 13.0 : 11.1;
+  renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 14.2 : 12.6;
   renderer.resize();
 }
 
@@ -449,6 +492,26 @@ function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void 
   if (editorTarget === 'repl') {
     editor.setValue(replDraft, opts);
     setEditorStatus('ok', 'REPL ready — press ⌘↵ to evaluate');
+    updateSidebarChrome();
+    return;
+  }
+
+  if (editorTarget === 'world') {
+    const code = draftWorldSource ?? currentSavedWorldSource();
+    editor.setValue(code, opts);
+    if (draftWorldSource !== null && draftWorldSource !== currentSavedWorldSource()) {
+      evaluateCurrentBuffer(code, 'live');
+    } else if (editedWorldSource !== null) {
+      setEditorStatus('ok', `Live • ${world.activeWorld?.name ?? DEFAULT_WORLD_PRESET.name} (modified)`);
+    } else {
+      const blocks = world.activeWorld?.blocks.length ?? 0;
+      setEditorStatus(
+        'ok',
+        livePreviewEnabled
+          ? `Live • ${DEFAULT_WORLD_PRESET.name} (${blocks} blocks)`
+          : 'Manual • press ⌘↵ to apply',
+      );
+    }
     updateSidebarChrome();
     return;
   }
@@ -536,6 +599,21 @@ function handleEditorInput(code: string): void {
     replDraft = code;
     return;
   }
+  if (editorTarget === 'world') {
+    draftWorldSource = code === currentSavedWorldSource() ? null : code;
+    updateSidebarChrome();
+    if (!livePreviewEnabled) {
+      setEditorStatus('pending', 'Unsaved world edits — press ⌘↵ to apply');
+      return;
+    }
+    setEditorStatus('pending', 'Typing… live world preview pending');
+    cancelLiveDebounce();
+    liveDebounceTimer = window.setTimeout(() => {
+      liveDebounceTimer = null;
+      evaluateCurrentBuffer(editor.getValue(), 'live');
+    }, 280);
+    return;
+  }
   const entry = activeEditedEntry();
   if (!entry) return;
 
@@ -582,6 +660,34 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
       `Evaluated in ${ms}ms • ${res.fuelUsed.toLocaleString()} fuel`,
       `=> ${prStr(res.value)}`,
     );
+    return;
+  }
+
+  if (editorTarget === 'world') {
+    if (screenMode === 'select') world.drainEvents();
+    const res = world.evalScript(source, `${DEFAULT_WORLD_PRESET.id}.scl`);
+    const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+    if (!res.ok) {
+      editor.setErrorLine(res.error.span?.line ?? null);
+      const loc = res.error.span ? `Line ${res.error.span.line}:${res.error.span.col}` : res.error.phase;
+      setEditorStatus(
+        'err',
+        `${loc} — keeping last valid world`,
+        formatDiagnostic(res.error),
+        res.error.span,
+      );
+      return;
+    }
+    editor.setErrorLine(null);
+    world.drainEvents();
+    const def = defaultWorldSource();
+    editedWorldSource = source === def ? null : source;
+    draftWorldSource = null;
+    updateSidebarChrome();
+    const blocks = world.activeWorld?.blocks.length ?? 0;
+    const cols = world.activeWorld?.colliders.length ?? 0;
+    const verb = mode === 'live' ? 'Live' : 'Applied';
+    setEditorStatus('ok', `${verb} • ${blocks} blocks, ${cols} solids • ${elapsedMs}ms`);
     return;
   }
 
@@ -664,6 +770,19 @@ function collectUpdatedBeingIds(): string[] {
 }
 
 function resetCurrentFighter(): void {
+  if (editorTarget === 'world') {
+    cancelLiveDebounce();
+    const def = defaultWorldSource();
+    editedWorldSource = null;
+    draftWorldSource = null;
+    world.evalScript(def, `${DEFAULT_WORLD_PRESET.id}.scl`);
+    world.drainEvents();
+    editor.setErrorLine(null);
+    editor.setValue(def, { resetScroll: false });
+    updateSidebarChrome();
+    setEditorStatus('ok', `Restored default ${DEFAULT_WORLD_PRESET.name}`);
+    return;
+  }
   const entry = activeEditedEntry();
   if (!entry) return;
   cancelLiveDebounce();
@@ -692,6 +811,12 @@ function resetCurrentFighter(): void {
 }
 
 function resetPreviewOrbit(): void {
+  if (isWorldOverview()) {
+    renderer.worldOrbitYaw = 0.44;
+    renderer.worldOrbitPitch = 0.56;
+    renderer.worldOrbitDist = 38.0;
+    return;
+  }
   renderer.previewOrbitYaw = 0.0;
   renderer.previewOrbitPitch = 0.19;
   const entry = activeEditedEntry();
@@ -815,7 +940,7 @@ function renderRosterUi(): void {
     btn.addEventListener('click', () => {
       audio.unlock();
       hoveredEntry = null;
-      if (editorOpen && editorTarget !== 'repl') {
+      if (editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
         // When editor is open, assign directly to the slot being edited and load its code!
         saveActiveDraft();
         if (editorTarget === 'p1') p1Entry = entry;
@@ -860,12 +985,14 @@ function spawnPreviewStage(): void {
   renderer.clearVfx();
   renderer.previewMode = true;
 
+  const sp = world.activeWorld?.spawns;
   if (isSoloPreview()) {
-    // Clean unobstructed 360° studio turntable for the fighter being edited!
+    // Clean unobstructed 360° turntable for the fighter being edited on the sunlit market plaza!
     const entry = editorTarget === 'p2' ? p2Entry : p1Entry;
+    const soloSp = sp?.previewSolo ?? { at: [0, 0, 0] as const, yawDeg: 22 };
     const f = world.spawnBeing(entry.id, {
-      at: [0, 0, 0],
-      yawDeg: 22,
+      at: soloSp.at,
+      yawDeg: soloSp.yawDeg,
       faction: editorTarget === 'p2' ? 'enemy' : 'player',
       tag: 'preview',
     });
@@ -873,16 +1000,18 @@ function spawnPreviewStage(): void {
     fighter2Id = editorTarget === 'p2' ? f.id : null;
     renderer.previewFocusEntityId = f.id;
   } else {
-    // Position both selected fighters side-by-side in a heroic 3/4 face-off above the select deck
+    // Position both selected fighters side-by-side in a heroic 3/4 face-off in front of the Corner Market!
+    const sp1 = sp?.preview1 ?? { at: [-2.45, 0, 0.35] as const, yawDeg: 30 };
+    const sp2 = sp?.preview2 ?? { at: [2.45, 0, 0.35] as const, yawDeg: -30 };
     const f1 = world.spawnBeing(p1Entry.id, {
-      at: [-2.45, 0, 0.35],
-      yawDeg: 30,
+      at: sp1.at,
+      yawDeg: sp1.yawDeg,
       faction: 'player',
       tag: 'preview',
     });
     const f2 = world.spawnBeing(p2Entry.id, {
-      at: [2.45, 0, 0.35],
-      yawDeg: -30,
+      at: sp2.at,
+      yawDeg: sp2.yawDeg,
       faction: 'enemy',
       tag: 'preview',
     });
@@ -950,21 +1079,30 @@ function startMatch(): void {
   world.drainEvents();
   renderer.clearVfx();
   renderer.previewMode = false;
+  renderer.worldOverviewMode = false;
   renderer.previewFocusEntityId = null;
-  renderer.cameraYaw = aiVsAi ? 0.15 : 0.22;
-  renderer.cameraPitch = 0.44;
-  renderer.cameraDist = aiVsAi ? 12.8 : 11.2;
+  renderer.cameraYaw = aiVsAi ? 0.28 : 0.26;
+  renderer.cameraPitch = aiVsAi ? 0.44 : 0.44;
+  renderer.cameraDist = aiVsAi ? 15.6 : 13.8;
+
+  const sp = world.activeWorld?.spawns;
+  const f1Sp = aiVsAi
+    ? (sp?.ai1 ?? { at: [-4.2, 0, 0] as const, yawDeg: 90 })
+    : (sp?.p1 ?? { at: [0, 0, 4.8] as const, yawDeg: 180 });
+  const f2Sp = aiVsAi
+    ? (sp?.ai2 ?? { at: [4.2, 0, 0] as const, yawDeg: -90 })
+    : (sp?.p2 ?? { at: [0, 0, -4.2] as const, yawDeg: 0 });
 
   const f1 = world.spawnBeing(p1Entry.id, {
-    at: aiVsAi ? [-4.2, 0, 0] : [0, 0, 4.8],
-    yawDeg: aiVsAi ? 90 : 180,
+    at: f1Sp.at,
+    yawDeg: f1Sp.yawDeg,
     isPlayer: !aiVsAi,
     faction: 'player',
     tag: 'fighter-1',
   });
   const f2 = world.spawnBeing(p2Entry.id, {
-    at: aiVsAi ? [4.2, 0, 0] : [0, 0, -4.2],
-    yawDeg: aiVsAi ? -90 : 0,
+    at: f2Sp.at,
+    yawDeg: f2Sp.yawDeg,
     isPlayer: false,
     faction: 'enemy',
     tag: 'fighter-2',
@@ -1012,7 +1150,7 @@ randomBtn.addEventListener('click', () => {
   p1Entry = ROSTER[i1];
   p2Entry = ROSTER[i2];
   hoveredEntry = null;
-  if (editorOpen && editorTarget !== 'repl') {
+  if (editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
     resetPreviewOrbit();
     loadEditorForCurrentTarget({ resetScroll: true });
   }
@@ -1042,6 +1180,7 @@ consoleToggleBtn.addEventListener('click', () => {
 
 tabP1Btn.addEventListener('click', () => switchEditorTarget('p1'));
 tabP2Btn.addEventListener('click', () => switchEditorTarget('p2'));
+tabWorldBtn.addEventListener('click', () => switchEditorTarget('world'));
 tabConsoleBtn.addEventListener('click', () => switchEditorTarget('repl'));
 sidebarCloseBtn.addEventListener('click', () => closeEditor());
 
@@ -1119,7 +1258,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
 
 viewportEl.addEventListener('mousedown', (e) => {
-  if (isSoloPreview()) {
+  if (isPreviewOrbitable()) {
     draggingCam = true;
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
@@ -1139,7 +1278,7 @@ viewportEl.addEventListener('mousedown', (e) => {
   }
 });
 viewportEl.addEventListener('dblclick', () => {
-  if (isSoloPreview()) {
+  if (isPreviewOrbitable()) {
     resetPreviewOrbit();
   }
 });
@@ -1158,7 +1297,10 @@ window.addEventListener('mousemove', (e) => {
   const dy = e.clientY - lastPointerY;
   lastPointerX = e.clientX;
   lastPointerY = e.clientY;
-  if (isSoloPreview()) {
+  if (isWorldOverview()) {
+    renderer.worldOrbitYaw -= dx * 0.008;
+    renderer.worldOrbitPitch = Math.max(0.16, Math.min(1.18, renderer.worldOrbitPitch + dy * 0.006));
+  } else if (isSoloPreview()) {
     renderer.previewOrbitYaw -= dx * 0.01;
     renderer.previewOrbitPitch = Math.max(-0.08, Math.min(0.95, renderer.previewOrbitPitch + dy * 0.007));
   } else {
@@ -1176,12 +1318,16 @@ window.addEventListener('mouseup', () => {
 });
 
 viewportEl.addEventListener('wheel', (e) => {
+  if (isWorldOverview()) {
+    renderer.worldOrbitDist = Math.max(10, Math.min(54, renderer.worldOrbitDist + e.deltaY * 0.02));
+    return;
+  }
   if (isSoloPreview()) {
     renderer.previewOrbitDist = Math.max(3.2, Math.min(15, renderer.previewOrbitDist + e.deltaY * 0.008));
     return;
   }
   if (screenMode !== 'fight') return;
-  renderer.cameraDist = Math.max(5.5, Math.min(22, renderer.cameraDist + e.deltaY * 0.01));
+  renderer.cameraDist = Math.max(6.5, Math.min(36, renderer.cameraDist + e.deltaY * 0.014));
 }, { passive: true });
 
 window.addEventListener('resize', () => syncStageSize());
@@ -1557,7 +1703,7 @@ let lastNow = 0;
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - lastNow) * 0.001);
+  const dt = Math.max(0, Math.min(0.05, (now - lastNow) * 0.001));
   lastNow = now;
   accum += dt;
 
@@ -1603,7 +1749,7 @@ async function boot(): Promise<void> {
 
   if (startInFight) {
     startMatch();
-    if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'repl') {
+    if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'world' || paramEdit === 'repl') {
       openEditor(paramEdit);
     }
     if (simTicksParam > 0) {
@@ -1616,7 +1762,7 @@ async function boot(): Promise<void> {
     // Render all 8 crisp 3D cel-shaded avatar portraits into cache (also pre-warms meshes for instant stage swaps!)
     generateAllPortraitsNow();
     enterSelectScreen();
-    if (paramEdit === 'p1' || paramEdit === 'p2') {
+    if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'world') {
       openEditor(paramEdit);
     }
   }

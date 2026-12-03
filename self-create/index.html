@@ -713,6 +713,7 @@
     .ed-tab:hover { border-color: #94a3b8; color: var(--ink); }
     .ed-tab.active-p1 { border-color: var(--p1); background: #f0fdf4; color: var(--ink); box-shadow: 0 2px 0 rgba(22, 163, 74, 0.25); }
     .ed-tab.active-p2 { border-color: var(--p2); background: #fff1f2; color: var(--ink); box-shadow: 0 2px 0 rgba(225, 29, 72, 0.25); }
+    .ed-tab.active-world { border-color: #3f6e7a; background: #ecfeff; color: var(--ink); box-shadow: 0 2px 0 rgba(63, 110, 122, 0.28); }
     .ed-tab.active-repl { border-color: var(--ink); background: var(--ink); color: #fff; }
     .ed-tab-chip {
       font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
@@ -721,6 +722,7 @@
     }
     .ed-tab-chip.p1 { background: var(--p1); }
     .ed-tab-chip.p2 { background: var(--p2); }
+    .ed-tab-chip.world { background: #3f6e7a; }
     .ed-tab-chip.repl { background: var(--accent); }
     .ed-tab-name {
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -731,6 +733,7 @@
       background: #f59e0b; border: 1px solid var(--ink);
       flex-shrink: 0; margin-left: auto;
     }
+    #tab-world { flex: 0 0 auto; }
     #tab-console { flex: 0 0 auto; }
     #sidebar-close {
       width: 28px; height: 28px; flex-shrink: 0;
@@ -1009,6 +1012,7 @@
       <div id="sidebar-tabs">
         <button id="tab-p1" class="ed-tab" type="button"></button>
         <button id="tab-p2" class="ed-tab" type="button"></button>
+        <button id="tab-world" class="ed-tab" type="button" title="Live-edit the 3D world SCL script"></button>
         <button id="tab-console" class="ed-tab" type="button" hidden>
           <span class="ed-tab-chip repl">SCL</span>
           <span class="ed-tab-name">REPL</span>
