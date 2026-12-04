@@ -1312,6 +1312,15 @@ function renderRosterUi(): void {
     });
     rosterGridEl.appendChild(btn);
   }
+
+  // Symmetrical 18th slot shortcut tile to create a new custom SCL fighter
+  const addTile = document.createElement('button');
+  addTile.type = 'button';
+  addTile.className = 'roster-add-tile';
+  addTile.title = 'Add a brand-new custom SCL fighter';
+  addTile.innerHTML = `<span class="add-plus">+</span><span>New</span>`;
+  addTile.addEventListener('click', () => createNewCustomFighter());
+  rosterGridEl.appendChild(addTile);
 }
 
 function spawnPreviewStage(): void {
