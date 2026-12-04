@@ -611,6 +611,9 @@
       opacity: 0.62;
       filter: grayscale(0.5);
     }
+    .ab-slot.busy:not(.casting):not(.on-cd) {
+      opacity: 0.76;
+    }
     @keyframes ab-ready-pop {
       0%   { transform: scale(1.07) translateY(-2px); box-shadow: 0 0 0 4px rgba(255, 183, 27, 0.65), 0 4px 0 var(--ink); }
       100% { transform: scale(1) translateY(0); box-shadow: 0 4px 0 var(--ink); }

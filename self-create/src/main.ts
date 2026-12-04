@@ -1364,6 +1364,7 @@ function spawnPreviewStage(): void {
 
 function enterSelectScreen(): void {
   if (editorOpen) saveActiveDraft();
+  clearQueuedInputs();
   screenMode = 'select';
   matchEnded = false;
   hoveredEntry = null;
@@ -1390,6 +1391,10 @@ function enterSelectScreen(): void {
 function startMatch(): void {
   audio.unlock();
   if (editorOpen) saveActiveDraft();
+  clearQueuedInputs();
+  if (document.activeElement instanceof HTMLElement && !editor.hasFocus()) {
+    document.activeElement.blur();
+  }
   screenMode = 'fight';
   matchEnded = false;
   selectTopEl.hidden = true;
@@ -1637,6 +1642,11 @@ let draggingCam = false;
 let lastPointerX = 0;
 let lastPointerY = 0;
 
+function clearQueuedInputs(): void {
+  queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
+  world.clearInputBuffer();
+}
+
 function isTyping(): boolean {
   return editor.hasFocus();
 }
@@ -1650,15 +1660,20 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (screenMode !== 'fight') return;
-  if (e.code === 'Space') { e.preventDefault(); queuedJump = true; }
-  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') queuedDash = true;
-  if (e.code === 'KeyJ') queuedPrimary = true;
-  if (e.code === 'KeyK') queuedSecondary = true;
-  if (e.code === 'KeyE') queuedUse = true;
+  if (!e.repeat) {
+    if (e.code === 'Space') { e.preventDefault(); queuedJump = true; }
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') queuedDash = true;
+    if (e.code === 'KeyJ') queuedPrimary = true;
+    if (e.code === 'KeyK') queuedSecondary = true;
+    if (e.code === 'KeyE') queuedUse = true;
+  } else if (e.code === 'Space') {
+    e.preventDefault();
+  }
   keysDown.add(e.code);
 });
 
 window.addEventListener('keyup', (e) => { keysDown.delete(e.code); });
+window.addEventListener('blur', () => { keysDown.clear(); });
 
 viewportEl.addEventListener('mousedown', (e) => {
   if (isPreviewOrbitable()) {
@@ -1735,10 +1750,16 @@ viewportEl.addEventListener('wheel', (e) => {
 
 window.addEventListener('resize', () => syncStageSize());
 
-function samplePlayerInput(dt: number): PlayerInput {
+function updateCombatCameraTurn(dt: number): void {
   if (keysDown.has('KeyQ')) renderer.cameraYaw += dt * 1.8;
   if (keysDown.has('KeyR')) renderer.cameraYaw -= dt * 1.8;
-  if (aiVsAi) return EMPTY_PLAYER_INPUT;
+}
+
+function consumePlayerInputForTick(): PlayerInput {
+  if (aiVsAi) {
+    queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
+    return EMPTY_PLAYER_INPUT;
+  }
 
   let forward = 0;
   let right = 0;
@@ -1814,31 +1835,19 @@ function formatBaseCd(sec: number): string {
   return `${rounded}s`;
 }
 
+const SLOT_KEY_LABELS: Record<AbilitySlotAction, string> = {
+  primary: 'LMB·J',
+  secondary: 'RMB·K',
+  dash: 'SHIFT',
+  use: 'E',
+};
+
 function resolveAbilityBindings(ent: Entity): { id: string; key: string; action: AbilitySlotAction }[] {
-  const ids = ent.blueprint.abilities;
-  const findByVerb = (...verbs: string[]): string | undefined =>
-    ids.find((id) => {
-      const ab = world.blueprints.abilities.get(id);
-      return ab !== undefined && verbs.includes(ab.verb);
-    });
-
-  const primary = ids[0];
-  const secondary = ids[1];
-  const dash = findByVerb('dash') ?? ids[2];
-  const use = findByVerb('use', 'emote') ?? ids[3];
-
-  const out: { id: string; key: string; action: AbilitySlotAction }[] = [];
-  const seen = new Set<string>();
-  const add = (id: string | undefined, key: string, action: AbilitySlotAction) => {
-    if (!id || seen.has(id)) return;
-    seen.add(id);
-    out.push({ id, key, action });
-  };
-  add(primary, 'LMB·J', 'primary');
-  add(secondary, 'RMB·K', 'secondary');
-  add(dash, 'SHIFT', 'dash');
-  add(use, 'E', 'use');
-  return out;
+  return world.resolveAbilitySlots(ent).map(({ slot, id }) => ({
+    id,
+    key: SLOT_KEY_LABELS[slot],
+    action: slot,
+  }));
 }
 
 function triggerSlotAction(action: AbilitySlotAction): void {
@@ -1903,11 +1912,12 @@ function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): v
   }
 
   const locked = !ent.alive || ent.staggerTimer > 0;
+  const uninterruptibleBusy = ent.activeAbility !== null && !ent.activeAbility.ability.interruptible;
   for (const slot of playerAbilitySlots) {
     const ab = world.blueprints.abilities.get(slot.abilityId);
     const total = ab?.cooldown ?? 0;
     const rem = Math.max(0, ent.cooldowns.get(slot.abilityId) ?? 0);
-    const onCd = rem > 0.001;
+    const onCd = rem > 0;
     const isCasting = ent.activeAbility?.ability.id === slot.abilityId;
     const stageKind = isCasting ? ent.activeAbility!.ability.stages[ent.activeAbility!.stageIdx]?.kind : null;
 
@@ -1918,8 +1928,9 @@ function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): v
     slot.el.classList.toggle('on-cd', onCd);
     slot.el.classList.toggle('casting', isCasting);
     slot.el.classList.toggle('locked', locked);
+    slot.el.classList.toggle('busy', !locked && uninterruptibleBusy && !isCasting);
 
-    if (slot.prevRemaining > 0.001 && !onCd && ent.alive) {
+    if (slot.prevRemaining > 0 && !onCd && ent.alive) {
       slot.el.classList.remove('just-ready');
       void slot.el.offsetWidth;
       slot.el.classList.add('just-ready');
@@ -2124,14 +2135,19 @@ function frame(now: number): void {
     return;
   }
 
-  const input = samplePlayerInput(dt);
-  let consumed = false;
-  let steps = 0;
-  while (accum >= SIM_DT && steps < 4) {
-    world.step(consumed ? { ...input, jump: false, dash: false, primary: false, secondary: false, use: false } : input);
-    consumed = true;
-    accum -= SIM_DT;
-    steps++;
+  updateCombatCameraTurn(dt);
+  // Only consume one-shot queued presses when at least one 60Hz sim tick actually runs
+  // (prevents dropping ~50% of clicks/keypresses on 120Hz+ high-refresh displays!).
+  if (accum >= SIM_DT) {
+    const input = consumePlayerInputForTick();
+    let consumed = false;
+    let steps = 0;
+    while (accum >= SIM_DT && steps < 4) {
+      world.step(consumed ? { ...input, jump: false, dash: false, primary: false, secondary: false, use: false } : input);
+      consumed = true;
+      accum -= SIM_DT;
+      steps++;
+    }
   }
 
   const events = world.drainEvents();
