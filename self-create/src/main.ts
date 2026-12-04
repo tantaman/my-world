@@ -11,6 +11,9 @@ import type { WorldPreset } from './world-map.ts';
 import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
+import { MinimapRenderer } from './ui/minimap.ts';
+import { BIOME_PALETTES, OpenWorldManager, sampleTerrainHeight } from './world/index.ts';
+import type { NearbyInteraction } from './world/index.ts';
 
 const params = new URLSearchParams(location.search);
 const forceWebGL = params.has('webgl');
@@ -21,6 +24,10 @@ const paramP2 = params.get('p2');
 const paramMap = params.get('map');
 const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'world' | 'repl'
 const paramView = params.get('view'); // 'vs' | 'solo'
+const paramSeed = params.get('seed');
+const startInArena =
+  !params.has('explore') &&
+  (params.has('arena') || params.has('map') || paramEdit === 'world' || paramEdit === 'p1' || paramEdit === 'p2');
 const simTicksParam = Number(params.get('ticks') ?? '0');
 
 const layoutEl = document.getElementById('layout')!;
@@ -28,6 +35,7 @@ const stageWrapEl = document.getElementById('stage-wrap')!;
 const viewportEl = document.getElementById('viewport')!;
 const overlayEl = document.getElementById('overlays')!;
 const selectTopEl = document.getElementById('select-top')!;
+const backExploreBtn = document.getElementById('back-explore-btn') as HTMLButtonElement;
 const mapSwitchEl = document.getElementById('map-switch')!;
 const selectEditBtn = document.getElementById('select-edit-btn') as HTMLButtonElement;
 const previewOrbitHintEl = document.getElementById('preview-orbit-hint')!;
@@ -53,12 +61,25 @@ const p1BadgeEl = document.getElementById('p1-badge')!;
 const p1HpFill = document.getElementById('p1-hp-fill')!;
 const p1PoiseFill = document.getElementById('p1-poise-fill')!;
 const p1MiniCdsEl = document.getElementById('p1-mini-cds')!;
+const partyListEl = document.getElementById('party-list')!;
+const p2HudCardEl = document.getElementById('p2-hud-card')!;
 const p2HudAvatarEl = document.getElementById('p2-hud-avatar') as HTMLImageElement;
 const p2NameEl = document.getElementById('p2-name')!;
 const p2BadgeEl = document.getElementById('p2-badge')!;
 const p2HpFill = document.getElementById('p2-hp-fill')!;
 const p2PoiseFill = document.getElementById('p2-poise-fill')!;
 const p2MiniCdsEl = document.getElementById('p2-mini-cds')!;
+
+const exploreRadarEl = document.getElementById('explore-radar')!;
+const minimapCanvas = document.getElementById('minimap-canvas') as HTMLCanvasElement;
+const radarBiomeDotEl = document.getElementById('radar-biome-dot')!;
+const radarBiomeNameEl = document.getElementById('radar-biome-name')!;
+const radarMetaEl = document.getElementById('radar-meta')!;
+const discoveryToastEl = document.getElementById('discovery-toast')!;
+const heroPickerEl = document.getElementById('hero-picker')!;
+const heroPickerCloseBtn = document.getElementById('hero-picker-close') as HTMLButtonElement;
+const heroPickerGridEl = document.getElementById('hero-picker-grid')!;
+const interactPromptEl = document.getElementById('interact-prompt')!;
 
 const victoryBannerEl = document.getElementById('victory-banner')!;
 const victoryAvatarEl = document.getElementById('victory-avatar') as HTMLImageElement;
@@ -67,7 +88,10 @@ const victorySubEl = document.getElementById('victory-sub')!;
 const victoryRematchBtn = document.getElementById('victory-rematch') as HTMLButtonElement;
 const victoryRosterBtn = document.getElementById('victory-roster') as HTMLButtonElement;
 
+const exploreModeBtn = document.getElementById('explore-mode-btn') as HTMLButtonElement;
 const rosterBtn = document.getElementById('roster-btn') as HTMLButtonElement;
+const heroPickBtn = document.getElementById('hero-pick-btn') as HTMLButtonElement;
+const newSeedBtn = document.getElementById('new-seed-btn') as HTMLButtonElement;
 const rematchBtn = document.getElementById('rematch-btn') as HTMLButtonElement;
 const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
 const consoleToggleBtn = document.getElementById('console-toggle-btn') as HTMLButtonElement;
@@ -76,11 +100,13 @@ const sidebarEl = document.getElementById('sidebar')!;
 const sidebarResizerEl = document.getElementById('sidebar-resizer')!;
 const tabP1Btn = document.getElementById('tab-p1') as HTMLButtonElement;
 const tabP2Btn = document.getElementById('tab-p2') as HTMLButtonElement;
+const tabWildBtn = document.getElementById('tab-wild') as HTMLButtonElement;
 const tabWorldBtn = document.getElementById('tab-world') as HTMLButtonElement;
 const tabConsoleBtn = document.getElementById('tab-console') as HTMLButtonElement;
 const sidebarCloseBtn = document.getElementById('sidebar-close') as HTMLButtonElement;
 const liveToggleBtn = document.getElementById('live-toggle-btn') as HTMLButtonElement;
 const previewViewBtn = document.getElementById('preview-view-btn') as HTMLButtonElement;
+const saveWildBtn = document.getElementById('save-wild-btn') as HTMLButtonElement;
 const copyReadmeBtn = document.getElementById('copy-readme-btn') as HTMLButtonElement;
 const copyReadmeLabelEl = copyReadmeBtn.querySelector('.copy-readme-label') as HTMLSpanElement;
 const resetSclBtn = document.getElementById('reset-scl-btn') as HTMLButtonElement;
@@ -99,20 +125,21 @@ const renderer = new ArenaRenderer({
   resolution: 40,
   forceWebGL,
 });
+const minimap = new MinimapRenderer(minimapCanvas);
 
 // ── Screen, Roster, Portrait & Live Editor State ─────────────────────────
 
-type ScreenMode = 'select' | 'fight';
-type EditorTarget = 'p1' | 'p2' | 'world' | 'repl';
+type ScreenMode = 'explore' | 'select' | 'fight';
+type EditorTarget = 'p1' | 'p2' | 'wild' | 'world' | 'repl';
 type StatusTone = 'ok' | 'pending' | 'warn' | 'err';
 
 const LIVE_DEBOUNCE_MS = 220;
 const DEFAULT_REPL_SNIPPET =
-  `;; Live SCL REPL — run arbitrary scripts mid-fight (⌘↵)\n` +
-  `;; Switch to the 1P or 2P tab above to live-edit a fighter's full blueprint.\n` +
+  `;; Live SCL REPL — run arbitrary scripts live in the world (⌘↵)\n` +
+  `;; Switch to the 1P or WILD tab above to live-edit a character's full blueprint.\n` +
   `(world/spawn :being/shutter-bug {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
 
-let screenMode: ScreenMode = 'select';
+let screenMode: ScreenMode = 'explore';
 let aiVsAi = startAiVsAi;
 let activeSlot: 1 | 2 = 1;
 let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0];
@@ -121,6 +148,56 @@ let hoveredEntry: RosterEntry | null = null;
 let fighter1Id: number | null = null;
 let fighter2Id: number | null = null;
 let matchEnded = false;
+
+let openWorld: OpenWorldManager | null = null;
+let worldSeed =
+  paramSeed !== null && paramSeed.trim() !== '' && Number.isFinite(Number(paramSeed))
+    ? (Number(paramSeed) | 0)
+    : 20261204;
+let inspectedWildEntityId: number | null = null;
+let currentNearby: NearbyInteraction | null = null;
+let lastInteractKey = '';
+let lastPartySig = '';
+let toastTimer: number | null = null;
+let exploreFallen = false;
+let heroPickerOpen = false;
+
+/** Original generated/roster SCL source for inspected wild creatures keyed by blueprint ID. */
+const wildBaseSources = new Map<string, string>();
+/** Last successfully evaluated live-edited SCL source per wild creature blueprint ID. */
+const wildEditedSources = new Map<string, string>();
+/** Unsaved draft buffer per wild creature blueprint ID. */
+const wildDraftSources = new Map<string, string>();
+
+function isSpectating(): boolean {
+  return screenMode === 'fight' && aiVsAi;
+}
+
+function isPlayableMode(): boolean {
+  return screenMode === 'fight' || screenMode === 'explore';
+}
+
+function showToast(msg: string, durationMs = 3200): void {
+  discoveryToastEl.textContent = msg;
+  discoveryToastEl.hidden = false;
+  if (toastTimer !== null) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastTimer = null;
+    discoveryToastEl.hidden = true;
+  }, durationMs);
+}
+
+function exposeWindowGlobals(): void {
+  const win = window as unknown as {
+    __SCL_READY__?: boolean;
+    __SCL_WORLD__?: GameWorld;
+    __SCL_RENDERER__?: ArenaRenderer;
+    __SCL_OPEN_WORLD__?: OpenWorldManager | null;
+  };
+  win.__SCL_WORLD__ = world;
+  win.__SCL_RENDERER__ = renderer;
+  win.__SCL_OPEN_WORLD__ = openWorld;
+}
 
 let editorOpen = false;
 let editorTarget: EditorTarget = 'p1';
@@ -382,6 +459,90 @@ function activeEditedEntry(): RosterEntry | null {
   return null;
 }
 
+function rosterSourceLookup(id: string): string | undefined {
+  const entry = findAnyRosterEntry(id);
+  return entry ? currentSavedSource(entry) : undefined;
+}
+
+function activeWildEntity(): Entity | null {
+  if (inspectedWildEntityId === null) return null;
+  const ent = world.entities.get(inspectedWildEntityId);
+  return ent ?? null;
+}
+
+function baseWildSourceFor(ent: Entity): string {
+  const existing = wildBaseSources.get(ent.blueprintId);
+  if (existing !== undefined) return existing;
+  const resolved = (
+    openWorld?.wildSources.get(ent.blueprintId) ??
+    rosterSourceLookup(ent.blueprintId) ??
+    ent.creatureSource ??
+    `;; ${ent.name} (:${ent.blueprintId})\n`
+  ).trimStart();
+  wildBaseSources.set(ent.blueprintId, resolved);
+  return resolved;
+}
+
+function currentSavedWildSource(ent: Entity): string {
+  return wildEditedSources.get(ent.blueprintId) ?? baseWildSourceFor(ent);
+}
+
+function hasAnyWildChange(ent: Entity): boolean {
+  const def = baseWildSourceFor(ent);
+  const draft = wildDraftSources.get(ent.blueprintId);
+  return wildEditedSources.has(ent.blueprintId) || (draft !== undefined && draft !== def);
+}
+
+function inspectWildCreature(ent: Entity): void {
+  if (ent.id === world.playerId) return;
+  audio.unlock();
+  if (heroPickerOpen) toggleHeroPicker(false);
+  baseWildSourceFor(ent);
+  const switchingEntity = inspectedWildEntityId !== ent.id;
+  if (editorOpen && editorTarget === 'wild' && switchingEntity) {
+    saveActiveDraft();
+  }
+  inspectedWildEntityId = ent.id;
+  if (editorOpen && editorTarget === 'wild') {
+    loadEditorForCurrentTarget({ resetScroll: true });
+  } else {
+    openEditor('wild', { focusEditor: false, skipSaveDraft: editorTarget === 'wild' });
+  }
+}
+
+function saveInspectedWildToRoster(): void {
+  const ent = activeWildEntity();
+  if (!ent) return;
+  if (findAnyRosterEntry(ent.blueprintId)) {
+    showToast(`${ent.name} is already in your playable roster!`);
+    updateSidebarChrome();
+    return;
+  }
+  if (editorOpen && editorTarget === 'wild') {
+    const buf = editor.getValue();
+    if (buf !== currentSavedWildSource(ent)) {
+      cancelLiveDebounce();
+      evaluateCurrentBuffer(buf, 'manual');
+    }
+  }
+  const src = currentSavedWildSource(ent).trimStart();
+  const baseSrc = baseWildSourceFor(ent).trimStart();
+  const colorHex = extractPrimaryHexColor(src) ?? '#a855f7';
+  const entry = makeCustomRosterEntry(ent.blueprintId, baseSrc, colorHex);
+  customEntries.push(entry);
+  customIdSet.add(entry.id);
+  if (src !== baseSrc) {
+    editedSources.set(entry.id, src);
+    liveColors.set(entry.id, colorHex);
+  }
+  capturePortrait(entry, true);
+  saveCustomRoster();
+  if (heroPickerOpen) renderHeroPicker();
+  updateSidebarChrome();
+  setEditorStatus('ok', `Saved :${entry.id} to playable roster!`);
+  showToast(`★ Saved ${entry.name} to playable roster!`);
+}
+
 function isWorldOverview(): boolean {
   return screenMode === 'select' && editorOpen && editorTarget === 'world';
 }
@@ -639,7 +800,10 @@ function syncFightHeaderMeta(): void {
   p1HpFill.style.background = v1.color;
   p2NameEl.textContent = v2.name;
   p2HpFill.style.background = v2.color;
-  if (!aiVsAi) {
+  if (screenMode === 'explore') {
+    controlsHintEl.innerHTML =
+      `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>F</kbd> Talk/Rest &nbsp;•&nbsp; <kbd>I</kbd> Code &nbsp;•&nbsp; <kbd>Q/R</kbd> Cam`;
+  } else if (!aiVsAi) {
     controlsHintEl.innerHTML =
       `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Jump &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
   }
@@ -667,6 +831,13 @@ function saveActiveDraft(): void {
     else draftWorldSources.set(selectedWorld.id, text);
     return;
   }
+  if (editorTarget === 'wild') {
+    const wildEnt = activeWildEntity();
+    if (!wildEnt) return;
+    if (text === currentSavedWildSource(wildEnt)) wildDraftSources.delete(wildEnt.blueprintId);
+    else wildDraftSources.set(wildEnt.blueprintId, text);
+    return;
+  }
   const entry = activeEditedEntry();
   if (!entry) return;
   if (text === currentSavedSource(entry)) {
@@ -679,8 +850,10 @@ function saveActiveDraft(): void {
 function updateSidebarChrome(): void {
   const v1 = getLiveEntryView(p1Entry);
   const v2 = getLiveEntryView(p2Entry);
-  const p1Label = aiVsAi ? 'AI1' : '1P';
-  const p2Label = aiVsAi ? 'AI2' : '2P';
+  const inExplore = screenMode === 'explore';
+  const p1Label = isSpectating() ? 'AI1' : inExplore ? 'HERO' : '1P';
+  const p2Label = isSpectating() ? 'AI2' : '2P';
+  const wildEnt = inExplore ? activeWildEntity() : null;
 
   tabP1Btn.className = 'ed-tab' + (editorTarget === 'p1' ? ' active-p1' : '');
   tabP1Btn.innerHTML =
@@ -688,12 +861,24 @@ function updateSidebarChrome(): void {
     `<span class="ed-tab-name">${escapeHtml(v1.name)}</span>` +
     (hasAnyChangeFor(p1Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
 
+  tabP2Btn.hidden = inExplore;
   tabP2Btn.className = 'ed-tab' + (editorTarget === 'p2' ? ' active-p2' : '');
   tabP2Btn.innerHTML =
     `<span class="ed-tab-chip p2">${p2Label}</span>` +
     `<span class="ed-tab-name">${escapeHtml(v2.name)}</span>` +
     (hasAnyChangeFor(p2Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
 
+  tabWildBtn.hidden = !wildEnt;
+  if (wildEnt) {
+    const bpName = world.blueprints.beings.get(wildEnt.blueprintId)?.name ?? wildEnt.name;
+    tabWildBtn.className = 'ed-tab' + (editorTarget === 'wild' ? ' active-wild' : '');
+    tabWildBtn.innerHTML =
+      `<span class="ed-tab-chip wild">WILD</span>` +
+      `<span class="ed-tab-name">${escapeHtml(bpName)}</span>` +
+      (hasAnyWildChange(wildEnt) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+  }
+
+  tabWorldBtn.hidden = inExplore;
   tabWorldBtn.className = 'ed-tab' + (editorTarget === 'world' ? ' active-world' : '');
   tabWorldBtn.innerHTML =
     `<span class="ed-tab-chip world">MAP</span>` +
@@ -701,11 +886,12 @@ function updateSidebarChrome(): void {
     (hasAnyWorldChange() ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
   renderMapSwitch();
 
-  tabConsoleBtn.hidden = screenMode !== 'fight';
+  tabConsoleBtn.hidden = screenMode === 'select';
   tabConsoleBtn.className = 'ed-tab' + (editorTarget === 'repl' ? ' active-repl' : '');
 
   const isRepl = editorTarget === 'repl';
   const isWorld = editorTarget === 'world';
+  const isWild = editorTarget === 'wild';
   liveToggleBtn.hidden = isRepl;
   liveToggleBtn.className = 'sm-btn' + (livePreviewEnabled ? ' on' : '');
   liveToggleBtn.innerHTML = `<span class="live-dot"></span><span>${livePreviewEnabled ? 'Live' : 'Manual'}</span>`;
@@ -714,13 +900,23 @@ function updateSidebarChrome(): void {
   previewViewBtn.className = 'sm-btn' + (editorFocusSolo ? '' : ' vs');
   previewViewBtn.textContent = editorFocusSolo ? 'View: Solo' : 'View: VS';
 
+  saveWildBtn.hidden = !(isWild && wildEnt && !findAnyRosterEntry(wildEnt.blueprintId));
+
   const entry = activeEditedEntry();
-  const changed = isWorld ? hasAnyWorldChange() : entry ? hasAnyChangeFor(entry) : false;
+  const changed = isWorld
+    ? hasAnyWorldChange()
+    : isWild
+      ? (wildEnt ? hasAnyWildChange(wildEnt) : false)
+      : entry
+        ? hasAnyChangeFor(entry)
+        : false;
   copyReadmeBtn.title = isWorld
     ? `Copy LLM-ready SCL 3D world guide targeting :${selectedWorld.id}`
-    : entry
-      ? `Copy LLM-ready SCL character guide targeting :${entry.id}`
-      : 'Copy LLM-ready SCL character authoring guide';
+    : isWild && wildEnt
+      ? `Copy LLM-ready SCL character guide targeting :${wildEnt.blueprintId}`
+      : entry
+        ? `Copy LLM-ready SCL character guide targeting :${entry.id}`
+        : 'Copy LLM-ready SCL character authoring guide';
   resetSclBtn.hidden = isRepl;
   resetSclBtn.disabled = !changed;
   resetSclBtn.className = 'sm-btn' + (changed ? ' modified' : '');
@@ -776,6 +972,34 @@ function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void 
         'ok',
         livePreviewEnabled
           ? `Live • ${selectedWorld.name} (${blocks} blocks)`
+          : 'Manual • press ⌘↵ to apply',
+      );
+    }
+    updateSidebarChrome();
+    return;
+  }
+
+  if (editorTarget === 'wild') {
+    const wildEnt = activeWildEntity();
+    if (!wildEnt) {
+      editorTarget = 'p1';
+      loadEditorForCurrentTarget(opts);
+      return;
+    }
+    const draft = wildDraftSources.get(wildEnt.blueprintId);
+    const saved = currentSavedWildSource(wildEnt);
+    const code = draft ?? saved;
+    editor.setValue(code, opts);
+    if (draft !== undefined && draft !== saved) {
+      evaluateCurrentBuffer(code, 'live');
+    } else if (wildEditedSources.has(wildEnt.blueprintId)) {
+      setEditorStatus('ok', `Live • ${wildEnt.name} (edited in world)`);
+    } else {
+      const disp = wildEnt.recruited ? 'ally' : wildEnt.disposition;
+      setEditorStatus(
+        'ok',
+        livePreviewEnabled
+          ? `Live • :${wildEnt.blueprintId} (${disp}) — edit to mutate live`
           : 'Manual • press ⌘↵ to apply',
       );
     }
@@ -882,6 +1106,24 @@ function handleEditorInput(code: string): void {
     }, 280);
     return;
   }
+  if (editorTarget === 'wild') {
+    const wildEnt = activeWildEntity();
+    if (!wildEnt) return;
+    if (code === currentSavedWildSource(wildEnt)) wildDraftSources.delete(wildEnt.blueprintId);
+    else wildDraftSources.set(wildEnt.blueprintId, code);
+    updateSidebarChrome();
+    if (!livePreviewEnabled) {
+      setEditorStatus('pending', 'Unsaved wild edits — press ⌘↵ to apply');
+      return;
+    }
+    setEditorStatus('pending', 'Typing… live creature mutation pending');
+    cancelLiveDebounce();
+    liveDebounceTimer = window.setTimeout(() => {
+      liveDebounceTimer = null;
+      evaluateCurrentBuffer(editor.getValue(), 'live');
+    }, LIVE_DEBOUNCE_MS);
+    return;
+  }
   const entry = activeEditedEntry();
   if (!entry) return;
 
@@ -957,6 +1199,52 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
     const cols = world.activeWorld?.colliders.length ?? 0;
     const verb = mode === 'live' ? 'Live' : 'Applied';
     setEditorStatus('ok', `${verb} • ${blocks} blocks, ${cols} solids • ${elapsedMs}ms`);
+    return;
+  }
+
+  if (editorTarget === 'wild') {
+    const wildEnt = activeWildEntity();
+    if (!wildEnt) return;
+    const res = world.evalScript(source, `${wildEnt.blueprintId}.scl`);
+    const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+    if (!res.ok) {
+      editor.setErrorLine(res.error.span?.line ?? null);
+      const loc = res.error.span ? `Line ${res.error.span.line}:${res.error.span.col}` : res.error.phase;
+      setEditorStatus(
+        'err',
+        `${loc} — keeping last valid creature`,
+        formatDiagnostic(res.error),
+        res.error.span,
+      );
+      return;
+    }
+    editor.setErrorLine(null);
+    const updatedBeings = collectUpdatedBeingIds();
+    const def = baseWildSourceFor(wildEnt);
+    if (source === def) wildEditedSources.delete(wildEnt.blueprintId);
+    else wildEditedSources.set(wildEnt.blueprintId, source);
+    wildDraftSources.delete(wildEnt.blueprintId);
+
+    const reloadIds = new Set<string>(updatedBeings);
+    reloadIds.add(wildEnt.blueprintId);
+    for (const id of reloadIds) {
+      world.hotReloadBlueprint(id);
+      if (findAnyRosterEntry(id)) dirtyPortraits.add(id);
+    }
+    wildEnt.editedInWorld = true;
+    wildEnt.creatureSource = source;
+    const existingCustom = findAnyRosterEntry(wildEnt.blueprintId);
+    if (existingCustom && isCustomFighter(existingCustom)) {
+      editedSources.set(existingCustom.id, source);
+      const col = extractPrimaryHexColor(source);
+      if (col) liveColors.set(existingCustom.id, col);
+      saveCustomRoster();
+    }
+    lastPartySig = '';
+    lastInteractKey = '';
+    updateSidebarChrome();
+    const verb = mode === 'live' ? 'Live' : 'Applied';
+    setEditorStatus('ok', `${verb} • mutated ${wildEnt.name} in ${elapsedMs}ms`);
     return;
   }
 
@@ -1092,6 +1380,28 @@ function resetCurrentFighter(): void {
     editor.setValue(def, { resetScroll: false });
     updateSidebarChrome();
     setEditorStatus('ok', `Restored default ${selectedWorld.name}`);
+    return;
+  }
+  if (editorTarget === 'wild') {
+    const wildEnt = activeWildEntity();
+    if (!wildEnt) return;
+    cancelLiveDebounce();
+    const def = baseWildSourceFor(wildEnt);
+    wildEditedSources.delete(wildEnt.blueprintId);
+    wildDraftSources.delete(wildEnt.blueprintId);
+    const res = world.evalScript(def, `${wildEnt.blueprintId}.scl`);
+    world.drainEvents();
+    if (res.ok) {
+      world.hotReloadBlueprint(wildEnt.blueprintId);
+      if (findAnyRosterEntry(wildEnt.blueprintId)) dirtyPortraits.add(wildEnt.blueprintId);
+    }
+    wildEnt.creatureSource = def;
+    editor.setErrorLine(null);
+    editor.setValue(def, { resetScroll: false });
+    lastPartySig = '';
+    lastInteractKey = '';
+    updateSidebarChrome();
+    setEditorStatus('ok', `Restored original ${wildEnt.name}`);
     return;
   }
   const entry = activeEditedEntry();
@@ -1371,9 +1681,253 @@ function spawnPreviewStage(): void {
   renderer.syncAndRender(world, [], SIM_DT);
 }
 
+function renderHeroPicker(): void {
+  heroPickerGridEl.innerHTML = '';
+  for (const entry of allRoster()) {
+    const view = getLiveEntryView(entry);
+    const url = capturePortrait(entry);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'hp-card' + (entry.id === p1Entry.id ? ' active' : '');
+    btn.style.background = `${view.color}33`;
+    btn.title = `${view.name} (${view.role})`;
+    btn.innerHTML = `
+      ${url ? `<img src="${url}" alt="${escapeHtml(view.name)}">` : ''}
+      <span>${escapeHtml(view.name)}</span>
+    `;
+    btn.addEventListener('click', () => {
+      swapExploreHero(entry);
+      toggleHeroPicker(false);
+    });
+    heroPickerGridEl.appendChild(btn);
+  }
+}
+
+function toggleHeroPicker(open?: boolean): void {
+  const next = open ?? !heroPickerOpen;
+  heroPickerOpen = next && screenMode === 'explore';
+  heroPickerEl.hidden = !heroPickerOpen;
+  heroPickBtn.classList.toggle('active', heroPickerOpen);
+  if (heroPickerOpen) {
+    renderHeroPicker();
+  }
+}
+
+function swapExploreHero(entry: RosterEntry): void {
+  if (screenMode !== 'explore') {
+    p1Entry = entry;
+    return;
+  }
+  audio.unlock();
+  if (editorOpen && editorTarget === 'p1') saveActiveDraft();
+  const prev = world.getPlayer();
+  const at: readonly [number, number, number] = prev
+    ? [prev.x, prev.y, prev.z]
+    : [0, sampleTerrainHeight(worldSeed, 0, 2.0), 2.0];
+  const yawDeg = prev ? (prev.yaw * 180) / Math.PI : 180;
+  const hpRatio = prev && prev.alive ? Math.max(0.25, prev.hp / Math.max(1, prev.maxHp)) : 1;
+  if (prev) world.entities.delete(prev.id);
+
+  p1Entry = entry;
+  const next = world.spawnBeing(entry.id, {
+    at,
+    yawDeg,
+    isPlayer: true,
+    faction: 'player',
+    tag: 'player',
+  });
+  next.hp = Math.min(next.maxHp, Math.max(1, Math.round(next.maxHp * hpRatio)));
+  fighter1Id = next.id;
+  exploreFallen = false;
+  victoryBannerEl.hidden = true;
+
+  if (dirtyPortraits.has(entry.id)) {
+    capturePortrait(entry, true);
+    dirtyPortraits.delete(entry.id);
+  } else {
+    capturePortrait(entry);
+  }
+  syncFightHeaderMeta();
+  if (editorOpen && editorTarget === 'p1') {
+    loadEditorForCurrentTarget({ resetScroll: true });
+  } else {
+    updateSidebarChrome();
+  }
+  showToast(`Switched explorer to ${getLiveEntryView(entry).name}!`, 2200);
+}
+
+function leaveExploreMode(): void {
+  if (openWorld) {
+    openWorld.detach(world);
+    openWorld = null;
+  }
+  renderer.clearOpenWorldVisuals();
+  exposeWindowGlobals();
+
+  if (!world.setActiveWorld(selectedWorld.id)) {
+    world.evalScript(currentSavedWorldSource(selectedWorld), `${selectedWorld.id}.scl`);
+    world.setActiveWorld(selectedWorld.id);
+  }
+  world.drainEvents();
+
+  exploreRadarEl.hidden = true;
+  partyListEl.hidden = true;
+  partyListEl.innerHTML = '';
+  interactPromptEl.hidden = true;
+  interactPromptEl.innerHTML = '';
+  heroPickerEl.hidden = true;
+  heroPickBtn.hidden = true;
+  heroPickBtn.classList.remove('active');
+  newSeedBtn.hidden = true;
+  discoveryToastEl.hidden = true;
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+
+  exploreModeBtn.hidden = false;
+  rematchBtn.hidden = false;
+  p2HudCardEl.hidden = false;
+  rosterBtn.textContent = 'Roster';
+  victoryRematchBtn.textContent = 'Rematch';
+  victoryRosterBtn.textContent = 'Change Fighters';
+
+  inspectedWildEntityId = null;
+  currentNearby = null;
+  lastInteractKey = '';
+  lastPartySig = '';
+  exploreFallen = false;
+  heroPickerOpen = false;
+  if (editorTarget === 'wild') {
+    editorTarget = 'p1';
+  }
+}
+
+function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): void {
+  if (newSeed !== undefined) {
+    worldSeed = newSeed | 0;
+  }
+  if (editorOpen) saveActiveDraft();
+  clearQueuedInputs();
+  if (document.activeElement instanceof HTMLElement && !editor.hasFocus()) {
+    document.activeElement.blur();
+  }
+  if (openWorld) {
+    openWorld.detach(world);
+    openWorld = null;
+  }
+  renderer.clearOpenWorldVisuals();
+
+  screenMode = 'explore';
+  matchEnded = false;
+  exploreFallen = false;
+  heroPickerOpen = false;
+  hoveredEntry = null;
+  inspectedWildEntityId = null;
+  currentNearby = null;
+  lastInteractKey = '';
+  lastPartySig = '';
+
+  selectTopEl.hidden = true;
+  previewOrbitHintEl.hidden = true;
+  vsBadgeEl.hidden = true;
+  selectDeckEl.hidden = true;
+  victoryBannerEl.hidden = true;
+  heroPickerEl.hidden = true;
+  heroPickBtn.classList.remove('active');
+  interactPromptEl.hidden = true;
+  interactPromptEl.innerHTML = '';
+  overlayEl.innerHTML = '';
+
+  hudTopEl.hidden = false;
+  hudBottomEl.hidden = false;
+  exploreModeBtn.hidden = true;
+  rosterBtn.textContent = 'Arena';
+  heroPickBtn.hidden = false;
+  newSeedBtn.hidden = false;
+  rematchBtn.hidden = true;
+  p2HudCardEl.hidden = true;
+  p1MiniCdsEl.hidden = true;
+  exploreRadarEl.hidden = false;
+  partyListEl.hidden = false;
+  partyListEl.innerHTML = '';
+  victoryRematchBtn.textContent = 'Respawn at Camp';
+  victoryRosterBtn.textContent = 'Arena Mode';
+
+  if (dirtyPortraits.has(p1Entry.id)) {
+    capturePortrait(p1Entry, true);
+    dirtyPortraits.delete(p1Entry.id);
+  }
+  const p1Url = capturePortrait(p1Entry);
+  if (p1Url) p1HudAvatarEl.src = p1Url;
+
+  world.entities.clear();
+  world.projectiles.clear();
+  world.playerId = null;
+  world.hitstopTicks = 0;
+  world.drainEvents();
+  renderer.clearVfx();
+
+  openWorld = new OpenWorldManager(worldSeed);
+  openWorld.attach(world);
+  exposeWindowGlobals();
+
+  const startY = sampleTerrainHeight(worldSeed, 0, 2.0);
+  const player = world.spawnBeing(p1Entry.id, {
+    at: [0, startY, 2.0],
+    yawDeg: 180,
+    isPlayer: true,
+    faction: 'player',
+    tag: 'player',
+  });
+  fighter1Id = player.id;
+  fighter2Id = null;
+
+  // Populate initial 5x5 wilderness & starter crossroads encounters synchronously for crisp frame 1
+  openWorld.update(world, player.x, player.z, {
+    maxSpawns: 12,
+    rosterSourceLookup,
+  });
+  renderer.syncOpenWorld(openWorld, 25);
+
+  renderer.previewMode = false;
+  renderer.worldOverviewMode = false;
+  renderer.previewFocusEntityId = null;
+  renderer.cameraYaw = 0.22;
+  renderer.cameraPitch = 0.50;
+  renderer.cameraDist = 16.5;
+  renderer.snapCameraToPlayer(world);
+
+  if (editorTarget === 'p2' || editorTarget === 'world' || editorTarget === 'wild') {
+    editorTarget = 'p1';
+  }
+  syncFightHeaderMeta();
+  updateSidebarChrome();
+  if (editorOpen) {
+    loadEditorForCurrentTarget({ resetScroll: false });
+  }
+  if (opts.announceSeed) {
+    showToast(`🌲 New wilderness seed #${worldSeed >>> 0}`, 2800);
+  }
+}
+
+function triggerExploreInteract(target?: NearbyInteraction | null): void {
+  if (screenMode !== 'explore' || !openWorld) return;
+  const t = target ?? currentNearby ?? openWorld.findNearestInteractable(world);
+  if (!t) return;
+  audio.unlock();
+  const msg = openWorld.interact(world, t);
+  if (msg) {
+    showToast(msg, 3400);
+  }
+  lastInteractKey = '';
+  lastPartySig = '';
+}
+
 function enterSelectScreen(): void {
   if (editorOpen) saveActiveDraft();
   clearQueuedInputs();
+  leaveExploreMode();
   screenMode = 'select';
   matchEnded = false;
   hoveredEntry = null;
@@ -1384,7 +1938,7 @@ function enterSelectScreen(): void {
   victoryBannerEl.hidden = true;
   overlayEl.innerHTML = '';
 
-  if (editorTarget === 'repl') {
+  if (editorTarget === 'repl' || editorTarget === 'wild') {
     editorTarget = activeSlot === 1 ? 'p1' : 'p2';
   }
   updateSidebarChrome();
@@ -1401,6 +1955,7 @@ function startMatch(): void {
   audio.unlock();
   if (editorOpen) saveActiveDraft();
   clearQueuedInputs();
+  leaveExploreMode();
   if (document.activeElement instanceof HTMLElement && !editor.hasFocus()) {
     document.activeElement.blur();
   }
@@ -1522,9 +2077,44 @@ selectEditBtn.addEventListener('click', () => {
   else openEditor(activeSlot === 1 ? 'p1' : 'p2', { focusEditor: true });
 });
 
+backExploreBtn.addEventListener('click', () => {
+  audio.unlock();
+  startExplore();
+});
+exploreModeBtn.addEventListener('click', () => {
+  audio.unlock();
+  startExplore();
+});
+heroPickBtn.addEventListener('click', () => {
+  audio.unlock();
+  toggleHeroPicker();
+});
+heroPickerCloseBtn.addEventListener('click', () => toggleHeroPicker(false));
+newSeedBtn.addEventListener('click', () => {
+  audio.unlock();
+  const nextSeed = ((Math.random() * 0x7fffffff) | 0) ^ ((worldSeed + 1013904223) | 0);
+  startExplore(nextSeed, { announceSeed: true });
+});
+
 rosterBtn.addEventListener('click', () => enterSelectScreen());
 rematchBtn.addEventListener('click', () => startMatch());
-victoryRematchBtn.addEventListener('click', () => startMatch());
+victoryRematchBtn.addEventListener('click', () => {
+  if (screenMode === 'explore' && openWorld) {
+    audio.unlock();
+    openWorld.respawnPlayer(world);
+    exploreFallen = false;
+    victoryBannerEl.hidden = true;
+    const p = world.getPlayer();
+    if (p) {
+      openWorld.update(world, p.x, p.z, { maxSpawns: 6, rosterSourceLookup });
+      renderer.syncOpenWorld(openWorld, 16);
+      renderer.snapCameraToPlayer(world);
+    }
+    showToast('Restored at your last camp checkpoint!', 2600);
+    return;
+  }
+  startMatch();
+});
 victoryRosterBtn.addEventListener('click', () => enterSelectScreen());
 
 muteBtn.addEventListener('click', () => {
@@ -1539,9 +2129,14 @@ consoleToggleBtn.addEventListener('click', () => {
 
 tabP1Btn.addEventListener('click', () => switchEditorTarget('p1'));
 tabP2Btn.addEventListener('click', () => switchEditorTarget('p2'));
+tabWildBtn.addEventListener('click', () => switchEditorTarget('wild'));
 tabWorldBtn.addEventListener('click', () => switchEditorTarget('world'));
 tabConsoleBtn.addEventListener('click', () => switchEditorTarget('repl'));
 sidebarCloseBtn.addEventListener('click', () => closeEditor());
+saveWildBtn.addEventListener('click', () => {
+  audio.unlock();
+  saveInspectedWildToRoster();
+});
 
 liveToggleBtn.addEventListener('click', () => {
   livePreviewEnabled = !livePreviewEnabled;
@@ -1593,13 +2188,22 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
 copyReadmeBtn.addEventListener('click', () => {
   const isWorld = editorTarget === 'world';
+  const wildEnt = editorTarget === 'wild' ? activeWildEntity() : null;
   const entry = activeEditedEntry();
   const markdown = isWorld
     ? buildWorldReadme({ targetId: selectedWorld.id, targetName: selectedWorld.name })
-    : entry
-      ? buildFighterReadme({ targetId: entry.id, targetName: getLiveEntryView(entry).name })
-      : buildFighterReadme();
-  const targetLabel = isWorld ? `:${selectedWorld.id}` : entry ? `:${entry.id}` : 'SCL character';
+    : wildEnt
+      ? buildFighterReadme({ targetId: wildEnt.blueprintId, targetName: wildEnt.name })
+      : entry
+        ? buildFighterReadme({ targetId: entry.id, targetName: getLiveEntryView(entry).name })
+        : buildFighterReadme();
+  const targetLabel = isWorld
+    ? `:${selectedWorld.id}`
+    : wildEnt
+      ? `:${wildEnt.blueprintId}`
+      : entry
+        ? `:${entry.id}`
+        : 'SCL character';
   const kb = (markdown.length / 1024).toFixed(1);
 
   void copyTextToClipboard(markdown).then((ok) => {
@@ -1663,13 +2267,37 @@ function isTyping(): boolean {
 window.addEventListener('keydown', (e) => {
   if (isTyping()) return;
   audio.unlock();
+  if (e.code === 'Escape' && heroPickerOpen) {
+    e.preventDefault();
+    toggleHeroPicker(false);
+    return;
+  }
   if (screenMode === 'select' && e.code === 'Enter') {
     e.preventDefault();
     startMatch();
     return;
   }
-  if (screenMode !== 'fight') return;
+  if (!isPlayableMode()) return;
   if (!e.repeat) {
+    if (screenMode === 'explore' && openWorld) {
+      if (e.code === 'KeyF') {
+        e.preventDefault();
+        triggerExploreInteract();
+        return;
+      }
+      if (e.code === 'KeyI') {
+        e.preventDefault();
+        const target =
+          (currentNearby?.kind === 'creature' ? currentNearby.entity : null) ??
+          openWorld.findNearestInspectableCreature(world);
+        if (target) {
+          inspectWildCreature(target);
+        } else {
+          showToast('Walk closer to a wild creature to inspect its SCL code!', 2200);
+        }
+        return;
+      }
+    }
     if (e.code === 'Space') { e.preventDefault(); queuedJump = true; }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyL') queuedDash = true;
     if (e.code === 'KeyJ') queuedPrimary = true;
@@ -1692,11 +2320,13 @@ viewportEl.addEventListener('mousedown', (e) => {
     viewportEl.classList.add('orbiting');
     return;
   }
-  if (screenMode !== 'fight') return;
+  if (!isPlayableMode()) return;
+  if (heroPickerOpen) toggleHeroPicker(false);
   audio.unlock();
-  if (e.button === 0 && !e.altKey && !aiVsAi) {
+  const spectating = isSpectating();
+  if (e.button === 0 && !e.altKey && !spectating) {
     queuedPrimary = true;
-  } else if (e.button === 2 && !aiVsAi) {
+  } else if (e.button === 2 && !spectating) {
     queuedSecondary = true;
   } else {
     draggingCam = true;
@@ -1753,7 +2383,7 @@ viewportEl.addEventListener('wheel', (e) => {
     renderer.previewOrbitDist = Math.max(3.2, Math.min(15, renderer.previewOrbitDist + e.deltaY * 0.008));
     return;
   }
-  if (screenMode !== 'fight') return;
+  if (!isPlayableMode()) return;
   renderer.cameraDist = Math.max(6.5, Math.min(36, renderer.cameraDist + e.deltaY * 0.014));
 }, { passive: true });
 
@@ -1765,7 +2395,7 @@ function updateCombatCameraTurn(dt: number): void {
 }
 
 function consumePlayerInputForTick(): PlayerInput {
-  if (aiVsAi) {
+  if (isSpectating()) {
     queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
     return EMPTY_PLAYER_INPUT;
   }
@@ -1860,7 +2490,7 @@ function resolveAbilityBindings(ent: Entity): { id: string; key: string; action:
 }
 
 function triggerSlotAction(action: AbilitySlotAction): void {
-  if (screenMode !== 'fight' || aiVsAi) return;
+  if (!isPlayableMode() || isSpectating()) return;
   audio.unlock();
   if (action === 'primary') queuedPrimary = true;
   else if (action === 'secondary') queuedSecondary = true;
@@ -1869,7 +2499,7 @@ function triggerSlotAction(action: AbilitySlotAction): void {
 }
 
 function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): void {
-  if (aiVsAi || !ent) {
+  if (isSpectating() || !ent) {
     abilityBarEl.hidden = true;
     return;
   }
@@ -1971,7 +2601,7 @@ function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): v
 }
 
 function updateMiniCooldownChips(container: HTMLElement, ent: Entity | undefined): void {
-  if (!aiVsAi || !ent) {
+  if (!isSpectating() || !ent) {
     container.hidden = true;
     return;
   }
@@ -2060,17 +2690,135 @@ function updateFighterHud(
   }
 }
 
-function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
-  const f1 = fighter1Id !== null ? world.entities.get(fighter1Id) : undefined;
-  const f2 = fighter2Id !== null ? world.entities.get(fighter2Id) : undefined;
+function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
+  if (!openWorld) return;
+  const player = world.getPlayer();
+  if (!player) return;
 
-  updateFighterHud(f1, p1HpFill, p1PoiseFill, p1BadgeEl, aiVsAi ? 'AI 1' : 'YOU');
-  updateFighterHud(f2, p2HpFill, p2PoiseFill, p2BadgeEl, 'AI 2');
+  minimap.render(world, openWorld);
+
+  const pal = BIOME_PALETTES[currentBiomeId];
+  radarBiomeDotEl.style.background = pal.badgeColor;
+  radarBiomeNameEl.textContent = pal.name;
+  radarMetaEl.textContent = `${Math.round(player.x)}, ${Math.round(-player.z)} • ★ ${openWorld.discoveredPois.size}`;
+
+  // Party companion chips (rebuilt only when party list or HP changes)
+  const party = openWorld.getParty(world);
+  const sig = party.map((m) => `${m.id}:${m.name}:${Math.round(m.hp)}/${m.maxHp}`).join('|');
+  if (sig !== lastPartySig) {
+    lastPartySig = sig;
+    partyListEl.innerHTML = '';
+    for (const mate of party) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'party-chip';
+      chip.title = `Inspect ${mate.name}'s SCL code`;
+      const pct = Math.max(0, Math.min(100, (mate.hp / Math.max(1, mate.maxHp)) * 100));
+      chip.innerHTML =
+        `<span class="party-chip-dot"></span>` +
+        `<span>${escapeHtml(mate.name)}</span>` +
+        `<span class="party-chip-bar"><span class="party-chip-fill" style="width:${pct.toFixed(0)}%"></span></span>`;
+      chip.addEventListener('click', () => inspectWildCreature(mate));
+      partyListEl.appendChild(chip);
+    }
+  }
+
+  // Contextual [F] / [I] interaction pill (cached by key so clicks never drop mid-frame!)
+  currentNearby = openWorld.findNearestInteractable(world);
+  const key = !currentNearby
+    ? ''
+    : currentNearby.kind === 'poi' && currentNearby.poi
+      ? `poi:${currentNearby.poi.id}:${currentNearby.poi.canHeal}`
+      : currentNearby.entity
+        ? `ent:${currentNearby.entity.id}:${currentNearby.entity.name}:${currentNearby.entity.recruited}:${currentNearby.entity.disposition}:${currentNearby.entity.provoked}`
+        : '';
+
+  if (key !== lastInteractKey) {
+    lastInteractKey = key;
+    if (!currentNearby) {
+      interactPromptEl.hidden = true;
+      interactPromptEl.innerHTML = '';
+    } else if (currentNearby.kind === 'poi' && currentNearby.poi) {
+      const poi = currentNearby.poi;
+      interactPromptEl.hidden = false;
+      interactPromptEl.innerHTML =
+        `<span class="ip-badge poi">${escapeHtml(poi.kind)}</span>` +
+        `<span class="ip-name">${escapeHtml(poi.name)}</span>` +
+        `<button type="button" class="ip-btn primary poi" data-ip-act="poi">[F] ${poi.canHeal ? 'Rest & Save' : 'Read'}</button>`;
+      interactPromptEl.querySelector('[data-ip-act="poi"]')?.addEventListener('click', () => {
+        triggerExploreInteract(currentNearby);
+      });
+    } else if (currentNearby.entity) {
+      const ent = currentNearby.entity;
+      const isHostile = ent.faction === 'enemy' || (ent.faction === 'neutral' && ent.provoked);
+      const badgeCls = ent.recruited ? 'ally' : isHostile ? 'enemy' : ent.disposition;
+      const badgeText = ent.recruited ? 'Ally' : isHostile ? 'Enemy' : ent.disposition;
+      const talkBtn =
+        ent.disposition === 'friendly'
+          ? `<button type="button" class="ip-btn primary" data-ip-act="talk">[F] ${ent.recruited ? 'Dismiss' : 'Befriend'}</button>`
+          : !isHostile
+            ? `<button type="button" class="ip-btn" data-ip-act="talk">[F] Greet</button>`
+            : '';
+      interactPromptEl.hidden = false;
+      interactPromptEl.innerHTML =
+        `<span class="ip-badge ${badgeCls}">${badgeText}</span>` +
+        `<span class="ip-name">${escapeHtml(ent.name)}</span>` +
+        talkBtn +
+        `<button type="button" class="ip-btn inspect" data-ip-act="inspect">[I] Code</button>`;
+      interactPromptEl.querySelector('[data-ip-act="talk"]')?.addEventListener('click', () => {
+        triggerExploreInteract(currentNearby);
+      });
+      interactPromptEl.querySelector('[data-ip-act="inspect"]')?.addEventListener('click', () => {
+        inspectWildCreature(ent);
+      });
+    }
+  }
+
+  // If the inspected wild creature despawned or vanished, fall back gracefully to HERO tab
+  if (inspectedWildEntityId !== null && !world.entities.has(inspectedWildEntityId)) {
+    inspectedWildEntityId = null;
+    if (editorOpen && editorTarget === 'wild') {
+      editorTarget = 'p1';
+      loadEditorForCurrentTarget({ resetScroll: true });
+    } else {
+      updateSidebarChrome();
+    }
+  }
+
+  // Fallen player checkpoint respawn banner
+  if (!exploreFallen && !player.alive) {
+    exploreFallen = true;
+    victoryBannerEl.hidden = false;
+    const url = portraitUrls.get(p1Entry.id);
+    if (url) {
+      victoryAvatarEl.src = url;
+      victoryAvatarEl.hidden = false;
+    } else {
+      victoryAvatarEl.hidden = true;
+    }
+    victorySubEl.textContent = 'WILDERNESS KNOCKOUT';
+    victoryTitleEl.textContent = 'Fallen on the Trail';
+    victoryRematchBtn.textContent = 'Respawn at Camp';
+    victoryRosterBtn.textContent = 'Arena Mode';
+  }
+}
+
+function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
+  const inExplore = screenMode === 'explore';
+  const f1 = inExplore ? (world.getPlayer() ?? undefined) : fighter1Id !== null ? world.entities.get(fighter1Id) : undefined;
+  const f2 = !inExplore && fighter2Id !== null ? world.entities.get(fighter2Id) : undefined;
+
+  updateFighterHud(f1, p1HpFill, p1PoiseFill, p1BadgeEl, isSpectating() ? 'AI 1' : 'YOU');
+  if (!inExplore) {
+    updateFighterHud(f2, p2HpFill, p2PoiseFill, p2BadgeEl, 'AI 2');
+  }
   updatePlayerAbilityBar(f1, getLiveEntryView(p1Entry).color);
   updateMiniCooldownChips(p1MiniCdsEl, f1);
-  updateMiniCooldownChips(p2MiniCdsEl, f2);
+  if (!inExplore) {
+    updateMiniCooldownChips(p2MiniCdsEl, f2);
+  }
 
-  if (!matchEnded && f1 && f2 && (!f1.alive || !f2.alive)) {
+  if (!inExplore && !matchEnded && f1 && f2 && (!f1.alive || !f2.alive)) {
     matchEnded = true;
     victoryBannerEl.hidden = false;
     if (!f1.alive && !f2.alive) {
@@ -2092,6 +2840,33 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
 
   overlayEl.innerHTML = '';
   for (const item of overlays) {
+    if (inExplore && item.kind === 'health' && item.entityId !== undefined) {
+      if (item.entityId === world.playerId) continue;
+      const ent = world.entities.get(item.entityId);
+      if (!ent || !ent.alive) continue;
+      const isHostile = item.disposition === 'enemy' || (item.disposition === 'neutral' && item.provoked);
+      const cls = item.recruited ? 'ally' : isHostile ? 'enemy' : (item.disposition ?? 'neutral');
+      const tag = document.createElement('div');
+      tag.className = 'wild-tag' + (item.isBoss ? ' boss' : '');
+      tag.title = `Click to inspect ${ent.name}'s SCL code`;
+      const star = item.recruited ? '★ ' : item.isBoss ? '☠ ' : '';
+      const showHp = isHostile || item.recruited || (item.hpRatio ?? 1) < 0.99;
+      tag.innerHTML =
+        `<div class="wild-tag-pill"><span class="wild-dot ${cls}"></span><span>${star}${escapeHtml(item.name ?? ent.name)}</span></div>` +
+        (showHp
+          ? `<div class="wild-hp"><div class="wild-hp-fill ${cls}" style="width:${Math.max(0, (item.hpRatio ?? 1) * 100).toFixed(1)}%"></div></div>`
+          : '');
+      tag.addEventListener('mousedown', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        inspectWildCreature(ent);
+      });
+      tag.style.left = `${item.x}px`;
+      tag.style.top = `${item.y}px`;
+      overlayEl.appendChild(tag);
+      continue;
+    }
+
     if (item.kind === 'health' && (item.name === f1?.name || item.name === f2?.name) && world.entities.size <= 2) {
       continue;
     }
@@ -2114,9 +2889,10 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
     overlayEl.appendChild(el);
   }
 
-  statusEl.textContent =
-    `${renderer.backendLabel()} • ${world.entities.size} beings • ` +
-    `${world.projectiles.size} proj • tick ${world.tick}`;
+  statusEl.textContent = inExplore && openWorld
+    ? `${renderer.backendLabel()} • ${openWorld.loadedChunks.size} chunks • ${world.entities.size} beings • seed ${worldSeed >>> 0}`
+    : `${renderer.backendLabel()} • ${world.entities.size} beings • ` +
+      `${world.projectiles.size} proj • tick ${world.tick}`;
 }
 
 // ── Main Loop ────────────────────────────────────────────────────────────
@@ -2167,7 +2943,27 @@ function frame(now: number): void {
     }
   }
 
+  let exploreBiome: keyof typeof BIOME_PALETTES | null = null;
+  if (screenMode === 'explore' && openWorld) {
+    const player = world.getPlayer();
+    if (player) {
+      const upd = openWorld.update(world, player.x, player.z, {
+        maxSpawns: 1,
+        rosterSourceLookup,
+      });
+      exploreBiome = upd.currentBiome;
+      if (upd.newlyDiscovered.length > 0) {
+        const poi = upd.newlyDiscovered[0];
+        showToast(`★ Discovered: ${poi.name}`, 3200);
+      }
+      renderer.syncOpenWorld(openWorld, 3);
+    }
+  }
+
   const overlays = renderer.syncAndRender(world, events, dt);
+  if (exploreBiome) {
+    updateExploreHud(exploreBiome);
+  }
   updateCombatHud(overlays);
 }
 
@@ -2186,17 +2982,30 @@ async function boot(): Promise<void> {
     const events = world.drainEvents();
     const overlays = renderer.syncAndRender(world, events, SIM_DT);
     updateCombatHud(overlays);
-  } else {
-    // Render all 8 crisp 3D cel-shaded avatar portraits into cache (also pre-warms meshes for instant stage swaps!)
+  } else if (startInArena) {
     generateAllPortraitsNow();
     enterSelectScreen();
     if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'world') {
       openEditor(paramEdit);
     }
+  } else {
+    // Pre-warm cel-shaded avatar portraits & roster meshes for instant Hero swaps and rare wild encounters
+    generateAllPortraitsNow();
+    startExplore();
+    if (paramEdit === 'p1' || paramEdit === 'repl') {
+      openEditor(paramEdit);
+    }
+    const player = world.getPlayer();
+    const overlays = renderer.syncAndRender(world, [], SIM_DT);
+    if (openWorld && player) {
+      const upd = openWorld.update(world, player.x, player.z, { maxSpawns: 0, rosterSourceLookup });
+      updateExploreHud(upd.currentBiome);
+    }
+    updateCombatHud(overlays);
   }
 
-  (window as unknown as { __SCL_READY__?: boolean; __SCL_WORLD__?: GameWorld }).__SCL_READY__ = true;
-  (window as unknown as { __SCL_WORLD__?: GameWorld }).__SCL_WORLD__ = world;
+  exposeWindowGlobals();
+  (window as unknown as { __SCL_READY__?: boolean }).__SCL_READY__ = true;
 
   lastNow = performance.now();
   if (!(startInFight && simTicksParam > 0)) {

@@ -304,8 +304,10 @@
 
     /* Street Fighter 9x2+ Arcade Avatar Tile Grid */
     #roster-grid {
-      display: grid; grid-template-columns: repeat(9, 1fr); gap: 6px;
-      max-height: 220px; overflow-y: auto;
+      display: grid; grid-template-columns: repeat(9, 1fr);
+      grid-auto-rows: 80px; align-content: start;
+      gap: 6px;
+      max-height: 178px; overflow-y: auto;
       padding: 4px; margin: -4px;
     }
     @media (max-width: 980px) {
@@ -313,7 +315,7 @@
     }
     .roster-tile {
       position: relative;
-      aspect-ratio: 1 / 0.70;
+      width: 100%; height: 100%;
       border: 2.5px solid var(--ink);
       border-radius: 10px;
       overflow: hidden;
@@ -407,7 +409,7 @@
     }
     .roster-add-tile {
       position: relative;
-      aspect-ratio: 1 / 0.70;
+      width: 100%; height: 100%;
       border: 2.5px dashed #64748b;
       border-radius: 10px;
       background: #f0fdfa;
@@ -1004,6 +1006,200 @@
     #console-out.warn { background: #fffbeb; color: #92400e; }
     #console-out.err { background: #fff1f2; color: #b91c1c; cursor: pointer; }
     #console-out.err:hover { background: #ffe4e6; }
+
+    /* ── Infinite Open-World Explore HUD ─────────────────────────────── */
+    .hud-left-col {
+      display: flex; flex-direction: column; gap: 6px; min-width: 0;
+    }
+    #party-list {
+      display: flex; flex-wrap: wrap; gap: 5px;
+    }
+    .party-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: rgba(255, 255, 255, 0.94);
+      border: 2px solid var(--ink); border-radius: 10px;
+      padding: 3px 7px 3px 4px;
+      box-shadow: 0 2.5px 0 rgba(30, 36, 51, 0.16);
+      cursor: pointer; font-size: 10px; font-weight: 800; color: var(--ink);
+    }
+    .party-chip:hover { background: #ecfeff; }
+    .party-chip-dot {
+      width: 9px; height: 9px; border-radius: 999px;
+      background: #06b6d4; border: 1.5px solid var(--ink); flex-shrink: 0;
+    }
+    .party-chip-bar {
+      width: 36px; height: 5px; border-radius: 999px;
+      background: #e2e8f0; border: 1px solid var(--ink); overflow: hidden;
+    }
+    .party-chip-fill { display: block; height: 100%; background: #10b981; }
+
+    #explore-radar {
+      justify-self: end;
+      display: flex; flex-direction: column; align-items: center; gap: 5px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 3px solid var(--ink); border-radius: 14px;
+      padding: 6px;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+    #explore-radar[hidden] { display: none; }
+    #minimap-canvas {
+      display: block; width: 108px; height: 108px;
+      border-radius: 9px; border: 2px solid var(--ink);
+      background: #a3d977;
+    }
+    .radar-biome {
+      display: inline-flex; align-items: center; gap: 4px;
+      font: 900 9.5px/1 ui-sans-serif, system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--ink); white-space: nowrap;
+    }
+    .radar-biome-dot {
+      width: 7px; height: 7px; border-radius: 999px;
+      border: 1.5px solid var(--ink); flex-shrink: 0;
+    }
+    .radar-meta {
+      font: 700 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--muted); white-space: nowrap;
+    }
+
+    #interact-prompt {
+      position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%);
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 2.5px solid var(--ink); border-radius: 999px;
+      padding: 5px 10px 5px 12px;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.22);
+      z-index: 7; white-space: nowrap;
+    }
+    #interact-prompt[hidden] { display: none; }
+    .ip-badge {
+      font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 2.5px 6px; border-radius: 999px;
+      border: 1.5px solid var(--ink); text-transform: uppercase; color: #fff;
+    }
+    .ip-badge.friendly { background: #16a34a; }
+    .ip-badge.ally { background: #0891b2; }
+    .ip-badge.neutral { background: #d97706; }
+    .ip-badge.enemy { background: #dc2626; }
+    .ip-badge.poi { background: #3f6e7a; }
+    .ip-name {
+      font: 900 12px/1 ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink);
+    }
+    .ip-btn {
+      font: 900 10.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 4px 9px; border-radius: 999px;
+      border: 2px solid var(--ink); cursor: pointer;
+      background: #f1f5f9; color: var(--ink);
+    }
+    .ip-btn.primary { background: #16a34a; color: #fff; }
+    .ip-btn.primary.poi { background: #0891b2; color: #fff; }
+    .ip-btn.inspect { background: #eef2ff; color: #3730a3; }
+    .ip-btn:hover { filter: brightness(0.95); }
+
+    #discovery-toast {
+      position: absolute; top: 62px; left: 50%; transform: translateX(-50%);
+      background: rgba(24, 30, 46, 0.94); color: #fff;
+      border: 2.5px solid #fbbf24; border-radius: 999px;
+      padding: 6px 16px;
+      font: 900 12px/1.1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.02em;
+      box-shadow: 0 5px 0 rgba(0, 0, 0, 0.25);
+      pointer-events: none; z-index: 9;
+      white-space: nowrap;
+      transition: opacity 0.25s;
+    }
+    #discovery-toast[hidden] { display: none; }
+
+    /* Compact floating Hero Switcher drawer inside Explore mode */
+    #hero-picker {
+      position: absolute; top: 62px; left: 50%; transform: translateX(-50%);
+      width: min(680px, calc(100% - 28px));
+      background: rgba(255, 255, 255, 0.98);
+      border: 3px solid var(--ink); border-radius: 16px;
+      padding: 10px 12px 12px;
+      box-shadow: 0 10px 0 rgba(30, 36, 51, 0.24);
+      z-index: 11;
+    }
+    #hero-picker[hidden] { display: none; }
+    .hp-head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 8px;
+      font: 900 12px/1 ui-sans-serif, system-ui, sans-serif;
+      text-transform: uppercase; letter-spacing: 0.05em;
+    }
+    .hp-close {
+      border: 2px solid var(--ink); border-radius: 7px;
+      background: #f1f5f9; color: var(--ink); cursor: pointer;
+      width: 24px; height: 24px; font-weight: 900;
+    }
+    #hero-picker-grid {
+      display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+      max-height: 260px; overflow-y: auto; padding: 2px;
+    }
+    .hp-card {
+      position: relative; aspect-ratio: 1 / 0.78;
+      border: 2px solid var(--ink); border-radius: 8px; overflow: hidden;
+      padding: 0; cursor: pointer; background: #eef2fa;
+    }
+    .hp-card.active {
+      border-color: var(--p1); box-shadow: 0 0 0 2.5px var(--p1);
+    }
+    .hp-card img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hp-card span {
+      position: absolute; left: 0; right: 0; bottom: 0;
+      background: rgba(24, 30, 46, 0.88); color: #fff;
+      font: 900 8px/1.15 ui-sans-serif, system-ui, sans-serif;
+      padding: 2px 3px; text-transform: uppercase;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    /* Wild creature SCL inspector tab & Save to Roster button */
+    .ed-tab.active-wild { border-color: #7c3aed; background: #f5f3ff; color: var(--ink); box-shadow: 0 2px 0 rgba(124, 58, 237, 0.25); }
+    .ed-tab-chip.wild { background: #7c3aed; }
+    #save-wild-btn { background: #f5f3ff; color: #5b21b6; border-color: #7c3aed; }
+    #save-wild-btn:hover { background: #ede9fe; }
+    #back-explore-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: #dcfce7; color: #14532d;
+      border: 3px solid var(--ink); border-radius: 999px;
+      padding: 6px 13px;
+      font: 900 12px/1 ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer; box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+    #back-explore-btn:hover { background: #bbf7d0; }
+
+    /* Interactive in-world disposition tags for open-world creatures */
+    .wild-tag {
+      position: absolute; transform: translate(-50%, -100%);
+      display: inline-flex; flex-direction: column; align-items: center; gap: 2px;
+      pointer-events: auto; cursor: pointer;
+    }
+    .wild-tag-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      background: rgba(255, 255, 255, 0.90);
+      border: 1.8px solid var(--ink); border-radius: 999px;
+      padding: 2px 7px 2px 5px;
+      font: 900 9.5px/1 ui-sans-serif, system-ui, sans-serif;
+      color: var(--ink); white-space: nowrap;
+      box-shadow: 0 2px 0 rgba(30, 36, 51, 0.16);
+    }
+    .wild-tag-pill:hover { background: #fff; border-color: #7c3aed; }
+    .wild-dot { width: 6.5px; height: 6.5px; border-radius: 999px; border: 1px solid var(--ink); }
+    .wild-dot.friendly { background: #22c55e; }
+    .wild-dot.ally { background: #06b6d4; }
+    .wild-dot.neutral { background: #f59e0b; }
+    .wild-dot.enemy { background: #ef4444; }
+    .wild-hp {
+      width: 52px; height: 5px; border-radius: 999px;
+      background: rgba(24, 30, 46, 0.72); border: 1px solid var(--ink); overflow: hidden;
+    }
+    .wild-hp-fill { height: 100%; background: #ef4444; }
+    .wild-hp-fill.ally { background: #06b6d4; }
+    .wild-hp-fill.friendly { background: #22c55e; }
+    .wild-hp-fill.neutral { background: #f59e0b; }
+    .wild-tag.boss .wild-tag-pill { background: #261529; color: #fde68a; border-color: #f59e0b; }
+    .wild-tag.boss .wild-hp { width: 72px; height: 6px; }
   </style>
 </head>
 <body>
@@ -1012,11 +1208,12 @@
       <div id="viewport"></div>
       <div id="overlays"></div>
 
-      <!-- ── Street Fighter Character Select ── -->
-      <div id="select-top">
+      <!-- ── Street Fighter Character Select (Arena Mode) ── -->
+      <div id="select-top" hidden>
+        <button id="back-explore-btn" type="button" title="Return to infinite open-world exploration">🌲 Explore</button>
         <div class="title-pill">
           <span>self-create</span>
-          <span class="title-sub">Player Select</span>
+          <span class="title-sub">Arena Select</span>
         </div>
         <div id="map-switch" class="map-switch" role="group" aria-label="Choose stage map"></div>
         <button id="select-edit-btn" type="button" title="Open live SCL fighter & map code editor">
@@ -1025,9 +1222,9 @@
         </button>
       </div>
       <div id="preview-orbit-hint" hidden>Drag to orbit &nbsp;•&nbsp; Scroll to zoom &nbsp;•&nbsp; Double-click to reset view</div>
-      <div id="vs-badge">VS</div>
+      <div id="vs-badge" hidden>VS</div>
 
-      <section id="select-deck">
+      <section id="select-deck" hidden>
         <div class="deck-top">
           <div id="slot-p1" class="slot-card active-p1"></div>
           <div class="deck-center">
@@ -1047,29 +1244,35 @@
         <div class="deck-tip">Left-click assigns active slot &nbsp;•&nbsp; Right-click assigns 2P directly &nbsp;•&nbsp; Hover portraits to preview stats &nbsp;•&nbsp; Click &lt;/&gt; Code to live-edit SCL &nbsp;•&nbsp; Press Enter to fight</div>
       </section>
 
-      <!-- ── Combat Arcade HUD ── -->
+      <!-- ── Combat & Explore HUD ── -->
       <div id="hud-top" hidden>
-        <div class="fighter-hud">
-          <div class="hud-avatar"><img id="p1-hud-avatar" alt=""></div>
-          <div class="fh-body">
-            <div class="fh-head">
-              <span id="p1-name" class="fh-title">Fighter 1</span>
-              <span id="p1-badge" class="fh-badge">YOU</span>
+        <div class="hud-left-col">
+          <div class="fighter-hud">
+            <div class="hud-avatar"><img id="p1-hud-avatar" alt=""></div>
+            <div class="fh-body">
+              <div class="fh-head">
+                <span id="p1-name" class="fh-title">Fighter 1</span>
+                <span id="p1-badge" class="fh-badge">YOU</span>
+              </div>
+              <div class="bar-track"><div id="p1-hp-fill" class="bar-fill"></div></div>
+              <div class="poise-track"><div id="p1-poise-fill" class="poise-fill"></div></div>
+              <div id="p1-mini-cds" class="mini-cds" hidden></div>
             </div>
-            <div class="bar-track"><div id="p1-hp-fill" class="bar-fill"></div></div>
-            <div class="poise-track"><div id="p1-poise-fill" class="poise-fill"></div></div>
-            <div id="p1-mini-cds" class="mini-cds" hidden></div>
           </div>
+          <div id="party-list" hidden></div>
         </div>
 
         <div class="pill">
-          <button id="roster-btn" class="tool-btn primary" type="button">Roster</button>
+          <button id="explore-mode-btn" class="tool-btn" type="button" hidden>Explore</button>
+          <button id="roster-btn" class="tool-btn primary" type="button">Arena</button>
+          <button id="hero-pick-btn" class="tool-btn" type="button" hidden title="Switch your playable character">Hero</button>
+          <button id="new-seed-btn" class="tool-btn" type="button" hidden title="Generate a brand-new infinite wilderness seed">New Seed</button>
           <button id="rematch-btn" class="tool-btn" type="button">Rematch</button>
           <button id="mute-btn" class="tool-btn" type="button">Sound: On</button>
           <button id="console-toggle-btn" class="tool-btn" type="button">SCL</button>
         </div>
 
-        <div class="fighter-hud p2-hud">
+        <div id="p2-hud-card" class="fighter-hud p2-hud">
           <div class="hud-avatar"><img id="p2-hud-avatar" alt=""></div>
           <div class="fh-body">
             <div class="fh-head">
@@ -1081,7 +1284,28 @@
             <div id="p2-mini-cds" class="mini-cds" hidden></div>
           </div>
         </div>
+
+        <div id="explore-radar" hidden>
+          <canvas id="minimap-canvas" width="108" height="108"></canvas>
+          <div class="radar-biome">
+            <span id="radar-biome-dot" class="radar-biome-dot"></span>
+            <span id="radar-biome-name">Flower Meadow</span>
+          </div>
+          <div id="radar-meta" class="radar-meta">0, 0 • ★ 0</div>
+        </div>
       </div>
+
+      <div id="discovery-toast" hidden></div>
+
+      <div id="hero-picker" hidden>
+        <div class="hp-head">
+          <span>Choose Your Explorer</span>
+          <button id="hero-picker-close" class="hp-close" type="button" aria-label="Close">×</button>
+        </div>
+        <div id="hero-picker-grid"></div>
+      </div>
+
+      <div id="interact-prompt" hidden></div>
 
       <div id="hud-bottom" hidden>
         <div id="status">Booting WebGPU...</div>
@@ -1106,6 +1330,7 @@
       <div id="sidebar-tabs">
         <button id="tab-p1" class="ed-tab" type="button"></button>
         <button id="tab-p2" class="ed-tab" type="button"></button>
+        <button id="tab-wild" class="ed-tab" type="button" hidden title="Live-edit this wild creature's procedural SCL code"></button>
         <button id="tab-world" class="ed-tab" type="button" title="Live-edit the 3D world SCL script"></button>
         <button id="tab-console" class="ed-tab" type="button" hidden>
           <span class="ed-tab-chip repl">SCL</span>
@@ -1120,6 +1345,7 @@
             <span>Live</span>
           </button>
           <button id="preview-view-btn" class="sm-btn" type="button" title="Toggle between solo turntable focus and side-by-side VS view">Solo</button>
+          <button id="save-wild-btn" class="sm-btn" type="button" hidden title="Save this procedural creature permanently to your playable roster">+ Roster</button>
         </div>
         <div class="tb-group">
           <button id="copy-readme-btn" class="sm-btn" type="button" title="Copy LLM-ready SCL authoring README">

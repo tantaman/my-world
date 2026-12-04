@@ -36,6 +36,7 @@ import type {
   CompiledBeing,
   CompiledProjectile,
   CompiledWorld,
+  WorldCollider,
 } from '../ir/index.ts';
 import { createAnimState, stepAnimation, triggerHitFlash, triggerSquash } from './anim.ts';
 import type { ActiveActionAnim, AnimState } from './anim.ts';
@@ -51,13 +52,33 @@ export interface ActiveAbilityState {
   invulnerable: boolean;
 }
 
+export type EntityFaction = 'player' | 'enemy' | 'neutral' | 'ally';
+export type EntityDisposition = 'friendly' | 'neutral' | 'enemy';
+
 export interface Entity {
   readonly id: number;
   blueprintId: string;
   blueprint: CompiledBeing;
   name: string;
   tags: Set<string>;
-  faction: 'player' | 'enemy' | 'neutral';
+  faction: EntityFaction;
+
+  // Open-world exploration metadata
+  disposition: EntityDisposition;
+  provoked: boolean;
+  recruited: boolean;
+  greeted: boolean;
+  greeting: string | null;
+  title: string | null;
+  biomeTag: string | null;
+  originChunkKey: string | null;
+  spawnKey: string | null;
+  homePos: [number, number, number];
+  /** Pure SCL source code for inspecting/live-editing procedural creatures in-world. */
+  creatureSource: string | null;
+  editedInWorld: boolean;
+  wanderTimer: number;
+  wanderTarget: [number, number] | null;
 
   // Transform & Physics
   x: number; y: number; z: number;
@@ -103,7 +124,7 @@ export interface ProjectileEntity {
   readonly blueprintId: string;
   readonly blueprint: CompiledProjectile;
   readonly ownerId: number;
-  readonly faction: 'player' | 'enemy' | 'neutral';
+  readonly faction: EntityFaction;
   x: number; y: number; z: number;
   vx: number; vy: number; vz: number;
   age: number;
@@ -210,6 +231,10 @@ export class GameWorld {
 
   playerId: number | null = null;
   activeWorld: CompiledWorld | null = null;
+  /** When true, disables arena containment walls and queries external infinite terrain/chunk colliders. */
+  openWorldMode = false;
+  externalHeightFn: ((x: number, z: number) => number) | null = null;
+  externalColliders: readonly WorldCollider[] = [];
   tick = 0;
   hitstopTicks = 0;
   warnings: string[] = [];
@@ -282,12 +307,23 @@ export class GameWorld {
     return true;
   }
 
+  /** Base ground elevation (rolling open-world heightmap or flat y=0 in Arena mode). */
+  baseGroundHeightAt(x: number, z: number): number {
+    return this.openWorldMode && this.externalHeightFn ? this.externalHeightFn(x, z) : 0;
+  }
+
+  /** Active static world colliders (loaded wilderness chunks in openWorldMode, or activeWorld). */
+  activeColliders(): readonly WorldCollider[] {
+    if (this.openWorldMode) return this.externalColliders;
+    return this.activeWorld ? this.activeWorld.colliders : [];
+  }
+
   /** Returns the highest walkable surface Y under (x, z) (optionally capped at maxStepY). */
   terrainHeightAt(x: number, z: number, radius = 0, maxStepY = Infinity): number {
-    let best = 0;
-    const w = this.activeWorld;
-    if (!w) return best;
-    for (const c of w.colliders) {
+    let best = this.baseGroundHeightAt(x, z);
+    const cols = this.activeColliders();
+    for (let i = 0; i < cols.length; i++) {
+      const c = cols[i];
       if (c.maxY > maxStepY || c.maxY <= best) continue;
       if (x + radius >= c.minX && x - radius <= c.maxX && z + radius >= c.minZ && z - radius <= c.maxZ) {
         best = c.maxY;
@@ -308,7 +344,14 @@ export class GameWorld {
       yawDeg?: number;
       tag?: string;
       isPlayer?: boolean;
-      faction?: 'player' | 'enemy' | 'neutral';
+      faction?: EntityFaction;
+      disposition?: EntityDisposition;
+      greeting?: string | null;
+      title?: string | null;
+      biomeTag?: string | null;
+      originChunkKey?: string | null;
+      spawnKey?: string | null;
+      creatureSource?: string | null;
     } = {},
   ): Entity {
     if (this.entities.size >= MAX_ENTITIES) {
@@ -333,17 +376,42 @@ export class GameWorld {
     if (opts.tag) tags.add(opts.tag);
     if (opts.isPlayer) tags.add('player');
 
+    const faction: EntityFaction = opts.faction ?? (opts.isPlayer ? 'player' : bp.stats.faction);
+    const disposition: EntityDisposition =
+      opts.disposition ??
+      (faction === 'player' || faction === 'ally'
+        ? 'friendly'
+        : faction === 'neutral'
+          ? 'neutral'
+          : 'enemy');
+    const baseY = this.baseGroundHeightAt(at[0], at[2]);
+    const spawnY = this.openWorldMode ? Math.max(baseY, at[1]) : Math.max(0, at[1]);
+
     const entity: Entity = {
       id,
       blueprintId,
       blueprint: bp,
       name: bp.name,
       tags,
-      faction: opts.faction ?? (opts.isPlayer ? 'player' : bp.stats.faction),
-      x: at[0], y: Math.max(0, at[1]), z: at[2],
+      faction,
+      disposition,
+      provoked: false,
+      recruited: false,
+      greeted: false,
+      greeting: opts.greeting ?? null,
+      title: opts.title ?? null,
+      biomeTag: opts.biomeTag ?? null,
+      originChunkKey: opts.originChunkKey ?? null,
+      spawnKey: opts.spawnKey ?? null,
+      homePos: [at[0], spawnY, at[2]],
+      creatureSource: opts.creatureSource ?? null,
+      editedInWorld: false,
+      wanderTimer: ((id * 7) % 11) * 0.35,
+      wanderTarget: null,
+      x: at[0], y: spawnY, z: at[2],
       vx: 0, vy: 0, vz: 0,
       yaw,
-      grounded: at[1] <= 0.01,
+      grounded: Math.abs(spawnY - baseY) <= 0.05,
       hp: bp.stats.hp,
       maxHp: bp.stats.hp,
       poise: bp.stats.poise,
@@ -708,13 +776,51 @@ export class GameWorld {
     }
   }
 
+  private isFriendlySide(f: EntityFaction): boolean {
+    return f === 'player' || f === 'ally';
+  }
+
+  private canDamageFaction(attackerFaction: EntityFaction, target: Entity): boolean {
+    if (this.isFriendlySide(attackerFaction) && this.isFriendlySide(target.faction)) return false;
+    if (attackerFaction === 'enemy' && target.faction === 'enemy') return false;
+    if (attackerFaction === 'enemy' && target.faction === 'neutral' && !target.provoked) return false;
+    if (attackerFaction === 'ally' && target.faction === 'neutral' && !target.provoked) return false;
+    return true;
+  }
+
+  private isHostilePair(seeker: Entity, other: Entity): boolean {
+    if (this.isFriendlySide(seeker.faction)) {
+      return other.faction === 'enemy' || (other.faction === 'neutral' && other.provoked);
+    }
+    if (seeker.faction === 'enemy') {
+      return this.isFriendlySide(other.faction);
+    }
+    // Neutral only turns hostile once provoked!
+    return seeker.provoked && this.isFriendlySide(other.faction);
+  }
+
   private findNearestHostile(ent: Entity): Entity | null {
-    const rangeSq = ent.blueprint.senses.aggroRadius * ent.blueprint.senses.aggroRadius;
+    // Unrecruited friendly villagers stay peaceful
+    if (ent.faction === 'ally' && !ent.recruited) {
+      return null;
+    }
+    // Soft leash for roaming wild enemies in infinite open world
+    if (this.openWorldMode && ent.faction === 'enemy') {
+      const hd = Math.hypot(ent.x - ent.homePos[0], ent.z - ent.homePos[2]);
+      if (hd > 28) return null;
+    }
+    const baseRange =
+      this.openWorldMode && ent.faction === 'enemy'
+        ? Math.min(ent.blueprint.senses.aggroRadius, ent.tags.has('boss') ? 19 : 14.5)
+        : this.openWorldMode && ent.recruited
+          ? 16
+          : ent.blueprint.senses.aggroRadius;
+    const rangeSq = baseRange * baseRange;
     let best: Entity | null = null;
     let bestDistSq = rangeSq;
     for (const other of this.entities.values()) {
       if (other.id === ent.id || !other.alive) continue;
-      if (other.faction === ent.faction || other.faction === 'neutral') continue;
+      if (!this.isHostilePair(ent, other)) continue;
       const dx = other.x - ent.x;
       const dz = other.z - ent.z;
       const dSq = dx * dx + dz * dz;
@@ -726,12 +832,119 @@ export class GameWorld {
     return best;
   }
 
+  private stepIdleOpenWorldAi(ent: Entity): void {
+    const player = this.getPlayer();
+    // 1. Recruited ally companion follows player in a friendly semicircle formation
+    if (ent.recruited && player && player.alive) {
+      const slotAngle = player.yaw + Math.PI + ((ent.id % 3) - 1) * 0.95;
+      const goalX = player.x + Math.sin(slotAngle) * 3.0;
+      const goalZ = player.z + Math.cos(slotAngle) * 3.0;
+      const dx = goalX - ent.x;
+      const dz = goalZ - ent.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 36) {
+        const ty = this.terrainHeightAt(goalX, goalZ, ent.blueprint.stats.radius);
+        ent.x = goalX;
+        ent.y = ty;
+        ent.z = goalZ;
+        ent.vx = ent.vy = ent.vz = 0;
+        ent.grounded = true;
+        this.pendingEvents.push({ kind: 'smoke', x: goalX, y: ty + 0.4, z: goalZ, count: 6 });
+        return;
+      }
+      if (dist > 1.35) {
+        ent.moveDirX = dx / dist;
+        ent.moveDirZ = dz / dist;
+        ent.moveSpeedFactor = dist > 8.5 ? 1.45 : dist > 4.2 ? 1.12 : 0.78;
+        ent.faceTargetPos = [goalX, ent.y, goalZ];
+      } else {
+        ent.moveDirX = 0;
+        ent.moveDirZ = 0;
+        ent.moveSpeedFactor = 0;
+      }
+      return;
+    }
+
+    // 2. Unrecruited friendly greeting wave when player approaches
+    if (ent.disposition === 'friendly' && player && player.alive) {
+      const pd = Math.hypot(player.x - ent.x, player.z - ent.z);
+      if (pd < 6.8) {
+        ent.moveDirX = 0;
+        ent.moveDirZ = 0;
+        ent.moveSpeedFactor = 0;
+        ent.faceTargetPos = [player.x, player.y, player.z];
+        if (!ent.greeted) {
+          ent.greeted = true;
+          ent.speech = { text: ent.greeting ?? 'HI THERE, FRIEND!', timer: 3.0 };
+          triggerSquash(ent.anim, 1.18, 1.6);
+        }
+        return;
+      } else if (pd > 15) {
+        ent.greeted = false;
+      }
+    }
+
+    // 3. Gentle deterministic wander / patrol around homePos
+    const brainStep = ent.blueprint.brain ? 1 / ent.blueprint.brain.tickRate : 0.15;
+    const hdx = ent.homePos[0] - ent.x;
+    const hdz = ent.homePos[2] - ent.z;
+    const hDist = Math.hypot(hdx, hdz);
+    if (hDist > 12) {
+      ent.moveDirX = hdx / hDist;
+      ent.moveDirZ = hdz / hDist;
+      ent.moveSpeedFactor = 0.65;
+      ent.faceTargetPos = [ent.homePos[0], ent.y, ent.homePos[2]];
+      return;
+    }
+
+    ent.wanderTimer -= brainStep;
+    if (ent.wanderTimer <= 0) {
+      const pause = ((this.tick + ent.id * 19) % 5) < 2;
+      if (pause) {
+        ent.wanderTarget = null;
+        ent.wanderTimer = 1.6 + ((ent.id * 13 + this.tick) % 10) * 0.22;
+      } else {
+        const ang = (((ent.id * 2654435761) ^ Math.imul(this.tick, 97)) >>> 0) % 360;
+        const rad = (ang * Math.PI) / 180;
+        const dist = 2.4 + ((ent.id + this.tick) % 5) * 0.9;
+        ent.wanderTarget = [ent.homePos[0] + Math.cos(rad) * dist, ent.homePos[2] + Math.sin(rad) * dist];
+        ent.wanderTimer = 2.4 + ((ent.id * 7 + this.tick) % 7) * 0.3;
+      }
+    }
+
+    if (ent.wanderTarget) {
+      const wx = ent.wanderTarget[0] - ent.x;
+      const wz = ent.wanderTarget[1] - ent.z;
+      const wd = Math.hypot(wx, wz);
+      if (wd > 0.65) {
+        ent.moveDirX = wx / wd;
+        ent.moveDirZ = wz / wd;
+        ent.moveSpeedFactor = 0.42;
+        ent.faceTargetPos = [ent.wanderTarget[0], ent.y, ent.wanderTarget[1]];
+      } else {
+        ent.wanderTarget = null;
+        ent.moveDirX = 0;
+        ent.moveDirZ = 0;
+        ent.moveSpeedFactor = 0;
+      }
+    } else {
+      ent.moveDirX = 0;
+      ent.moveDirZ = 0;
+      ent.moveSpeedFactor = 0;
+    }
+  }
+
   private stepEntityBrain(ent: Entity): void {
     const brain = ent.blueprint.brain;
     if (!brain) return;
 
     const target = this.findNearestHostile(ent);
     ent.targetId = target ? target.id : null;
+
+    if (!target && this.openWorldMode && !ent.activeAbility) {
+      this.stepIdleOpenWorldAi(ent);
+      return;
+    }
 
     const state = brain.states.get(ent.fsmState);
     if (!state) return;
@@ -1111,17 +1324,19 @@ export class GameWorld {
           const at = mapHas(m, makeKey('at')) ? asVec3(mapGet(m, makeKey('at')), 'fx :at') : [ent.x, ent.y, ent.z] as [number, number, number];
           const color = mapHas(m, makeKey('color')) ? asVec3(mapGet(m, makeKey('color')), 'fx :color') : [1.0, 0.55, 0.1] as [number, number, number];
           if (kind === 'telegraph-ring') {
+            const gy = this.openWorldMode ? this.terrainHeightAt(at[0], at[2]) + 0.05 : at[1] > 0.2 ? at[1] + 0.03 : 0.03;
             this.pendingEvents.push({
               kind: 'telegraph-ring',
-              x: at[0], y: 0.03, z: at[2],
+              x: at[0], y: gy, z: at[2],
               radius: mapHas(m, makeKey('radius')) ? asNum(mapGet(m, makeKey('radius')), ':radius') : 3.0,
               duration: mapHas(m, makeKey('duration')) ? asNum(mapGet(m, makeKey('duration')), ':duration') : 0.8,
               color,
             });
           } else if (kind === 'shockwave') {
+            const gy = this.openWorldMode ? this.terrainHeightAt(at[0], at[2]) + 0.08 : at[1] > 0.2 ? at[1] + 0.08 : 0.08;
             this.pendingEvents.push({
               kind: 'shockwave',
-              x: at[0], y: 0.08, z: at[2],
+              x: at[0], y: gy, z: at[2],
               radius: mapHas(m, makeKey('radius')) ? asNum(mapGet(m, makeKey('radius')), ':radius') : 4.0,
               color,
             });
@@ -1220,7 +1435,7 @@ export class GameWorld {
     let anyHit = false;
     for (const target of this.entities.values()) {
       if (target.id === attacker.id || !target.alive) continue;
-      if (target.faction === attacker.faction && attacker.faction !== 'neutral') continue;
+      if (!this.canDamageFaction(attacker.faction, target)) continue;
       const dx = target.x - center[0];
       const dz = target.z - center[2];
       const dist = Math.hypot(dx, dz);
@@ -1251,7 +1466,7 @@ export class GameWorld {
 
     for (const target of this.entities.values()) {
       if (target.id === attacker.id || !target.alive) continue;
-      if (target.faction === attacker.faction && attacker.faction !== 'neutral') continue;
+      if (!this.canDamageFaction(attacker.faction, target)) continue;
       const dx = target.x - attacker.x;
       const dz = target.z - attacker.z;
       const dist = Math.hypot(dx, dz);
@@ -1279,6 +1494,12 @@ export class GameWorld {
   ): void {
     if (!target.alive) return;
     if (target.activeAbility?.invulnerable) return;
+
+    // Provoke peaceful neutral wildlife when struck by the player or an ally!
+    if (target.faction === 'neutral' && !target.provoked && this.isFriendlySide(attacker.faction)) {
+      target.provoked = true;
+      target.speech = { text: 'HEY! WATCH IT!', timer: 2.2 };
+    }
 
     const staggeredBonus = target.staggerTimer > 0 ? 1.5 : 1.0;
     const armorScale = 100 / (100 + target.blueprint.stats.armor * 2);
@@ -1383,7 +1604,9 @@ export class GameWorld {
         let best: Entity | null = null;
         let bestD = 18 * 18;
         for (const e of this.entities.values()) {
-          if (!e.alive || e.id === p.ownerId || e.faction === p.faction) continue;
+          if (!e.alive || e.id === p.ownerId) continue;
+          if (!this.canDamageFaction(p.faction, e)) continue;
+          if (e.faction === 'neutral' && !e.provoked) continue;
           const dSq = (e.x - p.x) ** 2 + (e.z - p.z) ** 2;
           if (dSq < bestD) { bestD = dSq; best = e; }
         }
@@ -1410,19 +1633,22 @@ export class GameWorld {
       p.y += p.vy * SIM_DT;
       p.z += p.vz * SIM_DT;
 
-      // Ground hit
-      if (p.y <= p.blueprint.radius * 0.5) {
-        this.pendingEvents.push({ kind: 'burst', x: p.x, y: 0.15, z: p.z, count: 6, color: p.blueprint.color });
+      // Ground hit (respects open-world rolling terrain elevation)
+      const groundY = this.baseGroundHeightAt(p.x, p.z);
+      if (p.y <= groundY + p.blueprint.radius * 0.5) {
+        this.pendingEvents.push({ kind: 'burst', x: p.x, y: groundY + 0.15, z: p.z, count: 6, color: p.blueprint.color });
         p.alive = false;
         this.projectiles.delete(p.id);
         continue;
       }
 
       // Solid world obstacle cover hit
-      if (this.activeWorld) {
+      const projCols = this.activeColliders();
+      if (projCols.length > 0) {
         const pr = p.blueprint.radius;
         let hitWall = false;
-        for (const c of this.activeWorld.colliders) {
+        for (let i = 0; i < projCols.length; i++) {
+          const c = projCols[i];
           if (!c.blocksProj) continue;
           const cx = clamp(p.x, c.minX, c.maxX);
           const cy = clamp(p.y, c.minY, c.maxY);
@@ -1444,7 +1670,7 @@ export class GameWorld {
       // Entity hit check
       for (const target of this.entities.values()) {
         if (!target.alive || target.id === p.ownerId) continue;
-        if (target.faction === p.faction && p.faction !== 'neutral') continue;
+        if (!this.canDamageFaction(p.faction, target)) continue;
         const dx = target.x - p.x;
         const dz = target.z - p.z;
         const dy = Math.max(0, Math.abs((target.y + 0.9) - p.y) - 0.95);
@@ -1511,8 +1737,10 @@ export class GameWorld {
       ent.z += ent.vz * SIM_DT;
 
       // Resolve horizontal collisions against solid world obstacles & buildings
-      if (this.activeWorld) {
-        for (const c of this.activeWorld.colliders) {
+      const physCols = this.activeColliders();
+      if (physCols.length > 0) {
+        for (let i = 0; i < physCols.length; i++) {
+          const c = physCols[i];
           if (c.maxY <= prevY + STEP_UP) continue; // Low curb / stair / platform we are above or can step onto
           if (c.minY >= ent.y + 1.55) continue; // Overhead awning / sign well above head
           const nearX = clamp(ent.x, c.minX, c.maxX);
@@ -1576,10 +1804,11 @@ export class GameWorld {
         }
       }
 
-      // Compute walkable support height (street y=0, raised sidewalks, stairs, cars, crates, roofs)
-      const supportY = this.activeWorld
-        ? this.terrainHeightAt(ent.x, ent.z, entR * 0.55, Math.max(prevY, ent.y) + STEP_UP)
-        : 0;
+      // Compute walkable support height (rolling hills, bridges, sidewalks, stairs, cars, roofs)
+      const supportY =
+        this.openWorldMode || this.activeWorld
+          ? this.terrainHeightAt(ent.x, ent.z, entR * 0.55, Math.max(prevY, ent.y) + STEP_UP)
+          : 0;
 
       if (ent.y <= supportY && ent.vy <= 0) {
         if (!ent.grounded && ent.vy < -3.5) {
@@ -1615,18 +1844,20 @@ export class GameWorld {
       }
       ent.faceTargetPos = null;
 
-      // Keep inside active world circular radius or rectangle bounds (or fallback circular arena)
-      if (this.activeWorld && this.activeWorld.radius === null) {
-        const [minX, maxX, minZ, maxZ] = this.activeWorld.bounds;
-        ent.x = clamp(ent.x, minX + entR, maxX - entR);
-        ent.z = clamp(ent.z, minZ + entR, maxZ - entR);
-      } else {
-        const boundR = this.activeWorld?.radius ?? this.arenaRadius;
-        const maxR = Math.max(1.0, boundR - entR);
-        const r = Math.hypot(ent.x, ent.z);
-        if (r > maxR) {
-          ent.x = (ent.x / r) * maxR;
-          ent.z = (ent.z / r) * maxR;
+      // Keep inside active arena bounds when not exploring infinite wilderness
+      if (!this.openWorldMode) {
+        if (this.activeWorld && this.activeWorld.radius === null) {
+          const [minX, maxX, minZ, maxZ] = this.activeWorld.bounds;
+          ent.x = clamp(ent.x, minX + entR, maxX - entR);
+          ent.z = clamp(ent.z, minZ + entR, maxZ - entR);
+        } else {
+          const boundR = this.activeWorld?.radius ?? this.arenaRadius;
+          const maxR = Math.max(1.0, boundR - entR);
+          const r = Math.hypot(ent.x, ent.z);
+          if (r > maxR) {
+            ent.x = (ent.x / r) * maxR;
+            ent.z = (ent.z / r) * maxR;
+          }
         }
       }
     }
