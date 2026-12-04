@@ -240,3 +240,66 @@ test('AI-vs-AI head-to-head matchups (including mirror match) fight cleanly with
     );
   }
 });
+
+test('player ability inputs buffer through hitstop and dash recovery, do not drop behind on-CD dash, and bind custom 4th-slot verbs', () => {
+  const world = new GameWorld({ seed: 314 });
+  assert.equal(world.evalScript(SHARED_AUDIO_SCL).ok, true);
+  assert.equal(world.evalScript(ROSTER[0].source).ok, true); // Sprocket Frog
+  const frog = world.spawnBeing(ROSTER[0].id, { at: [0, 0, 0], yawDeg: 0, isPlayer: true, faction: 'player' });
+
+  const activeId = (e: typeof frog) => e.activeAbility?.ability.id ?? null;
+
+  // 1. Pressing secondary during hitstop should execute immediately once hitstop ends
+  world.hitstopTicks = 3;
+  world.step({ ...EMPTY_PLAYER_INPUT, secondary: true });
+  assert.equal(activeId(frog), null, 'frozen during hitstop');
+  world.step(EMPTY_PLAYER_INPUT);
+  world.step(EMPTY_PLAYER_INPUT);
+  world.step(EMPTY_PLAYER_INPUT);
+  assert.equal(activeId(frog), 'ability/lily-disc', 'buffered secondary should fire right after hitstop');
+
+  // Let secondary finish & cool down
+  for (let i = 0; i < 60; i++) world.step(EMPTY_PLAYER_INPUT);
+
+  // 2. Pressing primary while near the end of uninterruptible dash should execute on the first recovery-clear tick
+  world.step({ ...EMPTY_PLAYER_INPUT, dash: true });
+  assert.equal(activeId(frog), 'ability/lily-hop');
+  // Lily Hop duration is 0.22 + 0.10 = 0.32s (~19 ticks). Advance 15 ticks so 4 ticks remain, then press primary.
+  for (let i = 0; i < 15; i++) world.step(EMPTY_PLAYER_INPUT);
+  world.step({ ...EMPTY_PLAYER_INPUT, primary: true });
+  let sawPrimary = false;
+  for (let i = 0; i < 10; i++) {
+    world.step(EMPTY_PLAYER_INPUT);
+    if (activeId(frog) === 'ability/plunger-smack') { sawPrimary = true; break; }
+  }
+  assert.equal(sawPrimary, true, 'primary pressed near end of uninterruptible dash should buffer & fire');
+
+  // 3. While dash is on cooldown, pressing dash + secondary together must still cast secondary!
+  for (let i = 0; i < 30; i++) world.step(EMPTY_PLAYER_INPUT);
+  assert.ok((frog.cooldowns.get('ability/lily-hop') ?? 0) > 0, 'dash should still be on cooldown');
+  world.step({ ...EMPTY_PLAYER_INPUT, dash: true, secondary: true });
+  assert.equal(activeId(frog), 'ability/lily-disc', 'on-CD dash must not swallow simultaneous secondary press');
+
+  // 4. Custom fighter with non-:use/:emote 4th ability (:verb :aoe) casts cleanly via `use` (E)
+  const customRes = world.evalScript(`
+    (ns test.custom-slots)
+    (defability :ability/cs-a {:name "A" :verb :melee :style :swing :cooldown 0.4 :range [0 3] :stages [{:name :s :kind :active :duration 0.1}]})
+    (defability :ability/cs-b {:name "B" :verb :ranged :style :shoot :cooldown 0.4 :range [0 10] :stages [{:name :s :kind :active :duration 0.1}]})
+    (defability :ability/cs-c {:name "C" :verb :block :style :guard :cooldown 0.4 :range [0 2] :stages [{:name :s :kind :active :duration 0.1}]})
+    (defability :ability/cs-d {:name "D" :verb :aoe :style :shockwave :cooldown 0.4 :range [0 5] :stages [{:name :s :kind :active :duration 0.1}]})
+    (defbeing :being/cs-test
+      {:name "Slot Tester"
+       :stats {:hp 200 :poise 60 :armor 0 :speed 5 :run-mult 1.3 :turn-rate 480 :jump-speed 8 :radius 0.6 :mass 50}
+       :locomotion {:gait :biped :stride 1.8 :step-height 0.2 :waddle 0.2}
+       :abilities [:ability/cs-a :ability/cs-b :ability/cs-c :ability/cs-d]
+       :body (part :torso {:role :torso :form (sphere 0.5)})})
+  `);
+  assert.equal(customRes.ok, true, customRes.ok ? '' : formatDiagnostic(customRes.error));
+  const tester = world.spawnBeing('being/cs-test', { at: [3, 0, 0], yawDeg: 0, isPlayer: true, faction: 'player' });
+  world.clearInputBuffer();
+  world.step({ ...EMPTY_PLAYER_INPUT, dash: true });
+  assert.equal(tester.activeAbility?.ability.id, 'ability/cs-c', 'slot 3 non-dash ability should trigger on dash key');
+  for (let i = 0; i < 10; i++) world.step(EMPTY_PLAYER_INPUT);
+  world.step({ ...EMPTY_PLAYER_INPUT, use: true });
+  assert.equal(tester.activeAbility?.ability.id, 'ability/cs-d', 'slot 4 non-emote ability should trigger on use (E) key');
+});

@@ -195,6 +195,10 @@ function clamp(x: number, lo: number, hi: number): number {
 
 const MAX_ENTITIES = 64;
 const MAX_PROJECTILES = 128;
+/** Deterministic input buffer window in 60Hz sim ticks (~167ms) so hits during hitstop or dash recovery never get dropped. */
+const INPUT_BUFFER_TICKS = 10;
+
+export type PlayerAbilitySlot = 'primary' | 'secondary' | 'dash' | 'use';
 
 export class GameWorld {
   readonly runtime: SclRuntime;
@@ -214,6 +218,8 @@ export class GameWorld {
   private nextProjId = 1;
   private pendingEvents: WorldEvent[] = [];
   private readonly rng: SeededRng;
+  private bufferedAction: { slot: PlayerAbilitySlot; ticks: number; aimYaw: number | null } | null = null;
+  private bufferedJumpTicks = 0;
 
   constructor(opts: { seed?: number; arenaRadius?: number } = {}) {
     this.seed = opts.seed ?? 2026;
@@ -427,10 +433,103 @@ export class GameWorld {
     }
   }
 
+  /** Clears any buffered player action/jump inputs (e.g. on rematch or screen switch). */
+  clearInputBuffer(): void {
+    this.bufferedAction = null;
+    this.bufferedJumpTicks = 0;
+  }
+
+  /** Resolves an entity's 4 player-mapped ability slots (shared by simulation input and HUD). */
+  resolveAbilitySlots(ent: Entity): { slot: PlayerAbilitySlot; id: string }[] {
+    const ids = ent.blueprint.abilities;
+    const seen = new Set<string>();
+    const findUnseenByVerb = (...verbs: string[]): string | undefined =>
+      ids.find((id) => {
+        if (seen.has(id)) return false;
+        const ab = this.blueprints.abilities.get(id);
+        return ab !== undefined && verbs.includes(ab.verb);
+      });
+
+    const out: { slot: PlayerAbilitySlot; id: string }[] = [];
+    const add = (slot: PlayerAbilitySlot, id: string | undefined) => {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      out.push({ slot, id });
+    };
+
+    add('primary', ids[0]);
+    add('secondary', ids[1]);
+    add('dash', findUnseenByVerb('dash') ?? (ids[2] && !seen.has(ids[2]) ? ids[2] : undefined));
+    add(
+      'use',
+      findUnseenByVerb('use', 'emote') ??
+        (ids[3] && !seen.has(ids[3]) ? ids[3] : ids.find((id) => !seen.has(id))),
+    );
+    return out;
+  }
+
+  private getSlotAbilityId(ent: Entity, slot: PlayerAbilitySlot): string | null {
+    const match = this.resolveAbilitySlots(ent).find((s) => s.slot === slot);
+    return match ? match.id : null;
+  }
+
+  private collectFreshSlots(input: PlayerInput): PlayerAbilitySlot[] {
+    const fresh: PlayerAbilitySlot[] = [];
+    if (input.dash) fresh.push('dash');
+    if (input.primary) fresh.push('primary');
+    if (input.secondary) fresh.push('secondary');
+    if (input.use) fresh.push('use');
+    return fresh;
+  }
+
+  private recordInputBuffer(input: PlayerInput): void {
+    if (input.jump) this.bufferedJumpTicks = INPUT_BUFFER_TICKS;
+    const fresh = this.collectFreshSlots(input);
+    if (fresh.length > 0) {
+      const preferred = fresh.find((s) => s !== 'dash') ?? fresh[0];
+      this.bufferedAction = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
+    }
+  }
+
+  private tryCastPlayerSlot(player: Entity, slot: PlayerAbilitySlot, aimYaw: number | null): boolean {
+    const abId = this.getSlotAbilityId(player, slot);
+    if (slot === 'dash' && !abId) {
+      return this.triggerDash(player);
+    }
+    if (!abId) return false;
+
+    const effectiveYaw = aimYaw ?? player.yaw;
+    const forwardPos: [number, number, number] = [
+      player.x + Math.sin(effectiveYaw) * 6,
+      player.y + 0.9,
+      player.z + Math.cos(effectiveYaw) * 6,
+    ];
+    const prevYaw = player.yaw;
+    if ((slot === 'primary' || slot === 'secondary') && aimYaw !== null) {
+      player.yaw = aimYaw;
+    }
+    const ok = this.startAbility(player, abId, forwardPos);
+    if (!ok) player.yaw = prevYaw;
+    return ok;
+  }
+
   /** Applies player controls through the exact same Action Verb / Locomotion pipeline as AI. */
   applyPlayerInput(input: PlayerInput): void {
     const player = this.getPlayer();
-    if (!player || !player.alive || player.staggerTimer > 0) return;
+    if (!player || !player.alive) {
+      this.clearInputBuffer();
+      return;
+    }
+    if (player.staggerTimer > 0) {
+      // Preserve presses made right before stagger ends instead of silently dropping them
+      if (this.bufferedJumpTicks > 0) this.bufferedJumpTicks--;
+      if (this.bufferedAction) {
+        this.bufferedAction.ticks--;
+        if (this.bufferedAction.ticks <= 0) this.bufferedAction = null;
+      }
+      this.recordInputBuffer(input);
+      return;
+    }
 
     const len = Math.hypot(input.moveX, input.moveZ);
     if (len > 0.01) {
@@ -444,50 +543,44 @@ export class GameWorld {
     }
 
     if (input.jump) {
-      this.triggerJump(player);
+      this.bufferedJumpTicks = this.triggerJump(player) ? 0 : INPUT_BUFFER_TICKS;
+    } else if (this.bufferedJumpTicks > 0) {
+      if (this.triggerJump(player)) this.bufferedJumpTicks = 0;
+      else this.bufferedJumpTicks--;
     }
 
-    const forwardPos: [number, number, number] = [
-      player.x + Math.sin(input.aimYaw ?? player.yaw) * 6,
-      player.y + 0.9,
-      player.z + Math.cos(input.aimYaw ?? player.yaw) * 6,
-    ];
-
-    if (input.dash) {
-      const dashAbility = this.findAbilityByVerb(player, 'dash');
-      if (dashAbility) {
-        this.startAbility(player, dashAbility, forwardPos);
+    const fresh = this.collectFreshSlots(input);
+    if (fresh.length > 0) {
+      let fired = false;
+      for (const slot of fresh) {
+        if (this.tryCastPlayerSlot(player, slot, input.aimYaw)) {
+          this.bufferedAction = null;
+          fired = true;
+          break;
+        }
+      }
+      if (!fired) {
+        const preferred = fresh.find((s) => s !== 'dash') ?? fresh[0];
+        this.bufferedAction = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
+      }
+    } else if (this.bufferedAction !== null) {
+      if (this.tryCastPlayerSlot(player, this.bufferedAction.slot, this.bufferedAction.aimYaw)) {
+        this.bufferedAction = null;
       } else {
-        this.triggerDash(player);
-      }
-    } else if (input.primary && player.blueprint.abilities.length > 0) {
-      if (input.aimYaw !== null) player.yaw = input.aimYaw;
-      this.startAbility(player, player.blueprint.abilities[0], forwardPos);
-    } else if (input.secondary && player.blueprint.abilities.length > 1) {
-      if (input.aimYaw !== null) player.yaw = input.aimYaw;
-      this.startAbility(player, player.blueprint.abilities[1], forwardPos);
-    } else if (input.use) {
-      const useAb = this.findAbilityByVerb(player, 'use') ?? this.findAbilityByVerb(player, 'emote');
-      if (useAb) {
-        this.startAbility(player, useAb, forwardPos);
+        this.bufferedAction.ticks--;
+        if (this.bufferedAction.ticks <= 0) this.bufferedAction = null;
       }
     }
-  }
-
-  private findAbilityByVerb(ent: Entity, verb: string): string | null {
-    for (const id of ent.blueprint.abilities) {
-      const ab = this.blueprints.abilities.get(id);
-      if (ab && ab.verb === verb) return id;
-    }
-    return null;
   }
 
   /** Advances the deterministic world simulation by exactly one 60Hz tick. */
   step(playerInput: PlayerInput = EMPTY_PLAYER_INPUT): void {
     this.tick++;
 
-    // Brief hitstop freezes physics/actions for tactile impact juice while keeping hit-flash alive
+    // Brief hitstop freezes physics/actions for tactile impact juice while keeping hit-flash
+    // alive and buffering any player button press made during the freeze frame.
     if (this.hitstopTicks > 0) {
+      this.recordInputBuffer(playerInput);
       this.hitstopTicks--;
       for (const ent of this.entities.values()) {
         if (ent.anim.hitFlash > 0) ent.anim.hitFlash = Math.max(0, ent.anim.hitFlash - SIM_DT);
@@ -720,17 +813,18 @@ export class GameWorld {
     }
   }
 
-  private triggerJump(ent: Entity): void {
-    if (!ent.grounded || !ent.alive) return;
+  private triggerJump(ent: Entity): boolean {
+    if (!ent.grounded || !ent.alive) return false;
     ent.vy = ent.blueprint.stats.jumpSpeed;
     ent.grounded = false;
     triggerSquash(ent.anim, 1.24, 2.2);
     this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: ent.y + 0.1, z: ent.z, count: 4 });
+    return true;
   }
 
-  private triggerDash(ent: Entity): void {
-    if (!ent.alive) return;
-    if ((ent.cooldowns.get('_dash') ?? 0) > 0) return;
+  private triggerDash(ent: Entity): boolean {
+    if (!ent.alive) return false;
+    if ((ent.cooldowns.get('_dash') ?? 0) > 0) return false;
     ent.cooldowns.set('_dash', 1.1);
     const dirX = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirX : Math.sin(ent.yaw);
     const dirZ = Math.hypot(ent.moveDirX, ent.moveDirZ) > 0.1 ? ent.moveDirZ : Math.cos(ent.yaw);
@@ -738,6 +832,7 @@ export class GameWorld {
     ent.vz = dirZ * ent.blueprint.stats.speed * 2.8;
     triggerSquash(ent.anim, 1.16, 1.5);
     this.pendingEvents.push({ kind: 'smoke', x: ent.x, y: ent.y + 0.25, z: ent.z, count: 5 });
+    return true;
   }
 
   // ── Pure-Intent Handler Execution ──────────────────────────────────────
