@@ -230,6 +230,7 @@ export class GameWorld {
   readonly arenaRadius: number;
 
   playerId: number | null = null;
+  player2Id: number | null = null;
   activeWorld: CompiledWorld | null = null;
   /** When true, disables arena containment walls and queries external infinite terrain/chunk colliders. */
   openWorldMode = false;
@@ -243,8 +244,13 @@ export class GameWorld {
   private nextProjId = 1;
   private pendingEvents: WorldEvent[] = [];
   private readonly rng: SeededRng;
-  private bufferedAction: { slot: PlayerAbilitySlot; ticks: number; aimYaw: number | null } | null = null;
-  private bufferedJumpTicks = 0;
+  private readonly inputBuffers = new Map<
+    number,
+    {
+      action: { slot: PlayerAbilitySlot; ticks: number; aimYaw: number | null } | null;
+      jumpTicks: number;
+    }
+  >();
 
   constructor(opts: { seed?: number; arenaRadius?: number } = {}) {
     this.seed = opts.seed ?? 2026;
@@ -332,9 +338,25 @@ export class GameWorld {
     return best;
   }
 
-  getPlayer(): Entity | null {
-    if (this.playerId === null) return null;
-    return this.entities.get(this.playerId) ?? null;
+  getPlayer(slot: 1 | 2 = 1): Entity | null {
+    const id = slot === 2 ? this.player2Id : this.playerId;
+    if (id === null) return null;
+    return this.entities.get(id) ?? null;
+  }
+
+  /** Returns all active human-controlled player entities in slot order (`[P1?, P2?]`). */
+  getPlayers(): Entity[] {
+    const out: Entity[] = [];
+    const p1 = this.getPlayer(1);
+    if (p1) out.push(p1);
+    const p2 = this.getPlayer(2);
+    if (p2 && p2.id !== p1?.id) out.push(p2);
+    return out;
+  }
+
+  /** Returns true when `entityId` is controlled by Player 1 or Player 2 (AI brain skipped). */
+  isHumanPlayer(entityId: number): boolean {
+    return entityId === this.playerId || entityId === this.player2Id;
   }
 
   spawnBeing(
@@ -344,6 +366,7 @@ export class GameWorld {
       yawDeg?: number;
       tag?: string;
       isPlayer?: boolean;
+      playerSlot?: 1 | 2;
       faction?: EntityFaction;
       disposition?: EntityDisposition;
       greeting?: string | null;
@@ -374,9 +397,10 @@ export class GameWorld {
     const yaw = ((opts.yawDeg ?? 0) * Math.PI) / 180;
     const tags = new Set<string>(bp.tags);
     if (opts.tag) tags.add(opts.tag);
-    if (opts.isPlayer) tags.add('player');
+    const controlledSlot = opts.playerSlot ?? (opts.isPlayer ? 1 : undefined);
+    if (controlledSlot !== undefined) tags.add('player');
 
-    const faction: EntityFaction = opts.faction ?? (opts.isPlayer ? 'player' : bp.stats.faction);
+    const faction: EntityFaction = opts.faction ?? (controlledSlot !== undefined ? 'player' : bp.stats.faction);
     const disposition: EntityDisposition =
       opts.disposition ??
       (faction === 'player' || faction === 'ally'
@@ -439,8 +463,10 @@ export class GameWorld {
     };
 
     this.entities.set(id, entity);
-    if (opts.isPlayer) {
+    if (controlledSlot === 1) {
       this.playerId = id;
+    } else if (controlledSlot === 2) {
+      this.player2Id = id;
     }
 
     // Run :on :spawn and initial state :enter handlers if present
@@ -502,9 +528,24 @@ export class GameWorld {
   }
 
   /** Clears any buffered player action/jump inputs (e.g. on rematch or screen switch). */
-  clearInputBuffer(): void {
-    this.bufferedAction = null;
-    this.bufferedJumpTicks = 0;
+  clearInputBuffer(entityId?: number): void {
+    if (entityId !== undefined) {
+      this.inputBuffers.delete(entityId);
+    } else {
+      this.inputBuffers.clear();
+    }
+  }
+
+  private getOrCreateBuffer(entityId: number): {
+    action: { slot: PlayerAbilitySlot; ticks: number; aimYaw: number | null } | null;
+    jumpTicks: number;
+  } {
+    let buf = this.inputBuffers.get(entityId);
+    if (!buf) {
+      buf = { action: null, jumpTicks: 0 };
+      this.inputBuffers.set(entityId, buf);
+    }
+    return buf;
   }
 
   /** Resolves an entity's 4 player-mapped ability slots (shared by simulation input and HUD). */
@@ -550,12 +591,14 @@ export class GameWorld {
     return fresh;
   }
 
-  private recordInputBuffer(input: PlayerInput): void {
-    if (input.jump) this.bufferedJumpTicks = INPUT_BUFFER_TICKS;
+  private recordInputBuffer(entityId: number | null, input: PlayerInput): void {
+    if (entityId === null) return;
+    const buf = this.getOrCreateBuffer(entityId);
+    if (input.jump) buf.jumpTicks = INPUT_BUFFER_TICKS;
     const fresh = this.collectFreshSlots(input);
     if (fresh.length > 0) {
       const preferred = fresh.find((s) => s !== 'dash') ?? fresh[0];
-      this.bufferedAction = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
+      buf.action = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
     }
   }
 
@@ -582,28 +625,31 @@ export class GameWorld {
   }
 
   /** Applies player controls through the exact same Action Verb / Locomotion pipeline as AI. */
-  applyPlayerInput(input: PlayerInput): void {
-    const player = this.getPlayer();
+  applyPlayerInput(input: PlayerInput, slot: 1 | 2 = 1): void {
+    const player = this.getPlayer(slot);
     if (!player || !player.alive) {
-      this.clearInputBuffer();
+      const id = slot === 2 ? this.player2Id : this.playerId;
+      if (id !== null) this.inputBuffers.delete(id);
       return;
     }
+    const buf = this.getOrCreateBuffer(player.id);
     if (player.staggerTimer > 0) {
       // Preserve presses made right before stagger ends instead of silently dropping them
-      if (this.bufferedJumpTicks > 0) this.bufferedJumpTicks--;
-      if (this.bufferedAction) {
-        this.bufferedAction.ticks--;
-        if (this.bufferedAction.ticks <= 0) this.bufferedAction = null;
+      if (buf.jumpTicks > 0) buf.jumpTicks--;
+      if (buf.action) {
+        buf.action.ticks--;
+        if (buf.action.ticks <= 0) buf.action = null;
       }
-      this.recordInputBuffer(input);
+      this.recordInputBuffer(player.id, input);
       return;
     }
 
     const len = Math.hypot(input.moveX, input.moveZ);
     if (len > 0.01) {
+      const analogMag = Math.min(1.0, len);
       player.moveDirX = input.moveX / len;
       player.moveDirZ = input.moveZ / len;
-      player.moveSpeedFactor = input.sprint ? player.blueprint.stats.runMult : 1.0;
+      player.moveSpeedFactor = (input.sprint ? player.blueprint.stats.runMult : 1.0) * analogMag;
     } else {
       player.moveDirX = 0;
       player.moveDirZ = 0;
@@ -611,44 +657,45 @@ export class GameWorld {
     }
 
     if (input.jump) {
-      this.bufferedJumpTicks = this.triggerJump(player) ? 0 : INPUT_BUFFER_TICKS;
-    } else if (this.bufferedJumpTicks > 0) {
-      if (this.triggerJump(player)) this.bufferedJumpTicks = 0;
-      else this.bufferedJumpTicks--;
+      buf.jumpTicks = this.triggerJump(player) ? 0 : INPUT_BUFFER_TICKS;
+    } else if (buf.jumpTicks > 0) {
+      if (this.triggerJump(player)) buf.jumpTicks = 0;
+      else buf.jumpTicks--;
     }
 
     const fresh = this.collectFreshSlots(input);
     if (fresh.length > 0) {
       let fired = false;
-      for (const slot of fresh) {
-        if (this.tryCastPlayerSlot(player, slot, input.aimYaw)) {
-          this.bufferedAction = null;
+      for (const abSlot of fresh) {
+        if (this.tryCastPlayerSlot(player, abSlot, input.aimYaw)) {
+          buf.action = null;
           fired = true;
           break;
         }
       }
       if (!fired) {
         const preferred = fresh.find((s) => s !== 'dash') ?? fresh[0];
-        this.bufferedAction = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
+        buf.action = { slot: preferred, ticks: INPUT_BUFFER_TICKS, aimYaw: input.aimYaw };
       }
-    } else if (this.bufferedAction !== null) {
-      if (this.tryCastPlayerSlot(player, this.bufferedAction.slot, this.bufferedAction.aimYaw)) {
-        this.bufferedAction = null;
+    } else if (buf.action !== null) {
+      if (this.tryCastPlayerSlot(player, buf.action.slot, buf.action.aimYaw)) {
+        buf.action = null;
       } else {
-        this.bufferedAction.ticks--;
-        if (this.bufferedAction.ticks <= 0) this.bufferedAction = null;
+        buf.action.ticks--;
+        if (buf.action.ticks <= 0) buf.action = null;
       }
     }
   }
 
-  /** Advances the deterministic world simulation by exactly one 60Hz tick. */
-  step(playerInput: PlayerInput = EMPTY_PLAYER_INPUT): void {
+  /** Advances the deterministic world simulation by exactly one 60Hz tick (1P or local 2P). */
+  step(playerInput: PlayerInput = EMPTY_PLAYER_INPUT, player2Input: PlayerInput = EMPTY_PLAYER_INPUT): void {
     this.tick++;
 
     // Brief hitstop freezes physics/actions for tactile impact juice while keeping hit-flash
     // alive and buffering any player button press made during the freeze frame.
     if (this.hitstopTicks > 0) {
-      this.recordInputBuffer(playerInput);
+      this.recordInputBuffer(this.playerId, playerInput);
+      if (this.player2Id !== null) this.recordInputBuffer(this.player2Id, player2Input);
       this.hitstopTicks--;
       for (const ent of this.entities.values()) {
         if (ent.anim.hitFlash > 0) ent.anim.hitFlash = Math.max(0, ent.anim.hitFlash - SIM_DT);
@@ -656,7 +703,10 @@ export class GameWorld {
       return;
     }
 
-    this.applyPlayerInput(playerInput);
+    this.applyPlayerInput(playerInput, 1);
+    if (this.player2Id !== null) {
+      this.applyPlayerInput(player2Input, 2);
+    }
 
     // 1. Update timers, cooldowns, AI brains, and active ability stages
     for (const ent of this.entities.values()) {
@@ -763,8 +813,8 @@ export class GameWorld {
       }
     }
 
-    // AI Brain (skip for player-controlled entity)
-    if (ent.id !== this.playerId && ent.blueprint.brain) {
+    // AI Brain (skip for human-controlled entities P1 & P2)
+    if (!this.isHumanPlayer(ent.id) && ent.blueprint.brain) {
       const brain = ent.blueprint.brain;
       ent.fsmStateTime += SIM_DT;
       ent.aiAccum += SIM_DT;
@@ -833,12 +883,24 @@ export class GameWorld {
   }
 
   private stepIdleOpenWorldAi(ent: Entity): void {
-    const player = this.getPlayer();
-    // 1. Recruited ally companion follows player in a friendly semicircle formation
-    if (ent.recruited && player && player.alive) {
-      const slotAngle = player.yaw + Math.PI + ((ent.id % 3) - 1) * 0.95;
-      const goalX = player.x + Math.sin(slotAngle) * 3.0;
-      const goalZ = player.z + Math.cos(slotAngle) * 3.0;
+    const livingPlayers = this.getPlayers().filter((p) => p.alive);
+    let nearestPlayer: Entity | null = null;
+    let nearestPlayerDist = Infinity;
+    for (const p of livingPlayers) {
+      const d = Math.hypot(p.x - ent.x, p.z - ent.z);
+      if (d < nearestPlayerDist) {
+        nearestPlayerDist = d;
+        nearestPlayer = p;
+      }
+    }
+    const leadPlayer = livingPlayers[0] ?? null;
+
+    // 1. Recruited ally companion follows nearest living human player in semicircle formation
+    const followTarget = nearestPlayer ?? leadPlayer;
+    if (ent.recruited && followTarget && followTarget.alive) {
+      const slotAngle = followTarget.yaw + Math.PI + ((ent.id % 3) - 1) * 0.95;
+      const goalX = followTarget.x + Math.sin(slotAngle) * 3.0;
+      const goalZ = followTarget.z + Math.cos(slotAngle) * 3.0;
       const dx = goalX - ent.x;
       const dz = goalZ - ent.z;
       const dist = Math.hypot(dx, dz);
@@ -865,21 +927,20 @@ export class GameWorld {
       return;
     }
 
-    // 2. Unrecruited friendly greeting wave when player approaches
-    if (ent.disposition === 'friendly' && player && player.alive) {
-      const pd = Math.hypot(player.x - ent.x, player.z - ent.z);
-      if (pd < 6.8) {
+    // 2. Unrecruited friendly greeting wave when either player approaches
+    if (ent.disposition === 'friendly' && nearestPlayer && nearestPlayer.alive) {
+      if (nearestPlayerDist < 6.8) {
         ent.moveDirX = 0;
         ent.moveDirZ = 0;
         ent.moveSpeedFactor = 0;
-        ent.faceTargetPos = [player.x, player.y, player.z];
+        ent.faceTargetPos = [nearestPlayer.x, nearestPlayer.y, nearestPlayer.z];
         if (!ent.greeted) {
           ent.greeted = true;
           ent.speech = { text: ent.greeting ?? 'HI THERE, FRIEND!', timer: 3.0 };
           triggerSquash(ent.anim, 1.18, 1.6);
         }
         return;
-      } else if (pd > 15) {
+      } else if (nearestPlayerDist > 15) {
         ent.greeted = false;
       }
     }
@@ -1780,7 +1841,7 @@ export class GameWorld {
           }
 
           // Smooth deterministic tangent slide so AI fighters wrap naturally around cars & buildings
-          if (ent.id !== this.playerId && (ent.moveDirX !== 0 || ent.moveDirZ !== 0)) {
+          if (!this.isHumanPlayer(ent.id) && (ent.moveDirX !== 0 || ent.moveDirZ !== 0)) {
             const into = ent.moveDirX * nx + ent.moveDirZ * nz;
             if (into < -0.45) {
               const tx = -nz;
@@ -1993,7 +2054,9 @@ export class GameWorld {
       ctx.requireCapability('spawn', 'world/despawn', span);
       if (args[0]?.tag === 'handle' && args[0].kind === 'entity') {
         this.entities.delete(args[0].id);
+        this.inputBuffers.delete(args[0].id);
         if (this.playerId === args[0].id) this.playerId = null;
+        if (this.player2Id === args[0].id) this.player2Id = null;
       }
       return NIL;
     });
@@ -2006,7 +2069,9 @@ export class GameWorld {
       for (const [id, ent] of [...this.entities.entries()]) {
         if (ent.tags.has(tag)) {
           this.entities.delete(id);
+          this.inputBuffers.delete(id);
           if (this.playerId === id) this.playerId = null;
+          if (this.player2Id === id) this.player2Id = null;
           removed++;
         }
       }

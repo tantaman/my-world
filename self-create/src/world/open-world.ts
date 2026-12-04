@@ -11,7 +11,7 @@ export const MAX_PARTY_SIZE = 3;
 const MAX_WILD_ENTITIES = 26;
 
 export interface NearbyInteraction {
-  readonly kind: 'creature' | 'poi';
+  readonly kind: 'creature' | 'poi' | 'revive';
   readonly dist: number;
   readonly entity?: Entity;
   readonly poi?: WorldPoi;
@@ -120,9 +120,9 @@ export class OpenWorldManager {
         }
       }
 
-      // Despawn far-away unrecruited/unedited wild entities (preserve companions & player!)
+      // Despawn far-away unrecruited/unedited wild entities (preserve players & companions!)
       for (const [id, ent] of [...world.entities.entries()]) {
-        if (id === world.playerId || ent.recruited || ent.editedInWorld) continue;
+        if (world.isHumanPlayer(id) || ent.recruited || ent.editedInWorld) continue;
         if (ent.originChunkKey && !keep.has(ent.originChunkKey)) {
           if (ent.spawnKey) this.activeSpawnKeys.delete(ent.spawnKey);
           world.entities.delete(id);
@@ -134,9 +134,9 @@ export class OpenWorldManager {
       }
     }
 
-    // Track defeated wild spawns & gently clean up corpses after 4 seconds
+    // Track defeated wild spawns & gently clean up corpses after 4 seconds (never remove human players)
     for (const [id, ent] of [...world.entities.entries()]) {
-      if (id === world.playerId) continue;
+      if (world.isHumanPlayer(id)) continue;
       if (!ent.alive) {
         if (ent.spawnKey) {
           this.defeatedSpawns.add(ent.spawnKey);
@@ -262,24 +262,63 @@ export class OpenWorldManager {
     this.colliderRevision++;
   }
 
+  /** Keeps Player 2 comfortably within shared camera & loaded chunk bounds during 2P co-op. */
+  enforceCoopTether(world: GameWorld, softDist = 26, warpDist = 36): void {
+    const p1 = world.getPlayer(1);
+    const p2 = world.getPlayer(2);
+    if (!p1 || !p2) return;
+    const anchor = p1.alive ? p1 : p2.alive ? p2 : null;
+    const other = anchor === p1 ? p2 : p1;
+    if (!anchor || !other.alive) return;
+    const dx = other.x - anchor.x;
+    const dz = other.z - anchor.z;
+    const d = Math.hypot(dx, dz);
+    if (d > warpDist) {
+      const angle = anchor.yaw + Math.PI * 0.65;
+      other.x = anchor.x + Math.sin(angle) * 2.4;
+      other.z = anchor.z + Math.cos(angle) * 2.4;
+      other.y = Math.max(sampleTerrainHeight(this.seed, other.x, other.z), anchor.y);
+      other.vx = other.vy = other.vz = 0;
+      other.grounded = true;
+      other.speech = { text: 'WAIT UP!', timer: 1.6 };
+    } else if (d > softDist) {
+      const k = softDist / d;
+      other.x = anchor.x + dx * k;
+      other.z = anchor.z + dz * k;
+      const groundY = sampleTerrainHeight(this.seed, other.x, other.z);
+      if (other.y < groundY) other.y = groundY;
+    }
+  }
+
   /** Returns all living recruited companion entities currently in the player's party. */
   getParty(world: GameWorld): Entity[] {
     const party: Entity[] = [];
     for (const ent of world.entities.values()) {
-      if (ent.alive && ent.recruited && ent.id !== world.playerId) party.push(ent);
+      if (ent.alive && ent.recruited && !world.isHumanPlayer(ent.id)) party.push(ent);
     }
     return party;
   }
 
-  /** Finds the closest interactable friendly/wild creature or POI near the player. */
-  findNearestInteractable(world: GameWorld, maxDist = 5.6): NearbyInteraction | null {
-    const player = world.getPlayer();
+  /** Finds the closest interactable downed partner, friendly/wild creature, or POI near `actor` (default P1). */
+  findNearestInteractable(world: GameWorld, maxDist = 5.6, actor?: Entity | null): NearbyInteraction | null {
+    const player = actor ?? world.getPlayer(1);
     if (!player || !player.alive) return null;
 
     let best: NearbyInteraction | null = null;
     let bestScore = Infinity;
+
+    // Highest priority: revive a downed local co-op partner!
+    for (const mate of world.getPlayers()) {
+      if (mate.id === player.id || mate.alive) continue;
+      const d = Math.hypot(mate.x - player.x, mate.z - player.z);
+      if (d <= 4.4 && d - 4.0 < bestScore) {
+        bestScore = d - 4.0;
+        best = { kind: 'revive', dist: d, entity: mate };
+      }
+    }
+
     for (const ent of world.entities.values()) {
-      if (ent.id === player.id || !ent.alive) continue;
+      if (world.isHumanPlayer(ent.id) || !ent.alive) continue;
       const d = Math.hypot(ent.x - player.x, ent.z - player.z);
       const limit = ent.disposition === 'friendly' ? maxDist : maxDist + 1.2;
       // Gently de-prioritize already-recruited allies so nearby campfires, shrines, and new friends win [F]!
@@ -302,14 +341,14 @@ export class OpenWorldManager {
     return best;
   }
 
-  /** Finds the closest living non-player creature (for `[I] Inspect SCL`). */
-  findNearestInspectableCreature(world: GameWorld, maxDist = 14.0): Entity | null {
-    const player = world.getPlayer();
+  /** Finds the closest living non-player creature near `actor` (for `[I] Inspect SCL`). */
+  findNearestInspectableCreature(world: GameWorld, maxDist = 14.0, actor?: Entity | null): Entity | null {
+    const player = actor ?? world.getPlayer(1);
     if (!player) return null;
     let best: Entity | null = null;
     let bestD = maxDist;
     for (const ent of world.entities.values()) {
-      if (ent.id === player.id || !ent.alive) continue;
+      if (world.isHumanPlayer(ent.id) || !ent.alive) continue;
       const d = Math.hypot(ent.x - player.x, ent.z - player.z);
       if (d < bestD) {
         bestD = d;
@@ -319,10 +358,23 @@ export class OpenWorldManager {
     return best;
   }
 
-  /** Befriends/dismisses a friendly creature, or rests at a healing POI. Returns a status message. */
-  interact(world: GameWorld, target: NearbyInteraction): string | null {
-    const player = world.getPlayer();
+  /** Revives a downed co-op partner, befriends/dismisses a friendly creature, or rests at a healing POI. */
+  interact(world: GameWorld, target: NearbyInteraction, actor?: Entity | null): string | null {
+    const player = actor ?? world.getPlayer(1);
     if (!player || !player.alive) return null;
+
+    if (target.kind === 'revive' && target.entity) {
+      const partner = target.entity;
+      if (partner.alive) return null;
+      partner.alive = true;
+      partner.deathTime = 0;
+      partner.hp = Math.max(1, Math.round(partner.maxHp * 0.6));
+      partner.poise = partner.maxPoise;
+      partner.staggerTimer = 0;
+      partner.activeAbility = null;
+      partner.speech = { text: 'BACK IN ACTION!', timer: 2.2 };
+      return `${player.name} revived ${partner.name}!`;
+    }
 
     if (target.kind === 'creature' && target.entity) {
       const ent = target.entity;
@@ -343,8 +395,12 @@ export class OpenWorldManager {
         ent.faction = 'ally';
         ent.hp = ent.maxHp;
         ent.speech = { text: "I'M WITH YOU! LET'S GO!", timer: 2.6 };
-        // Friendly gift: gentle heal on recruit!
-        player.hp = Math.min(player.maxHp, player.hp + Math.round(player.maxHp * 0.25));
+        // Friendly gift: gentle heal on recruit for all living human explorers!
+        for (const p of world.getPlayers()) {
+          if (p.alive) {
+            p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.25));
+          }
+        }
         return `${ent.name} joined your party! (+25% HP)`;
       }
       if (ent.disposition === 'neutral' && !ent.provoked) {
@@ -358,9 +414,18 @@ export class OpenWorldManager {
       const poi = target.poi;
       this.discoveredPois.set(poi.id, poi);
       if (poi.canHeal) {
-        player.hp = player.maxHp;
-        player.poise = player.maxPoise;
-        player.staggerTimer = 0;
+        for (const p of world.getPlayers()) {
+          const wasDown = !p.alive;
+          p.alive = true;
+          p.deathTime = 0;
+          p.hp = p.maxHp;
+          p.poise = p.maxPoise;
+          p.staggerTimer = 0;
+          if (wasDown) {
+            p.activeAbility = null;
+            p.speech = { text: 'REVIVED!', timer: 2.0 };
+          }
+        }
         for (const mate of this.getParty(world)) {
           mate.hp = mate.maxHp;
           mate.poise = mate.maxPoise;
@@ -374,27 +439,31 @@ export class OpenWorldManager {
     return null;
   }
 
-  /** Restores the defeated player & party at the last visited shrine/campfire (or spawn crossroads). */
+  /** Restores all defeated human players & party at the last visited shrine/campfire (or spawn crossroads). */
   respawnPlayer(world: GameWorld): void {
-    const player = world.getPlayer();
-    if (!player) return;
+    const players = world.getPlayers();
+    if (players.length === 0) return;
     const [rx, , rz] = this.respawnPos;
-    const ry = sampleTerrainHeight(this.seed, rx, rz);
-    player.x = rx;
-    player.y = ry;
-    player.z = rz;
-    player.vx = player.vy = player.vz = 0;
-    player.grounded = true;
-    player.alive = true;
-    player.deathTime = 0;
-    player.hp = player.maxHp;
-    player.poise = player.maxPoise;
-    player.staggerTimer = 0;
-    player.activeAbility = null;
-    player.cooldowns.clear();
-    player.speech = { text: 'BACK ON THE TRAIL!', timer: 2.2 };
+    players.forEach((p, idx) => {
+      const px = rx + (idx === 0 ? 0 : 2.1);
+      const pz = rz + (idx === 0 ? 0 : 0.4);
+      const py = sampleTerrainHeight(this.seed, px, pz);
+      p.x = px;
+      p.y = py;
+      p.z = pz;
+      p.vx = p.vy = p.vz = 0;
+      p.grounded = true;
+      p.alive = true;
+      p.deathTime = 0;
+      p.hp = p.maxHp;
+      p.poise = p.maxPoise;
+      p.staggerTimer = 0;
+      p.activeAbility = null;
+      p.cooldowns.clear();
+      p.speech = { text: 'BACK ON THE TRAIL!', timer: 2.2 };
+    });
     for (const mate of this.getParty(world)) {
-      mate.x = rx + 2.4;
+      mate.x = rx - 2.4;
       mate.z = rz + 1.4;
       mate.y = sampleTerrainHeight(this.seed, mate.x, mate.z);
       mate.hp = mate.maxHp;
