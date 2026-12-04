@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EMPTY_PLAYER_INPUT, GameWorld } from '../src/sim/index.ts';
 import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
 import { OpenWorldManager, sampleTerrainHeight } from '../src/world/index.ts';
-import { GamepadManager, applyRadialDeadzone, formatPadShortLabel } from '../src/input/gamepad.ts';
+import { GamepadManager, applyRadialDeadzone, formatPadShortLabel, resolveSelectSlotForPad } from '../src/input/gamepad.ts';
 import type { GamepadButtonLike, GamepadLike } from '../src/input/gamepad.ts';
 
 function makeFakePad(
@@ -144,6 +144,18 @@ test('GamepadManager hot-plug transitions 0 -> 1 -> 2 -> 1 -> 0 promote remainin
   const r4 = mgr.poll(0.016);
   assert.equal(r4.connectedCount, 0);
   assert.equal(r4.prevConnectedCount, 1);
+
+  // Character-select ownership: every gamepad strictly edits only its own human slot
+  assert.equal(resolveSelectSlotForPad(0, 0, '1p-ai'), null);
+  assert.equal(resolveSelectSlotForPad(0, 1, '1p-ai'), 1);
+  assert.equal(resolveSelectSlotForPad(1, 1, '1p-ai'), null);
+  assert.equal(resolveSelectSlotForPad(0, 1, '1p-2p'), 2); // KB=1P, single pad=2P
+  assert.equal(resolveSelectSlotForPad(0, 2, '1p-2p'), 1);
+  assert.equal(resolveSelectSlotForPad(1, 2, '1p-2p'), 2);
+  assert.equal(resolveSelectSlotForPad(0, 2, '1p-ai'), 1);
+  assert.equal(resolveSelectSlotForPad(1, 2, '1p-ai'), null);
+  assert.equal(resolveSelectSlotForPad(0, 2, 'ai-ai'), null);
+  assert.equal(resolveSelectSlotForPad(1, 2, 'ai-ai'), null);
 });
 
 test('GameWorld 1P vs 2P Arena disables AI for both fighters, moves independently, and buffers both during hitstop', () => {
