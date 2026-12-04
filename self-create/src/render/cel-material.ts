@@ -14,6 +14,7 @@ import {
   clamp,
   dot,
   float,
+  length,
   max,
   mix,
   normalLocal,
@@ -35,6 +36,10 @@ export interface CelMaterialRig {
   readonly hitFlashMaterial: MeshBasicNodeMaterial;
   readonly outlineWidth: { value: number };
   readonly worldOutlineWidth: { value: number };
+  readonly fogColor: { value: Color };
+  readonly fogNear: { value: number };
+  readonly fogFar: { value: number };
+  readonly fogStrength: { value: number };
 }
 
 /** Exact IEC 61966-2-1 sRGB -> linear transfer so vivid sRGB palettes aren't washed out by SRGBColorSpace output. */
@@ -69,6 +74,11 @@ function toLinearColorBuffer(src: Float32Array, hdr = false): Float32Array {
 export function createCelMaterialRig(): CelMaterialRig {
   const outlineWidth = uniform(0.024);
   const worldOutlineWidth = uniform(0.016);
+  // Optional dreamy biome horizon haze (disabled in Arena & Portrait renders via fogStrength = 0)
+  const fogColor = uniform(new Color(0xe6f3fc));
+  const fogNear = uniform(42.0);
+  const fogFar = uniform(76.0);
+  const fogStrength = uniform(0.0);
   // Upper-left-front studio key light matching the reference illustration
   const keyDirUniform = uniform(vec3(-0.46, 0.76, 0.56));
 
@@ -108,7 +118,13 @@ export function createCelMaterialRig(): CelMaterialRig {
     .mul(aMatProps.x);
   const rimLight = mix(aColor, vec3(1.0, 0.99, 0.96), float(0.55)).mul(rimMask.mul(0.28));
 
-  const bodyColor = poppedCel.add(vec3(spec, spec, spec)).add(rimLight).add(aEmissive);
+  const camDist = length(cameraPosition.sub(positionWorld));
+  const fogFactor = smoothstep(fogNear, fogFar, camDist).mul(fogStrength);
+  const bodyColor = mix(
+    poppedCel.add(vec3(spec, spec, spec)).add(rimLight).add(aEmissive),
+    fogColor,
+    fogFactor,
+  );
 
   const bodyMaterial = new MeshBasicNodeMaterial({
     side: FrontSide,
@@ -123,7 +139,7 @@ export function createCelMaterialRig(): CelMaterialRig {
     toneMapped: false,
   });
   outlineMaterial.positionNode = positionLocal.add(normalize(normalLocal).mul(outlineWidth));
-  outlineMaterial.colorNode = aInk;
+  outlineMaterial.colorNode = mix(aInk, fogColor, fogFactor);
 
   // Watertight architectural ink hull using pre-computed mitered corner directions (aOutlineDir)
   const aOutlineDir = attribute('aOutlineDir', 'vec3');
@@ -132,7 +148,7 @@ export function createCelMaterialRig(): CelMaterialRig {
     toneMapped: false,
   });
   worldOutlineMaterial.positionNode = positionLocal.add(aOutlineDir.mul(worldOutlineWidth));
-  worldOutlineMaterial.colorNode = aInk;
+  worldOutlineMaterial.colorNode = mix(aInk, fogColor, fogFactor);
 
   const hitFlashMaterial = new MeshBasicNodeMaterial({
     color: new Color(0xfffef2),
@@ -147,6 +163,10 @@ export function createCelMaterialRig(): CelMaterialRig {
     hitFlashMaterial,
     outlineWidth,
     worldOutlineWidth,
+    fogColor,
+    fogNear,
+    fogFar,
+    fogStrength,
   };
 }
 

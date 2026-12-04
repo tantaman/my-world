@@ -28,6 +28,10 @@ import { buildMeshedGeometry, createCelMaterialRig } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
 import { buildWorldVisual } from './world-builder.ts';
 import type { BuiltWorldVisual } from './world-builder.ts';
+import { buildChunkVisual, createOpenWorldSharedMaterials } from './terrain-mesh.ts';
+import type { BuiltChunkVisual } from './terrain-mesh.ts';
+import { sampleSkyColor } from '../world/index.ts';
+import type { OpenWorldManager } from '../world/index.ts';
 
 interface CachedPartMesh {
   readonly geometries: readonly BufferGeometry[];
@@ -89,6 +93,12 @@ export interface ScreenOverlayItem {
   readonly poiseRatio?: number;
   readonly staggered?: boolean;
   readonly name?: string;
+  readonly entityId?: number;
+  readonly disposition?: 'friendly' | 'neutral' | 'enemy';
+  readonly recruited?: boolean;
+  readonly provoked?: boolean;
+  readonly isBoss?: boolean;
+  readonly title?: string | null;
 }
 
 export class ArenaRenderer {
@@ -103,8 +113,15 @@ export class ArenaRenderer {
   private readonly entityVisuals = new Map<number, EntityVisual>();
   private readonly projVisuals = new Map<number, Group>();
   private fallbackStageGroup: Group | null = null;
+  private keyLight: DirectionalLight | null = null;
   private activeWorldBlueprint: CompiledWorld | null = null;
   private activeWorldVisual: BuiltWorldVisual | null = null;
+  private readonly openWorldGroup = new Group();
+  private readonly chunkVisuals = new Map<string, BuiltChunkVisual>();
+  private openWorldSeed: number | null = null;
+  private readonly owMats = createOpenWorldSharedMaterials();
+  private readonly currentSkyCol = new Color(0xe6f3fc);
+  private readonly targetSkyCol = new Color(0xe6f3fc);
 
   private readonly telegraphs: TelegraphVisual[] = [];
   private readonly shockwaves: ShockwaveVisual[] = [];
@@ -175,7 +192,10 @@ export class ArenaRenderer {
     keyLight.shadow.camera.bottom = -ext;
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.radius = 2.5;
+    this.keyLight = keyLight;
     this.scene.add(keyLight);
+    this.scene.add(keyLight.target);
+    this.scene.add(this.openWorldGroup);
 
     const stage = new Group();
     this.fallbackStageGroup = stage;
@@ -258,9 +278,88 @@ export class ArenaRenderer {
     }
   }
 
+  /** Clears all streamed infinite-wilderness chunk meshes (when switching seed or entering Arena mode). */
+  clearOpenWorldVisuals(): void {
+    for (const vis of this.chunkVisuals.values()) {
+      this.openWorldGroup.remove(vis.group);
+      vis.dispose();
+    }
+    this.chunkVisuals.clear();
+    this.openWorldSeed = null;
+    this.openWorldGroup.visible = false;
+    this.rig.fogStrength.value = 0.0;
+    if (this.keyLight) {
+      this.keyLight.position.set(-14, 30, 16);
+      this.keyLight.target.position.set(0, 0, 0);
+      this.keyLight.target.updateMatrixWorld();
+    }
+  }
+
+  /** Streams cel-shaded terrain & POI chunk meshes for infinite Explore mode. */
+  syncOpenWorld(manager: OpenWorldManager | null, maxBuildPerFrame = 6): void {
+    if (!manager) {
+      if (this.chunkVisuals.size > 0 || this.openWorldSeed !== null) {
+        this.clearOpenWorldVisuals();
+      }
+      return;
+    }
+
+    if (this.openWorldSeed !== manager.seed) {
+      this.clearOpenWorldVisuals();
+      this.openWorldSeed = manager.seed;
+      const [sr, sg, sb] = sampleSkyColor(manager.seed, 0, 0);
+      this.currentSkyCol.setRGB(sr, sg, sb, SRGBColorSpace);
+      this.scene.background = this.currentSkyCol;
+      this.rig.fogColor.value.copy(this.currentSkyCol);
+    }
+
+    this.openWorldGroup.visible = true;
+    if (this.fallbackStageGroup) this.fallbackStageGroup.visible = false;
+    if (this.activeWorldVisual) this.activeWorldVisual.group.visible = false;
+
+    // Dispose unloaded chunk visuals immediately
+    for (const [key, vis] of [...this.chunkVisuals.entries()]) {
+      if (!manager.loadedChunks.has(key)) {
+        this.openWorldGroup.remove(vis.group);
+        vis.dispose();
+        this.chunkVisuals.delete(key);
+      }
+    }
+
+    // Build newly loaded chunk visuals (amortized during running so there's zero frame hitch)
+    let built = 0;
+    for (const [key, chunk] of manager.loadedChunks) {
+      if (this.chunkVisuals.has(key)) continue;
+      const vis = buildChunkVisual(manager.seed, chunk, this.rig, this.owMats.shadowMat, this.owMats.waterMat);
+      this.openWorldGroup.add(vis.group);
+      this.chunkVisuals.set(key, vis);
+      built++;
+      if (built >= maxBuildPerFrame) break;
+    }
+  }
+
   /** Rebuilds the 3D cel-shaded world scene whenever `world.activeWorld` reference changes. */
-  private syncWorldVisual(compiled: CompiledWorld | null): void {
-    if (compiled === this.activeWorldBlueprint) return;
+  private syncWorldVisual(compiled: CompiledWorld | null, isOpenWorld: boolean): void {
+    if (isOpenWorld) {
+      if (this.fallbackStageGroup) this.fallbackStageGroup.visible = false;
+      if (this.activeWorldVisual) this.activeWorldVisual.group.visible = false;
+      this.rig.fogStrength.value = 1.0;
+      this.rig.fogNear.value = 40.0;
+      this.rig.fogFar.value = 72.0;
+      return;
+    }
+    this.rig.fogStrength.value = 0.0;
+    if (this.activeWorldVisual) this.activeWorldVisual.group.visible = true;
+
+    if (compiled === this.activeWorldBlueprint) {
+      if (compiled && this.activeWorldVisual) {
+        this.scene.background = this.activeWorldVisual.skyColor;
+      } else if (!compiled) {
+        this.scene.background = new Color(0xedf3fb);
+        if (this.fallbackStageGroup) this.fallbackStageGroup.visible = true;
+      }
+      return;
+    }
     this.activeWorldBlueprint = compiled;
 
     if (this.activeWorldVisual) {
@@ -320,11 +419,12 @@ export class ArenaRenderer {
     let minX = Infinity, minY = Infinity, minZ = Infinity;
     let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
 
+    const effectiveRes = bp.id.startsWith('being/wild-') ? Math.min(this.meshRes, 18) : this.meshRes;
     const walk = (part: CompiledRigPart, accX: number, accY: number, accZ: number) => {
       const px = accX + part.offset[0];
       const py = accY + part.offset[1];
       const pz = accZ + part.offset[2];
-      const meshes = part.sdfParts.length > 0 ? meshSdfParts(part.sdfParts, { resolution: this.meshRes }) : [];
+      const meshes = part.sdfParts.length > 0 ? meshSdfParts(part.sdfParts, { resolution: effectiveRes }) : [];
       const geos: BufferGeometry[] = [];
       let pMinY = Infinity;
       for (const m of meshes) {
@@ -513,7 +613,7 @@ export class ArenaRenderer {
     if (!this.initialized) return [];
 
     // 0. Sync cel-shaded 3D diorama world blueprint (rebuilds only on live world edits!)
-    this.syncWorldVisual(world.activeWorld);
+    this.syncWorldVisual(world.activeWorld, world.openWorldMode);
 
     for (const ev of events) this.handleEvent(ev);
 
@@ -622,7 +722,8 @@ export class ArenaRenderer {
       } else {
         pt.vy += pt.gravity * dt;
         pt.mesh.position.x += pt.vx * dt;
-        pt.mesh.position.y = Math.max(0.05, pt.mesh.position.y + pt.vy * dt);
+        const floorY = world.baseGroundHeightAt(pt.mesh.position.x, pt.mesh.position.z) + 0.05;
+        pt.mesh.position.y = Math.max(floorY, pt.mesh.position.y + pt.vy * dt);
         pt.mesh.position.z += pt.vz * dt;
         const shrink = 1 - pt.age / pt.duration;
         pt.mesh.scale.setScalar(Math.max(0.01, pt.baseScale * shrink));
@@ -649,6 +750,9 @@ export class ArenaRenderer {
         // Shift target down so both 3D fighters + Corner Market rooftop sign frame cleanly above the deck
         desiredTarget.set(0, -0.18, 0.2);
       }
+    } else if (player && world.openWorldMode) {
+      // Smooth Tunic / Short Hike elevated 3/4 adventure follow camera
+      desiredTarget.set(player.x, player.y + 1.05, player.z);
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
       const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
@@ -685,9 +789,26 @@ export class ArenaRenderer {
       shakeY = Math.cos(world.tick * 2.7) * s * 0.35;
     }
 
+    // Move directional shadow frustum & blend sky/horizon fog smoothly in infinite Explore mode
+    if (world.openWorldMode && this.openWorldSeed !== null && player) {
+      if (this.keyLight) {
+        // Snap light anchor to 0.5m grid so crisp cel shadows don't shimmer during motion
+        const sx = Math.round(player.x * 2) * 0.5;
+        const sz = Math.round(player.z * 2) * 0.5;
+        this.keyLight.target.position.set(sx, player.y, sz);
+        this.keyLight.position.set(sx - 14, player.y + 30, sz + 16);
+        this.keyLight.target.updateMatrixWorld();
+      }
+      const [sr, sg, sb] = sampleSkyColor(this.openWorldSeed, player.x, player.z);
+      this.targetSkyCol.setRGB(sr, sg, sb, SRGBColorSpace);
+      this.currentSkyCol.lerp(this.targetSkyCol, 1 - Math.exp(-2.2 * Math.max(0, dt)));
+      this.scene.background = this.currentSkyCol;
+      this.rig.fogColor.value.copy(this.currentSkyCol);
+    }
+
     this.camera.position.set(
       this.camTarget.x + Math.sin(activeYaw) * horiz + shakeX,
-      Math.max(1.2, camY + shakeY),
+      Math.max(this.camTarget.y + 1.2, camY + shakeY),
       this.camTarget.z + Math.cos(activeYaw) * horiz,
     );
     this.camera.lookAt(this.camTarget);
@@ -714,12 +835,15 @@ export class ArenaRenderer {
     };
 
     for (const ent of world.entities.values()) {
+      const distToPlayer = player ? Math.hypot(ent.x - player.x, ent.z - player.z) : 0;
+      if (world.openWorldMode && distToPlayer > 32 && ent.id !== world.playerId) continue;
+
       if (ent.speech) {
-        const pt = toScreen(ent.x, ent.y + 2.8, ent.z);
+        const pt = toScreen(ent.x, ent.y + 2.85, ent.z);
         if (pt) overlays.push({ kind: 'speech', x: pt[0], y: pt[1], text: ent.speech.text });
       }
-      if (ent.id !== world.playerId && ent.alive && !ent.tags.has('boss')) {
-        const pt = toScreen(ent.x, ent.y + 2.7, ent.z);
+      if (ent.id !== world.playerId && ent.alive && (world.openWorldMode || !ent.tags.has('boss'))) {
+        const pt = toScreen(ent.x, ent.y + 2.55, ent.z);
         if (pt) {
           overlays.push({
             kind: 'health',
@@ -728,6 +852,12 @@ export class ArenaRenderer {
             poiseRatio: ent.poise / ent.maxPoise,
             staggered: ent.staggerTimer > 0,
             name: ent.name,
+            entityId: ent.id,
+            disposition: ent.disposition,
+            recruited: ent.recruited,
+            provoked: ent.provoked,
+            isBoss: ent.tags.has('boss'),
+            title: ent.title,
           });
         }
       }
@@ -757,6 +887,12 @@ export class ArenaRenderer {
     this.particles.length = 0;
     this.damageNumbers.length = 0;
     this.shakeTime = 0;
+  }
+
+  /** Instantly centers the adventure camera on the player (e.g. spawn, respawn, seed change). */
+  snapCameraToPlayer(world: GameWorld): void {
+    const p = world.getPlayer();
+    if (p) this.camTarget.set(p.x, p.y + 1.05, p.z);
   }
 
   snapCamera(world?: GameWorld): void {
@@ -848,9 +984,12 @@ export class ArenaRenderer {
     pCam.updateMatrixWorld();
 
     const prevOutline = this.rig.outlineWidth.value;
+    const prevFog = this.rig.fogStrength.value;
     this.rig.outlineWidth.value = Math.max(0.016, dist * 0.0052);
+    this.rig.fogStrength.value = 0.0;
     this.renderer.render(pScene, pCam);
     this.rig.outlineWidth.value = prevOutline;
+    this.rig.fogStrength.value = prevFog;
 
     // Crop centered square from rendered frame into a clean portrait canvas
     const out = document.createElement('canvas');
