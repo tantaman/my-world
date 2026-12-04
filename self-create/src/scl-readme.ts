@@ -81,7 +81,7 @@ export function buildStarterFighterSource(opts: StarterFighterOptions): string {
     {:name :fire :kind :active :duration 0.12
      :on-start (fn [{:keys [self state]}]
                  (let [angles (if (= (:phase state) 2) [-10 10] [0])
-                       origin (v+ (:pos self) [0 1.05 0.5])]
+                       origin (v+ (:pos self) (vrot-y [0 1.05 0.5] (:yaw self)))]
                    (conj
                      (vec (for [a angles]
                             [:projectile/fire :proj/${prefix}-orb {:at origin :dir (vrot-y [0 0 1] (+ (:yaw self) a))}]))
@@ -184,7 +184,7 @@ export function buildStarterFighterSource(opts: StarterFighterOptions): string {
             (and (>= (:dist target) 4.4) (rng/chance 0.36))
             [[:face (:pos target)] [:cast :ability/${prefix}-shot {:target (:pos target)}]]
             :else
-            [[:move/toward (:pos target) :speed 1.08 :stop-dist 2.2]])))}}
+            [[:move/toward (:pos target) :speed 1.08 :stop-dist 2.2]])))}} ;; closes :tick, :combat, and :states
     :on {:stagger (fn [_] [[:say "FLICKER...!" :duration 1.6]])
          :death   (fn [{:keys [self]}] [[:say "BURNED OUT..." :duration 2.0]
                                         [:sound/play :sound/${prefix}-ping {:at (:pos self) :pitch 0.55}]])}}})
@@ -227,7 +227,11 @@ You are writing a **complete, standalone 3D playable fighter** for **self-create
 - **Push facial features forward on \`+Z\`** (eyes, visor, mouth, emblem) so they sit slightly proud of the head/torso rather than buried inside the SDF.
 - **\`radial\` signature**: \`(radial n form)\` or \`(radial n {:axis :y :offset 0} form)\` — the count \`n\` is the **first argument**, NOT \`{:count n}\`.
 - **Colors**: always construct colors with \`(rgb "#rrggbb")\` or \`(rgb r g b)\` in \`0..1\`.
-- **Double-check closing delimiters** on nested \`:states {:combat {:tick (fn [...] ...)}}\` maps and \`(part ...)\` / \`(joint ...)\` trees.
+- **Double-check closing delimiters** before outputting:
+  - Every \`(part ... {:form (union ...)})\` closes \`(union ...)\` **before** \`}\`, and the last child \`(joint ...)\` inside \`:torso\` adds one extra \`)\` to close \`(part :torso ...)\`.
+  - Inside \`:brain\`, close **both** the state map AND the \`:states\` map (\`}}\`) before starting \`:on\`.
+- **Keep \`:cooldown\` >= total stage duration** (sum of \`:duration\`s in \`:stages\`) so the HUD never shows an ability off cooldown while it is still recovering.
+- **Muzzle offsets**: rotate forward offsets with \`(vrot-y [0 y z] (:yaw self))\` so projectiles spawn in front of the fighter regardless of facing direction.
 
 ---
 
@@ -327,7 +331,7 @@ Build \`:body\` with nested \`part\` and \`joint\` nodes. Geometry inside a chil
 \`{:hp 200..340 :poise 60..120 :armor 2..18 :speed 3.4..6.8 :run-mult 1.4 :turn-rate 480 :jump-speed 9.2 :radius 0.55..0.85 :mass 45..110}\`
 
 ### \`defability\`
-- \`:verb\`: \`:melee\`, \`:ranged\`, \`:aoe\`, \`:dash\`, \`:block\`, \`:use\`, \`:tinker\`, \`:summon\`, \`:emote\`
+- \`:verb\`: \`:melee\`, \`:ranged\`, \`:aoe\`, \`:dash\`, \`:block\`, \`:use\`, \`:tinker\`, \`:summon\`, \`:emote\` *(Note: \`:verb :dash\` applies its dash velocity impulse automatically on its \`:active\` stage — do not also emit \`[:action :dash]\`.)*
 - \`:style\`: \`:swing\`, \`:slam\`, \`:thrust\`, \`:spin\`, \`:bite\`, \`:shoot\`, \`:lob\`, \`:volley\`, \`:beam\`, \`:cone\`, \`:shockwave\`, \`:dodge\`, \`:charge\`, \`:guard\`, \`:interact\`, \`:repair\`, \`:roar\`, \`:taunt\`
 - \`:move-policy\`: \`:free\` | \`:slow\` | \`:locked\` (optional \`:move-speed-mult 0.5\`)
 - \`:cooldown\` (seconds, e.g. \`0.45\` primary, \`0.9..1.7\` ranged/aoe, \`1.1..1.6\` dash, \`1.8..2.4\` special/taunt)
@@ -338,7 +342,7 @@ Build \`:body\` with nested \`part\` and \`joint\` nodes. Geometry inside a chil
 \`\`\`clojure
 (defprojectile :proj/my-bolt
   {:form (paint glow (sphere 0.22))
-   :radius 0.24 :speed 18.0 :gravity 0.5 :homing 0 :lifetime 2.4
+   :radius 0.24 :speed 18.0 :gravity 0.5 :homing 0 :lifetime 2.4 ;; :homing is deg/sec (0 = straight, 45..120 = curving)
    :damage 18 :poise-damage 14 :knockback 5.5
    :color (rgb "#fde047")})
 \`\`\`
@@ -382,7 +386,7 @@ Return a vector of pure intents (or \`nil\`):
 - \`[:fx/emit :shake {:intensity 0.4 :duration 0.2}]\`
 - \`[:sound/play :sound/id {:at [x y z] :pitch 1.0 :gain 0.8}]\`
 - \`[:say "CATCHPHRASE!" :duration 2.0]\`
-- \`[:buff/apply (:id self) {:stat :speed :mult 1.25 :duration 999}]\`
+- \`[:buff/apply (:id self) {:stat :speed :mult 1.25 :duration 999}]\` *(currently only \`:speed\` is supported, clamped to \`0.25..2.5\`)*
 - \`[:state/assoc :key val ...]\` / \`[:goto :other-state]\`
 
 ---

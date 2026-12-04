@@ -444,10 +444,350 @@ const CORE_ORIGINALS: readonly RosterEntry[] = [
   },
 ];
 
+const BOSS_ROSTER: readonly RosterEntry[] = [
+  // ── 17. The Unmaker (World Ender) ──────────────────────────────────────
+  {
+    id: 'being/the-unmaker',
+    name: 'The Unmaker',
+    role: 'World Ender',
+    gait: 'Biped',
+    color: '#b91c1c',
+    ink: '#160303',
+    blurb: 'Horned obsidian demon crowned in gold, unleashing World Ender slashes, homing hellfire, and apocalyptic shockwaves.',
+    stats: { hp: 340, speed: 5.2, poise: 120, power: 10 },
+    moves: { primary: 'World Ender', secondary: 'Doom Bolt', dash: 'Void Step' },
+    source: `
+(ns workshop.the-unmaker)
+
+;; THE UNMAKER — WORLD ENDER (polished from GPT's SCL character!)
+
+(def infernal  {:color (rgb "#c92424") :shade (rgb "#6e0f0f") :ink (rgb "#1f0404") :rim 0.72})
+(def abyss     {:color (rgb "#2b213a") :shade (rgb "#161021") :ink (rgb "#08050d") :metallic 0.42 :rim 0.35})
+(def bone      {:color (rgb "#ece2ce") :shade (rgb "#a8977e") :ink (rgb "#2b201a")})
+(def fire      {:color (rgb "#ff5500") :shade (rgb "#b82000") :ink (rgb "#360700")
+                :emissive (rgb "#ff2a00") :emissive-strength 1.15})
+(def gold      {:color (rgb "#f2ad3d") :shade (rgb "#9c5210") :ink (rgb "#381800") :metallic 0.68})
+(def void-glow {:color (rgb "#d938ff") :ink (rgb "#3c004a")
+                :emissive (rgb "#b000ff") :emissive-strength 1.1})
+
+;; SOUNDS
+
+(defsound :sound/unmaker-roar
+  {:duration 1.0
+   :layers [{:osc :saw :freq [95 28] :curve :exp
+             :env {:a 0.03 :d 0.75 :s 0.1} :gain 0.85}
+            {:osc :noise :filter {:type :lowpass :freq [450 90]}
+             :env {:a 0.02 :d 0.88 :s 0.0} :gain 0.72}]})
+
+(defsound :sound/unmaker-doom
+  {:duration 0.65
+   :layers [{:osc :square :freq [58 22] :curve :exp
+             :env {:a 0.01 :d 0.58 :s 0.0} :gain 0.72}
+            {:osc :saw :freq [180 42] :curve :exp
+             :env {:a 0.01 :d 0.54 :s 0.0} :gain 0.52}]})
+
+;; PROJECTILE
+
+(defprojectile :proj/unmaker-hellfire
+  {:form (union
+           (paint fire (sphere 0.34))
+           (paint void-glow (at [0 0 0.20] (sphere 0.16)))
+           (paint gold (rot [90 0 0] (torus 0.39 0.05))))
+   :radius 0.38
+   :speed 18.5
+   :gravity 0.0
+   :homing 55.0
+   :lifetime 3.2
+   :damage 22
+   :poise-damage 24
+   :knockback 8.5
+   :color (rgb "#ff3300")})
+
+;; ABILITY 1 — WORLD ENDER
+
+(defability :ability/unmaker-claw
+  {:name "World Ender"
+   :verb :melee
+   :style :swing
+   :move-policy :slow
+   :move-speed-mult 0.62
+   :cooldown 0.54
+   :range [0 4.2]
+   :stages
+   [{:name :windup :kind :telegraph :duration 0.11
+     :on-start
+     (fn [{:keys [self]}]
+       [[:sound/play :sound/unmaker-doom {:at (:pos self) :pitch 0.85}]])}
+    {:name :obliterate :kind :active :duration 0.22 :lock-facing true
+     :on-start
+     (fn [{:keys [self]}]
+       (let [hit (v+ (:pos self) (vrot-y [0 1.1 1.7] (:yaw self)))]
+         [[:damage/cone {:range 4.2 :angle 135 :amount 36 :poise 40 :knockback 11.5}]
+          [:fx/emit :burst {:at hit :count 14 :color (rgb "#ff2a00")}]
+          [:fx/emit :shake {:intensity 0.55 :duration 0.22}]
+          [:sound/play :sound/unmaker-roar {:at hit :pitch 1.05 :gain 0.75}]]))}
+    {:name :recovery :kind :recovery :duration 0.14}]})
+
+;; ABILITY 2 — DOOM BOLT
+
+(defability :ability/unmaker-hellfire
+  {:name "Doom Bolt"
+   :verb :ranged
+   :style :shoot
+   :move-policy :free
+   :cooldown 1.25
+   :range [0 26.0]
+   :stages
+   [{:name :charge :kind :telegraph :duration 0.12
+     :on-start
+     (fn [{:keys [self]}]
+       [[:fx/emit :burst {:at (v+ (:pos self) [0 1.4 0]) :count 7 :color (rgb "#b000ff")}]])}
+    {:name :fire :kind :active :duration 0.12
+     :on-start
+     (fn [{:keys [self state]}]
+       (let [origin (v+ (:pos self) (vrot-y [0 1.45 0.75] (:yaw self)))
+             angles (if (:enraged state) [-12 12] [0])]
+         (conj
+           (vec (for [a angles]
+                  [:projectile/fire :proj/unmaker-hellfire
+                   {:at origin :dir (vrot-y [0 0 1] (+ (:yaw self) a))}]))
+           [:sound/play :sound/unmaker-doom {:at origin :pitch 1.3}])))}
+    {:name :recover :kind :recovery :duration 0.10}]})
+
+;; ABILITY 3 — VOID STEP
+
+(defability :ability/unmaker-voidstep
+  {:name "Void Step"
+   :verb :dash
+   :style :dodge
+   :move-policy :free
+   :interruptible false
+   :cooldown 1.35
+   :range [0 9.0]
+   :stages
+   [{:name :vanish :kind :active :duration 0.24 :lock-facing true
+     :on-start
+     (fn [{:keys [self]}]
+       [[:buff/apply (:id self) {:stat :speed :mult 1.45 :duration 0.8}]
+        [:fx/emit :smoke {:at (:pos self) :count 12}]
+        [:fx/emit :burst {:at (:pos self) :count 10 :color (rgb "#b000ff")}]
+        [:sound/play :sound/unmaker-doom {:at (:pos self) :pitch 1.6 :gain 0.7}]])}
+    {:name :return :kind :recovery :duration 0.08}]})
+
+;; ABILITY 4 — APOCALYPSE
+
+(defability :ability/unmaker-apocalypse
+  {:name "Apocalypse"
+   :verb :aoe
+   :style :shockwave
+   :move-policy :locked
+   :interruptible false
+   :cooldown 3.6
+   :range [0 12.0]
+   :stages
+   [{:name :judgment :kind :telegraph :duration 0.48
+     :on-start
+     (fn [{:keys [self]}]
+       [[:say "YOUR WORLD ENDS NOW." :duration 2.3]
+        [:fx/emit :telegraph-ring
+         {:at (:pos self) :radius 7.2 :duration 0.48 :color (rgb "#ff2200")}]
+        [:sound/play :sound/unmaker-roar {:at (:pos self) :pitch 0.65}]])}
+    {:name :annihilation :kind :active :duration 0.36
+     :on-start
+     (fn [{:keys [self]}]
+       [[:damage/sphere
+         {:at (:pos self) :radius 7.4 :amount 48 :poise 62 :knockback 16.0}]
+        [:fx/emit :shockwave
+         {:at (:pos self) :radius 7.4 :color (rgb "#ff2200")}]
+        [:fx/emit :burst
+         {:at (v+ (:pos self) [0 1.0 0]) :count 24 :color (rgb "#b000ff")}]
+        [:fx/emit :shake {:intensity 0.95 :duration 0.45}]
+        [:sound/play :sound/unmaker-doom {:at (:pos self) :pitch 0.55}]])}
+    {:name :recovery :kind :recovery :duration 0.24}]})
+
+;; CHARACTER DEFINITION
+
+(defbeing :being/the-unmaker
+  {:name "The Unmaker"
+   :tags #{:fighter :demon :boss :ancient}
+   :stats
+   {:hp 340
+    :poise 120
+    :armor 14
+    :speed 5.2
+    :run-mult 1.48
+    :turn-rate 560
+    :jump-speed 9.6
+    :radius 0.76
+    :mass 110}
+   :locomotion {:gait :biped :stride 2.3 :step-height 0.34 :waddle 0.15}
+   :senses {:vision-range 42 :aggro-radius 38}
+   :abilities
+   [:ability/unmaker-claw
+    :ability/unmaker-hellfire
+    :ability/unmaker-voidstep
+    :ability/unmaker-apocalypse]
+   :state {:phase 1 :enraged false}
+
+   :body
+   (part :torso
+     {:role :torso :mass 55
+      :form
+      (union
+        (paint abyss    (at [0 0.96 0] (ellipsoid [0.64 0.70 0.40])))
+        (paint infernal (at [0 1.06 0.26] (ellipsoid [0.40 0.44 0.19])))
+        (paint fire     (at [0 1.08 0.41] (sphere 0.19)))
+        (paint gold     (at [0 1.08 0.40] (rot [90 0 0] (torus 0.27 0.045))))
+        (paint gold     (at [0 0.54 0] (torus 0.49 0.05)))
+        (mirror :x (paint abyss    (at [0.62 1.32 0] (ellipsoid [0.29 0.31 0.31]))))
+        (mirror :x (paint infernal (at [0.68 1.50 0.06] (rot [0 0 -16] (cone 0.16 0.44))))))}
+
+     ;; HEAD
+     (joint :neck {:at [0 1.54 0] :role :head}
+       (part :head
+         {:role :head :mass 25
+          :form
+          (union
+            (paint abyss    (at [0 0.24 0] (ellipsoid [0.43 0.46 0.36])))
+            (paint infernal (at [0 0.34 0.18] (ellipsoid [0.33 0.27 0.24])))
+            (mirror :x (paint bone (at [0.30 0.52 0] (rot [12 0 -24] (cone 0.135 0.78)))))
+            ;; Glowing hellfire eyes + void pupils seated flush on the crimson mask
+            (mirror :x (paint fire      (at [0.16 0.34 0.38] (ellipsoid [0.105 0.09 0.06]))))
+            (mirror :x (paint void-glow (at [0.16 0.34 0.43] (sphere 0.048))))
+            ;; Snarling dark maw + downward bone fangs
+            (paint abyss    (at [0 0.06 0.33] (ellipsoid [0.23 0.095 0.08])))
+            (mirror :x (paint bone (at [0.12 0.10 0.39] (rot [180 0 0] (cone 0.045 0.14)))))
+            ;; Floating gold demon crown halo
+            (paint gold     (at [0 0.68 0.02] (torus 0.29 0.052))))}))
+
+     ;; RIGHT ARM + FORWARD-SLASHING BONE CLAWS
+     (joint :arm-right {:at [-0.62 1.28 0.02] :role :arm-right :side :right :phase 0.5}
+       (part :un-ar
+         {:role :arm :mass 16
+          :form
+          (union
+            (paint abyss    (capsule {:from [0 0 0] :to [-0.14 -0.48 0.14] :r 0.20}))
+            (paint infernal (at [-0.15 -0.52 0.16] (sphere 0.21)))
+            (paint bone     (at [-0.18 -0.60 0.26] (rot [130 0 0]  (cone 0.095 0.42))))
+            (paint bone     (at [-0.04 -0.60 0.27] (rot [128 10 0] (cone 0.095 0.42))))
+            (paint bone     (at [-0.30 -0.57 0.20] (rot [132 -14 0] (cone 0.085 0.36)))))}))
+
+     ;; LEFT ARM + FORWARD-SLASHING BONE CLAWS
+     (joint :arm-left {:at [0.62 1.28 0.02] :role :arm-left :side :left :phase 0.0}
+       (part :un-al
+         {:role :arm :mass 16
+          :form
+          (union
+            (paint abyss    (capsule {:from [0 0 0] :to [0.14 -0.48 0.14] :r 0.20}))
+            (paint infernal (at [0.15 -0.52 0.16] (sphere 0.21)))
+            (paint bone     (at [0.18 -0.60 0.26] (rot [130 0 0]   (cone 0.095 0.42))))
+            (paint bone     (at [0.04 -0.60 0.27] (rot [128 -10 0] (cone 0.095 0.42))))
+            (paint bone     (at [0.30 -0.57 0.20] (rot [132 14 0]  (cone 0.085 0.36)))))}))
+
+     ;; WINGS
+     (joint :wing-left {:at [0.50 1.44 -0.16] :role :wing :side :left :phase 0.0}
+       (part :un-wl
+         {:role :wing
+          :form
+          (union
+            (paint abyss    (at [0.48 0.18 -0.16] (rot [0 -14 -14] (ellipsoid [0.50 0.62 0.11]))))
+            (paint infernal (at [0.68 0.30 -0.15] (rot [0 0 -22] (cone 0.15 0.72))))
+            (paint bone     (at [0.84 0.58 -0.14] (rot [0 0 -30] (cone 0.08 0.58)))))}))
+
+     (joint :wing-right {:at [-0.50 1.44 -0.16] :role :wing :side :right :phase 0.5}
+       (part :un-wr
+         {:role :wing
+          :form
+          (union
+            (paint abyss    (at [-0.48 0.18 -0.16] (rot [0 14 14] (ellipsoid [0.50 0.62 0.11]))))
+            (paint infernal (at [-0.68 0.30 -0.15] (rot [0 0 22] (cone 0.15 0.72))))
+            (paint bone     (at [-0.84 0.58 -0.14] (rot [0 0 30] (cone 0.08 0.58)))))}))
+
+     ;; LEGS + FORWARD TOE CLAWS
+     (joint :leg-left {:at [0.28 0.44 0] :role :leg :side :left :phase 0.0}
+       (part :un-ll
+         {:role :leg :mass 15
+          :form
+          (union
+            (paint abyss    (tapered-capsule {:from [0 0 0] :to [0.04 -0.34 0] :r1 0.22 :r2 0.15}))
+            (paint infernal (at [0.04 -0.37 0.11] (ellipsoid [0.21 0.12 0.29])))
+            (paint bone     (at [0.04 -0.40 0.34] (rot [88 0 0] (cone 0.085 0.24)))))}))
+
+     (joint :leg-right {:at [-0.28 0.44 0] :role :leg :side :right :phase 0.5}
+       (part :un-lr
+         {:role :leg :mass 15
+          :form
+          (union
+            (paint abyss    (tapered-capsule {:from [0 0 0] :to [-0.04 -0.34 0] :r1 0.22 :r2 0.15}))
+            (paint infernal (at [-0.04 -0.37 0.11] (ellipsoid [0.21 0.12 0.29])))
+            (paint bone     (at [-0.04 -0.40 0.34] (rot [88 0 0] (cone 0.085 0.24)))))}))
+
+     ;; TAIL
+     (joint :tail {:at [0 0.60 -0.30] :role :tail :phase 0.3}
+       (part :un-tail
+         {:role :tail
+          :form
+          (union
+            (paint abyss
+              (tube {:points [[0 0 0] [0.10 -0.10 -0.35] [0.28 -0.04 -0.70] [0.35 0.15 -1.0]]
+                     :r 0.105}))
+            (paint infernal
+              (at [0.35 0.15 -1.0] (rot [-68 -14 0] (cone 0.15 0.40)))))})))
+
+   :brain
+   {:initial :combat
+    :tick-rate 8
+    :states
+    {:combat
+     {:tick
+      (fn [{:keys [self target state]}]
+        (when (some? target)
+          (cond
+            (and (< (:hp-ratio self) 0.5) (not (:enraged state)))
+            [[:state/assoc :enraged true :phase 2]
+             [:say "I AM ETERNAL. I AM INEVITABLE." :duration 2.8]
+             [:sound/play :sound/unmaker-roar {:at (:pos self) :pitch 0.7}]
+             [:fx/emit :shockwave {:at (:pos self) :radius 7.5 :color (rgb "#ff2200")}]
+             [:buff/apply (:id self) {:stat :speed :mult 1.38 :duration 999}]]
+
+            (<= (:dist target) 3.9)
+            [[:face (:pos target)]
+             [:cast :ability/unmaker-claw {:target (:pos target)}]]
+
+            (and (<= (:dist target) 6.8) (rng/chance 0.18))
+            [[:face (:pos target)]
+             [:cast :ability/unmaker-apocalypse {:target (:pos target)}]]
+
+            (and (>= (:dist target) 8.0) (rng/chance 0.28))
+            [[:face (:pos target)]
+             [:cast :ability/unmaker-voidstep {:target (:pos target)}]]
+
+            (and (>= (:dist target) 4.8) (rng/chance 0.38))
+            [[:face (:pos target)]
+             [:cast :ability/unmaker-hellfire {:target (:pos target)}]]
+
+            :else
+            [[:move/toward (:pos target) :speed (if (:enraged state) 1.30 1.08) :stop-dist 2.6]])))}}
+    :on
+    {:stagger
+     (fn [{:keys [self]}]
+       [[:say "YOU CANNOT HURT ME." :duration 2.0]
+        [:fx/emit :burst {:at (:pos self) :count 14 :color (rgb "#b000ff")}]])
+     :death
+     (fn [{:keys [self]}]
+       [[:say "THIS... IS NOT... THE END..." :duration 2.8]
+        [:sound/play :sound/unmaker-roar {:at (:pos self) :pitch 0.5}]
+        [:fx/emit :shockwave {:at (:pos self) :radius 9.0 :color (rgb "#b000ff")}]
+        [:fx/emit :shake {:intensity 1.0 :duration 0.6}]])}}})
+`,
+  },
+];
+
 export const ROSTER: readonly RosterEntry[] = [
   ...WAVE1_ROSTER,
   ...CORE_ORIGINALS,
   ...EXTRA_ROSTER,
+  ...BOSS_ROSTER,
 ];
 
 export function findRosterEntry(id: string): RosterEntry | undefined {
