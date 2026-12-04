@@ -267,13 +267,16 @@
     .mode-switch {
       display: flex; background: #eef2fa; border: 2px solid var(--ink);
       border-radius: 999px; padding: 2px; gap: 2px;
+      white-space: nowrap;
     }
     .mode-btn {
-      font: 800 11px ui-sans-serif, system-ui, sans-serif;
+      font: 800 10.5px ui-sans-serif, system-ui, sans-serif;
       border: none; background: transparent; color: var(--muted);
-      padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      padding: 4px 8px; border-radius: 999px; cursor: pointer;
+      white-space: nowrap;
     }
     .mode-btn.active { background: var(--ink); color: #fff; }
+    .mode-btn.active.pvp { background: var(--p2); color: #fff; }
     #fight-btn {
       width: 100%; font: 900 18px/1 ui-sans-serif, system-ui, sans-serif;
       font-style: italic; letter-spacing: 0.05em;
@@ -593,12 +596,65 @@
       font: 800 10.5px ui-monospace, monospace;
     }
 
-    /* ── Player Ability Cooldown Bar ─────────────────────────────────── */
-    #ability-bar {
+    /* ── Player Ability Cooldown Bar(s) (1P or Dual 2P Local) ─────────── */
+    #ability-bars-wrap {
       grid-column: 2;
       justify-self: center;
+      display: flex; align-items: end; gap: 12px;
+      pointer-events: none;
+    }
+    .ab-bar-group {
+      display: flex; align-items: stretch; gap: 6px;
+      pointer-events: auto;
+    }
+    .ab-bar-group[hidden] { display: none; }
+    .ab-player-tag {
+      display: none;
+      align-items: center; justify-content: center;
+      writing-mode: vertical-rl; transform: rotate(180deg);
+      padding: 4px 3px;
+      border: 2.5px solid var(--ink); border-radius: 9px;
+      font: 900 10px/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.06em; color: #fff;
+      box-shadow: 0 3px 0 var(--ink);
+      user-select: none;
+    }
+    .ab-player-tag.p1 { background: var(--p1); }
+    .ab-player-tag.p2 { background: var(--p2); }
+    #ability-bar, #ability-bar-p2 {
       display: flex; align-items: stretch; gap: 8px;
       pointer-events: auto;
+    }
+    #hud-bottom.two-player {
+      grid-template-columns: 1fr;
+    }
+    #hud-bottom.two-player #ability-bars-wrap {
+      grid-column: 1;
+    }
+    #hud-bottom.two-player #status,
+    #hud-bottom.two-player #controls-hint {
+      display: none;
+    }
+    #hud-bottom.two-player .ab-player-tag {
+      display: inline-flex;
+    }
+    #hud-bottom.two-player #ability-bar,
+    #hud-bottom.two-player #ability-bar-p2 {
+      gap: 5px;
+    }
+    #hud-bottom.two-player .ab-slot {
+      width: 96px;
+      min-height: 54px;
+      padding: 5px 6px 8px;
+      border-radius: 10px;
+    }
+    #hud-bottom.two-player .ab-name {
+      font-size: 9.5px;
+    }
+    #layout.editor-open #hud-bottom.two-player .ab-slot {
+      width: 74px;
+      min-height: 48px;
+      padding: 4px 5px 7px;
     }
     .ab-slot {
       position: relative;
@@ -1062,16 +1118,89 @@
       color: var(--muted); white-space: nowrap;
     }
 
-    #interact-prompt {
+    #interact-prompts {
       position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      z-index: 7; pointer-events: none;
+    }
+    #interact-prompt, #interact-prompt-p2 {
       display: inline-flex; align-items: center; gap: 8px;
       background: rgba(255, 255, 255, 0.96);
       border: 2.5px solid var(--ink); border-radius: 999px;
       padding: 5px 10px 5px 12px;
       box-shadow: 0 4px 0 rgba(30, 36, 51, 0.22);
-      z-index: 7; white-space: nowrap;
+      white-space: nowrap; pointer-events: auto;
     }
-    #interact-prompt[hidden] { display: none; }
+    #interact-prompt[hidden], #interact-prompt-p2[hidden] { display: none; }
+    #interact-prompt-p2 { border-color: var(--p2); }
+    .ip-badge.revive { background: #ec4899; }
+    .ip-btn.primary.revive { background: #ec4899; color: #fff; }
+
+    /* Compact P2 co-op card stacked beneath P1 in Explore mode */
+    #p2-coop-card {
+      padding: 5px 9px 6px 6px;
+      border-color: var(--p2);
+      gap: 7px;
+      max-width: 300px;
+    }
+    #p2-coop-card[hidden] { display: none; }
+    #p2-coop-card .hud-avatar { width: 34px; height: 34px; border-radius: 8px; }
+    #p2-coop-card .fh-title { font-size: 11px; }
+    #p2-coop-card .bar-track { height: 9px; }
+    #p2-coop-card .poise-track { height: 4px; margin-top: 2px; }
+    .coop-slot-tag {
+      display: inline-flex; align-items: center; justify-content: center;
+      font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 2px 5px; border-radius: 5px;
+      border: 1.5px solid var(--ink); color: #fff; background: var(--p2);
+      margin-right: 4px;
+    }
+
+    /* Gamepad connection status badge */
+    .gp-pill {
+      display: inline-flex; align-items: center; gap: 4px;
+      font: 900 10.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 4.5px 9px; border-radius: 999px;
+      border: 2px solid var(--ink); cursor: pointer;
+      background: #dcfce7; color: #14532d;
+      white-space: nowrap;
+    }
+    .gp-pill.two { background: #ffe4e6; color: #881337; border-color: var(--p2); }
+    .gp-pill[hidden] { display: none; }
+    .gp-pill:hover { filter: brightness(0.95); }
+    #select-gp-pill {
+      padding: 6px 11px; font-size: 11.5px; border-width: 3px;
+      box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+
+    /* Hero picker P1/P2 target switcher in 2P co-op */
+    .hp-head-left { display: inline-flex; align-items: center; gap: 8px; }
+    .hp-slot-switch {
+      display: inline-flex; background: #eef2fa; border: 2px solid var(--ink);
+      border-radius: 999px; padding: 1.5px; gap: 1.5px;
+    }
+    .hp-slot-switch[hidden] { display: none; }
+    .hp-slot-btn {
+      border: none; background: transparent; color: var(--muted);
+      font: 900 9.5px/1 ui-sans-serif, system-ui, sans-serif;
+      padding: 3px 8px; border-radius: 999px; cursor: pointer;
+    }
+    .hp-slot-btn.active.p1 { background: var(--p1); color: #fff; }
+    .hp-slot-btn.active.p2 { background: var(--p2); color: #fff; }
+
+    /* Crisp floating P1 / P2 indicator tags in local 2-player mode */
+    .player-marker {
+      position: absolute; transform: translate(-50%, -100%);
+      padding: 2px 7px; border-radius: 999px;
+      border: 2px solid var(--ink);
+      font: 900 9.5px/1 ui-sans-serif, system-ui, sans-serif;
+      letter-spacing: 0.04em; color: #fff;
+      box-shadow: 0 2px 0 rgba(30, 36, 51, 0.25);
+      pointer-events: none; white-space: nowrap;
+    }
+    .player-marker.p1 { background: var(--p1); }
+    .player-marker.p2 { background: var(--p2); }
+    .player-marker.downed { background: #1e2433; color: #fda4af; border-color: #fb7185; }
     .ip-badge {
       font: 900 9px/1 ui-sans-serif, system-ui, sans-serif;
       padding: 2.5px 6px; border-radius: 999px;
@@ -1216,6 +1345,7 @@
           <span class="title-sub">Arena Select</span>
         </div>
         <div id="map-switch" class="map-switch" role="group" aria-label="Choose stage map"></div>
+        <button id="select-gp-pill" class="gp-pill" type="button" hidden title="Connected gamepads">🎮 1P</button>
         <button id="select-edit-btn" type="button" title="Open live SCL fighter & map code editor">
           <span class="code-glyph">&lt;/&gt;</span>
           <span>Edit Code</span>
@@ -1230,6 +1360,7 @@
           <div class="deck-center">
             <div class="mode-switch">
               <button id="mode-1p" class="mode-btn active" type="button">1P vs AI</button>
+              <button id="mode-2p" class="mode-btn" type="button" title="Local 2-player head-to-head (2 gamepads, or KB + 1 gamepad)">1P vs 2P</button>
               <button id="mode-ai" class="mode-btn" type="button">AI vs AI</button>
             </div>
             <button id="fight-btn" type="button">FIGHT!</button>
@@ -1259,6 +1390,17 @@
               <div id="p1-mini-cds" class="mini-cds" hidden></div>
             </div>
           </div>
+          <div id="p2-coop-card" class="fighter-hud" hidden>
+            <div class="hud-avatar"><img id="p2-coop-avatar" alt=""></div>
+            <div class="fh-body">
+              <div class="fh-head">
+                <span class="fh-title"><span class="coop-slot-tag">2P</span><span id="p2-coop-name">Fighter 2</span></span>
+                <span id="p2-coop-badge" class="fh-badge">P2</span>
+              </div>
+              <div class="bar-track"><div id="p2-coop-hp-fill" class="bar-fill"></div></div>
+              <div class="poise-track"><div id="p2-coop-poise-fill" class="poise-fill"></div></div>
+            </div>
+          </div>
           <div id="party-list" hidden></div>
         </div>
 
@@ -1268,6 +1410,7 @@
           <button id="hero-pick-btn" class="tool-btn" type="button" hidden title="Switch your playable character">Hero</button>
           <button id="new-seed-btn" class="tool-btn" type="button" hidden title="Generate a brand-new infinite wilderness seed">New Seed</button>
           <button id="rematch-btn" class="tool-btn" type="button">Rematch</button>
+          <button id="hud-gp-pill" class="gp-pill" type="button" hidden title="Connected gamepads — click for controls">🎮 1P</button>
           <button id="mute-btn" class="tool-btn" type="button">Sound: On</button>
           <button id="console-toggle-btn" class="tool-btn" type="button">SCL</button>
         </div>
@@ -1299,17 +1442,35 @@
 
       <div id="hero-picker" hidden>
         <div class="hp-head">
-          <span>Choose Your Explorer</span>
+          <span class="hp-head-left">
+            <span>Choose Explorer</span>
+            <span id="hp-slot-switch" class="hp-slot-switch" hidden>
+              <button id="hp-slot-1" class="hp-slot-btn active p1" type="button">1P</button>
+              <button id="hp-slot-2" class="hp-slot-btn p2" type="button">2P</button>
+            </span>
+          </span>
           <button id="hero-picker-close" class="hp-close" type="button" aria-label="Close">×</button>
         </div>
         <div id="hero-picker-grid"></div>
       </div>
 
-      <div id="interact-prompt" hidden></div>
+      <div id="interact-prompts">
+        <div id="interact-prompt" hidden></div>
+        <div id="interact-prompt-p2" hidden></div>
+      </div>
 
       <div id="hud-bottom" hidden>
         <div id="status">Booting WebGPU...</div>
-        <div id="ability-bar" hidden></div>
+        <div id="ability-bars-wrap">
+          <div id="ab-group-p1" class="ab-bar-group" hidden>
+            <span class="ab-player-tag p1">1P</span>
+            <div id="ability-bar"></div>
+          </div>
+          <div id="ab-group-p2" class="ab-bar-group" hidden>
+            <div id="ability-bar-p2"></div>
+            <span class="ab-player-tag p2">2P</span>
+          </div>
+        </div>
         <div id="controls-hint"></div>
       </div>
 

@@ -12,6 +12,8 @@ import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from 
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 import { MinimapRenderer } from './ui/minimap.ts';
+import { GamepadManager } from './input/gamepad.ts';
+import type { GamepadMenuEvent, GamepadSlot } from './input/gamepad.ts';
 import { BIOME_PALETTES, OpenWorldManager, sampleTerrainHeight } from './world/index.ts';
 import type { NearbyInteraction } from './world/index.ts';
 
@@ -19,6 +21,7 @@ const params = new URLSearchParams(location.search);
 const forceWebGL = params.has('webgl');
 const startInFight = params.has('fight');
 const startAiVsAi = params.has('ai');
+const startTwoPlayer = params.has('2p');
 const paramP1 = params.get('p1');
 const paramP2 = params.get('p2');
 const paramMap = params.get('map');
@@ -37,6 +40,7 @@ const overlayEl = document.getElementById('overlays')!;
 const selectTopEl = document.getElementById('select-top')!;
 const backExploreBtn = document.getElementById('back-explore-btn') as HTMLButtonElement;
 const mapSwitchEl = document.getElementById('map-switch')!;
+const selectGpPillEl = document.getElementById('select-gp-pill') as HTMLButtonElement;
 const selectEditBtn = document.getElementById('select-edit-btn') as HTMLButtonElement;
 const previewOrbitHintEl = document.getElementById('preview-orbit-hint')!;
 const vsBadgeEl = document.getElementById('vs-badge')!;
@@ -45,6 +49,7 @@ const slotP1El = document.getElementById('slot-p1')!;
 const slotP2El = document.getElementById('slot-p2')!;
 const rosterGridEl = document.getElementById('roster-grid')!;
 const mode1pBtn = document.getElementById('mode-1p') as HTMLButtonElement;
+const mode2pBtn = document.getElementById('mode-2p') as HTMLButtonElement;
 const modeAiBtn = document.getElementById('mode-ai') as HTMLButtonElement;
 const fightBtn = document.getElementById('fight-btn') as HTMLButtonElement;
 const randomBtn = document.getElementById('random-btn') as HTMLButtonElement;
@@ -52,7 +57,10 @@ const newFighterBtn = document.getElementById('new-fighter-btn') as HTMLButtonEl
 
 const hudTopEl = document.getElementById('hud-top')!;
 const hudBottomEl = document.getElementById('hud-bottom')!;
+const abGroupP1El = document.getElementById('ab-group-p1')!;
+const abGroupP2El = document.getElementById('ab-group-p2')!;
 const abilityBarEl = document.getElementById('ability-bar')!;
+const abilityBarP2El = document.getElementById('ability-bar-p2')!;
 const statusEl = document.getElementById('status')!;
 const controlsHintEl = document.getElementById('controls-hint')!;
 const p1HudAvatarEl = document.getElementById('p1-hud-avatar') as HTMLImageElement;
@@ -61,6 +69,12 @@ const p1BadgeEl = document.getElementById('p1-badge')!;
 const p1HpFill = document.getElementById('p1-hp-fill')!;
 const p1PoiseFill = document.getElementById('p1-poise-fill')!;
 const p1MiniCdsEl = document.getElementById('p1-mini-cds')!;
+const p2CoopCardEl = document.getElementById('p2-coop-card')!;
+const p2CoopAvatarEl = document.getElementById('p2-coop-avatar') as HTMLImageElement;
+const p2CoopNameEl = document.getElementById('p2-coop-name')!;
+const p2CoopBadgeEl = document.getElementById('p2-coop-badge')!;
+const p2CoopHpFill = document.getElementById('p2-coop-hp-fill')!;
+const p2CoopPoiseFill = document.getElementById('p2-coop-poise-fill')!;
 const partyListEl = document.getElementById('party-list')!;
 const p2HudCardEl = document.getElementById('p2-hud-card')!;
 const p2HudAvatarEl = document.getElementById('p2-hud-avatar') as HTMLImageElement;
@@ -77,9 +91,13 @@ const radarBiomeNameEl = document.getElementById('radar-biome-name')!;
 const radarMetaEl = document.getElementById('radar-meta')!;
 const discoveryToastEl = document.getElementById('discovery-toast')!;
 const heroPickerEl = document.getElementById('hero-picker')!;
+const hpSlotSwitchEl = document.getElementById('hp-slot-switch')!;
+const hpSlot1Btn = document.getElementById('hp-slot-1') as HTMLButtonElement;
+const hpSlot2Btn = document.getElementById('hp-slot-2') as HTMLButtonElement;
 const heroPickerCloseBtn = document.getElementById('hero-picker-close') as HTMLButtonElement;
 const heroPickerGridEl = document.getElementById('hero-picker-grid')!;
 const interactPromptEl = document.getElementById('interact-prompt')!;
+const interactPromptP2El = document.getElementById('interact-prompt-p2')!;
 
 const victoryBannerEl = document.getElementById('victory-banner')!;
 const victoryAvatarEl = document.getElementById('victory-avatar') as HTMLImageElement;
@@ -93,6 +111,7 @@ const rosterBtn = document.getElementById('roster-btn') as HTMLButtonElement;
 const heroPickBtn = document.getElementById('hero-pick-btn') as HTMLButtonElement;
 const newSeedBtn = document.getElementById('new-seed-btn') as HTMLButtonElement;
 const rematchBtn = document.getElementById('rematch-btn') as HTMLButtonElement;
+const hudGpPillEl = document.getElementById('hud-gp-pill') as HTMLButtonElement;
 const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
 const consoleToggleBtn = document.getElementById('console-toggle-btn') as HTMLButtonElement;
 
@@ -126,12 +145,17 @@ const renderer = new ArenaRenderer({
   forceWebGL,
 });
 const minimap = new MinimapRenderer(minimapCanvas);
+const gamepads = new GamepadManager();
 
 // ── Screen, Roster, Portrait & Live Editor State ─────────────────────────
 
 type ScreenMode = 'explore' | 'select' | 'fight';
+type ArenaMode = '1p-ai' | '1p-2p' | 'ai-ai';
 type EditorTarget = 'p1' | 'p2' | 'wild' | 'world' | 'repl';
 type StatusTone = 'ok' | 'pending' | 'warn' | 'err';
+
+const GAMEPAD_CONTROLS_TIP =
+  'L-Stick/D-Pad Move • R-Stick Cam • A Jump • X/RT Atk1 • B/LT Atk2 • RB Dash/Sprint • Y Special • LB Talk/Rest/Revive • Back Code • Start Fight/Retry';
 
 const LIVE_DEBOUNCE_MS = 220;
 const DEFAULT_REPL_SNIPPET =
@@ -140,8 +164,9 @@ const DEFAULT_REPL_SNIPPET =
   `(world/spawn :being/shutter-bug {:at [5 0 -2] :faction :enemy :tag :bonus})\n`;
 
 let screenMode: ScreenMode = 'explore';
-let aiVsAi = startAiVsAi;
+let arenaMode: ArenaMode = startAiVsAi ? 'ai-ai' : startTwoPlayer ? '1p-2p' : '1p-ai';
 let activeSlot: 1 | 2 = 1;
+let heroPickerSlot: 1 | 2 = 1;
 let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0];
 let p2Entry: RosterEntry = (paramP2 ? findRosterEntry(paramP2) : undefined) ?? ROSTER[1];
 let hoveredEntry: RosterEntry | null = null;
@@ -156,7 +181,9 @@ let worldSeed =
     : 20261204;
 let inspectedWildEntityId: number | null = null;
 let currentNearby: NearbyInteraction | null = null;
+let currentNearbyP2: NearbyInteraction | null = null;
 let lastInteractKey = '';
+let lastInteractKeyP2 = '';
 let lastPartySig = '';
 let toastTimer: number | null = null;
 let exploreFallen = false;
@@ -170,11 +197,57 @@ const wildEditedSources = new Map<string, string>();
 const wildDraftSources = new Map<string, string>();
 
 function isSpectating(): boolean {
-  return screenMode === 'fight' && aiVsAi;
+  return screenMode === 'fight' && arenaMode === 'ai-ai';
+}
+
+function isArenaPvp(): boolean {
+  return screenMode === 'fight' && arenaMode === '1p-2p';
+}
+
+function isCoopActive(): boolean {
+  return screenMode === 'explore' && world.player2Id !== null && world.entities.has(world.player2Id);
+}
+
+function isTwoPlayerActive(): boolean {
+  return isArenaPvp() || isCoopActive();
 }
 
 function isPlayableMode(): boolean {
   return screenMode === 'fight' || screenMode === 'explore';
+}
+
+/**
+ * Maps Player 1 / Player 2 to connected gamepad slot indices:
+ * - 0 pads: keyboard+mouse drives P1
+ * - 1 pad : pad 0 (+ keyboard+mouse) drives P1 — EXCEPT in explicit Arena `1P vs 2P`,
+ *           where keyboard+mouse drives P1 and pad 0 drives P2!
+ * - 2+ pads: pad 0 (+ keyboard+mouse) drives P1, pad 1 drives P2!
+ */
+function getPadSlotForPlayer(playerSlot: 1 | 2): GamepadSlot | null {
+  const count = gamepads.connectedCount;
+  if (count >= 2) return playerSlot === 1 ? 0 : 1;
+  if (count === 1) {
+    if (isArenaPvp()) return playerSlot === 2 ? 0 : null;
+    return playerSlot === 1 ? 0 : null;
+  }
+  return null;
+}
+
+function updateGamepadBadges(): void {
+  const infos = gamepads.getSlotInfos();
+  const count = infos.length;
+  const label = count >= 2 ? '🎮 2P' : '🎮 1P';
+  const title =
+    count === 0
+      ? `No gamepads connected — press any button on a controller to pair.\n${GAMEPAD_CONTROLS_TIP}`
+      : infos.map((i) => `P${i.slot + 1}: ${i.shortLabel}`).join('\n') + `\n\n${GAMEPAD_CONTROLS_TIP}`;
+
+  for (const el of [selectGpPillEl, hudGpPillEl]) {
+    el.hidden = count === 0;
+    el.textContent = label;
+    el.className = 'gp-pill' + (count >= 2 ? ' two' : '');
+    el.title = title;
+  }
 }
 
 function showToast(msg: string, durationMs = 3200): void {
@@ -193,10 +266,12 @@ function exposeWindowGlobals(): void {
     __SCL_WORLD__?: GameWorld;
     __SCL_RENDERER__?: ArenaRenderer;
     __SCL_OPEN_WORLD__?: OpenWorldManager | null;
+    __SCL_GAMEPAD__?: GamepadManager;
   };
   win.__SCL_WORLD__ = world;
   win.__SCL_RENDERER__ = renderer;
   win.__SCL_OPEN_WORLD__ = openWorld;
+  win.__SCL_GAMEPAD__ = gamepads;
 }
 
 let editorOpen = false;
@@ -494,7 +569,7 @@ function hasAnyWildChange(ent: Entity): boolean {
 }
 
 function inspectWildCreature(ent: Entity): void {
-  if (ent.id === world.playerId) return;
+  if (world.isHumanPlayer(ent.id)) return;
   audio.unlock();
   if (heroPickerOpen) toggleHeroPicker(false);
   baseWildSourceFor(ent);
@@ -795,17 +870,29 @@ function syncFightHeaderMeta(): void {
   const u1 = portraitUrls.get(p1Entry.id);
   const u2 = portraitUrls.get(p2Entry.id);
   if (u1) p1HudAvatarEl.src = u1;
-  if (u2) p2HudAvatarEl.src = u2;
+  if (u2) {
+    p2HudAvatarEl.src = u2;
+    p2CoopAvatarEl.src = u2;
+  }
   p1NameEl.textContent = v1.name;
   p1HpFill.style.background = v1.color;
   p2NameEl.textContent = v2.name;
   p2HpFill.style.background = v2.color;
+  p2CoopNameEl.textContent = v2.name;
+  p2CoopHpFill.style.background = v2.color;
+  p2CoopCardEl.hidden = !isCoopActive();
+  const p1UsesPad = getPadSlotForPlayer(1) !== null;
   if (screenMode === 'explore') {
+    controlsHintEl.innerHTML = p1UsesPad
+      ? `<kbd>L-Stick</kbd> Move &nbsp;•&nbsp; <kbd>A</kbd> Jump &nbsp;•&nbsp; <kbd>LB</kbd> Talk &nbsp;•&nbsp; <kbd>Back</kbd> Code`
+      : `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>F</kbd> Talk/Rest &nbsp;•&nbsp; <kbd>I</kbd> Code &nbsp;•&nbsp; <kbd>Q/R</kbd> Cam`;
+  } else if (arenaMode === 'ai-ai') {
     controlsHintEl.innerHTML =
-      `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>F</kbd> Talk/Rest &nbsp;•&nbsp; <kbd>I</kbd> Code &nbsp;•&nbsp; <kbd>Q/R</kbd> Cam`;
-  } else if (!aiVsAi) {
-    controlsHintEl.innerHTML =
-      `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Jump &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
+      `<strong>Spectator Mode (AI vs AI)</strong> &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Orbit &nbsp; <kbd>Scroll</kbd> Zoom`;
+  } else if (arenaMode === '1p-ai') {
+    controlsHintEl.innerHTML = p1UsesPad
+      ? `<kbd>L-Stick</kbd> Move &nbsp;•&nbsp; <kbd>A</kbd> Jump &nbsp;•&nbsp; <kbd>R-Stick</kbd> Cam`
+      : `<kbd>WASD</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Jump &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Cam`;
   }
   resetAbilityHudCaches();
 }
@@ -851,8 +938,10 @@ function updateSidebarChrome(): void {
   const v1 = getLiveEntryView(p1Entry);
   const v2 = getLiveEntryView(p2Entry);
   const inExplore = screenMode === 'explore';
-  const p1Label = isSpectating() ? 'AI1' : inExplore ? 'HERO' : '1P';
-  const p2Label = isSpectating() ? 'AI2' : '2P';
+  const showAiLabels = screenMode !== 'explore' && arenaMode === 'ai-ai';
+  const coop = isCoopActive();
+  const p1Label = showAiLabels ? 'AI1' : inExplore && !coop ? 'HERO' : '1P';
+  const p2Label = showAiLabels ? 'AI2' : '2P';
   const wildEnt = inExplore ? activeWildEntity() : null;
 
   tabP1Btn.className = 'ed-tab' + (editorTarget === 'p1' ? ' active-p1' : '');
@@ -861,7 +950,7 @@ function updateSidebarChrome(): void {
     `<span class="ed-tab-name">${escapeHtml(v1.name)}</span>` +
     (hasAnyChangeFor(p1Entry) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
 
-  tabP2Btn.hidden = inExplore;
+  tabP2Btn.hidden = inExplore && !coop;
   tabP2Btn.className = 'ed-tab' + (editorTarget === 'p2' ? ' active-p2' : '');
   tabP2Btn.innerHTML =
     `<span class="ed-tab-chip p2">${p2Label}</span>` +
@@ -1459,7 +1548,9 @@ function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry, isPrev
     (!isP1 ? ' p2-layout' : '') +
     (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
 
-  const cornerTag = isP1 ? (aiVsAi ? 'AI 1' : '1P') : (aiVsAi ? 'AI 2' : '2P');
+  const cornerTag = isP1
+    ? (arenaMode === 'ai-ai' ? 'AI 1' : '1P')
+    : (arenaMode === 'ai-ai' ? 'AI 2' : arenaMode === '1p-2p' ? '2P' : 'CPU');
   const pickHint = isActive
     ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">${isPreviewing ? 'Previewing' : 'Selecting…'}</span>`
     : `<span class="slot-pick-hint idle">Click to Pick</span>`;
@@ -1520,8 +1611,9 @@ function updateSlotCards(): void {
 
 function renderRosterUi(): void {
   updateSlotCards();
-  mode1pBtn.className = 'mode-btn' + (!aiVsAi ? ' active' : '');
-  modeAiBtn.className = 'mode-btn' + (aiVsAi ? ' active' : '');
+  mode1pBtn.className = 'mode-btn' + (arenaMode === '1p-ai' ? ' active' : '');
+  mode2pBtn.className = 'mode-btn' + (arenaMode === '1p-2p' ? ' active pvp' : '');
+  modeAiBtn.className = 'mode-btn' + (arenaMode === 'ai-ai' ? ' active' : '');
 
   rosterGridEl.innerHTML = '';
   for (const entry of allRoster()) {
@@ -1538,8 +1630,10 @@ function renderRosterUi(): void {
     btn.style.background = `${view.color}33`;
 
     const url = portraitUrls.get(entry.id);
-    const p1Tag = isP1 ? `<span class="rt-badge p1">${aiVsAi ? 'AI1' : '1P'}</span>` : '';
-    const p2Tag = isP2 ? `<span class="rt-badge p2">${aiVsAi ? 'AI2' : '2P'}</span>` : '';
+    const p1Tag = isP1 ? `<span class="rt-badge p1">${arenaMode === 'ai-ai' ? 'AI1' : '1P'}</span>` : '';
+    const p2Tag = isP2
+      ? `<span class="rt-badge p2">${arenaMode === 'ai-ai' ? 'AI2' : arenaMode === '1p-2p' ? '2P' : 'CPU'}</span>`
+      : '';
     const modTag = custom
       ? '<span class="rt-mod-dot custom">NEW</span>'
       : view.modified
@@ -1637,6 +1731,7 @@ function spawnPreviewStage(): void {
   world.entities.clear();
   world.projectiles.clear();
   world.playerId = null;
+  world.player2Id = null;
   world.drainEvents();
   renderer.clearVfx();
   renderer.previewMode = true;
@@ -1682,13 +1777,20 @@ function spawnPreviewStage(): void {
 }
 
 function renderHeroPicker(): void {
+  const coop = isCoopActive();
+  if (!coop) heroPickerSlot = 1;
+  hpSlotSwitchEl.hidden = !coop;
+  hpSlot1Btn.className = 'hp-slot-btn p1' + (heroPickerSlot === 1 ? ' active' : '');
+  hpSlot2Btn.className = 'hp-slot-btn p2' + (heroPickerSlot === 2 ? ' active' : '');
+  const activeEntry = heroPickerSlot === 2 ? p2Entry : p1Entry;
+
   heroPickerGridEl.innerHTML = '';
   for (const entry of allRoster()) {
     const view = getLiveEntryView(entry);
     const url = capturePortrait(entry);
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'hp-card' + (entry.id === p1Entry.id ? ' active' : '');
+    btn.className = 'hp-card' + (entry.id === activeEntry.id ? ' active' : '');
     btn.style.background = `${view.color}33`;
     btn.title = `${view.name} (${view.role})`;
     btn.innerHTML = `
@@ -1696,8 +1798,9 @@ function renderHeroPicker(): void {
       <span>${escapeHtml(view.name)}</span>
     `;
     btn.addEventListener('click', () => {
-      swapExploreHero(entry);
-      toggleHeroPicker(false);
+      swapExploreHero(entry, heroPickerSlot);
+      if (!coop) toggleHeroPicker(false);
+      else renderHeroPicker();
     });
     heroPickerGridEl.appendChild(btn);
   }
@@ -1713,31 +1816,38 @@ function toggleHeroPicker(open?: boolean): void {
   }
 }
 
-function swapExploreHero(entry: RosterEntry): void {
+function swapExploreHero(entry: RosterEntry, slot: 1 | 2 = 1): void {
   if (screenMode !== 'explore') {
-    p1Entry = entry;
+    if (slot === 2) p2Entry = entry;
+    else p1Entry = entry;
     return;
   }
   audio.unlock();
-  if (editorOpen && editorTarget === 'p1') saveActiveDraft();
-  const prev = world.getPlayer();
+  const edKey: EditorTarget = slot === 2 ? 'p2' : 'p1';
+  if (editorOpen && editorTarget === edKey) saveActiveDraft();
+  const prev = world.getPlayer(slot);
+  const p1 = world.getPlayer(1);
+  const fallbackX = slot === 2 && p1 ? p1.x + 2.2 : 0;
+  const fallbackZ = slot === 2 && p1 ? p1.z + 0.5 : 2.0;
   const at: readonly [number, number, number] = prev
     ? [prev.x, prev.y, prev.z]
-    : [0, sampleTerrainHeight(worldSeed, 0, 2.0), 2.0];
+    : [fallbackX, sampleTerrainHeight(worldSeed, fallbackX, fallbackZ), fallbackZ];
   const yawDeg = prev ? (prev.yaw * 180) / Math.PI : 180;
   const hpRatio = prev && prev.alive ? Math.max(0.25, prev.hp / Math.max(1, prev.maxHp)) : 1;
   if (prev) world.entities.delete(prev.id);
 
-  p1Entry = entry;
+  if (slot === 2) p2Entry = entry;
+  else p1Entry = entry;
   const next = world.spawnBeing(entry.id, {
     at,
     yawDeg,
-    isPlayer: true,
+    playerSlot: slot,
     faction: 'player',
-    tag: 'player',
+    tag: slot === 2 ? 'player-2' : 'player',
   });
   next.hp = Math.min(next.maxHp, Math.max(1, Math.round(next.maxHp * hpRatio)));
-  fighter1Id = next.id;
+  if (slot === 2) fighter2Id = next.id;
+  else fighter1Id = next.id;
   exploreFallen = false;
   victoryBannerEl.hidden = true;
 
@@ -1748,12 +1858,200 @@ function swapExploreHero(entry: RosterEntry): void {
     capturePortrait(entry);
   }
   syncFightHeaderMeta();
-  if (editorOpen && editorTarget === 'p1') {
+  if (editorOpen && editorTarget === edKey) {
     loadEditorForCurrentTarget({ resetScroll: true });
   } else {
     updateSidebarChrome();
   }
-  showToast(`Switched explorer to ${getLiveEntryView(entry).name}!`, 2200);
+  const tag = isCoopActive() ? `${slot}P ` : '';
+  showToast(`Switched ${tag}explorer to ${getLiveEntryView(entry).name}!`, 2200);
+}
+
+/** Spawns or removes Player 2 seamlessly in Explore mode based on connected gamepad count (2+ = co-op). */
+function syncExploreCoopPresence(announce = true): void {
+  if (screenMode !== 'explore' || !openWorld) return;
+  const wantCoop = gamepads.connectedCount >= 2;
+  const existingP2 = world.getPlayer(2);
+
+  if (wantCoop && !existingP2) {
+    const p1 = world.getPlayer(1);
+    const px = p1 ? p1.x + 2.3 : 2.3;
+    const pz = p1 ? p1.z + 0.4 : 2.4;
+    const py = sampleTerrainHeight(worldSeed, px, pz);
+    if (dirtyPortraits.has(p2Entry.id)) {
+      capturePortrait(p2Entry, true);
+      dirtyPortraits.delete(p2Entry.id);
+    } else {
+      capturePortrait(p2Entry);
+    }
+    const p2 = world.spawnBeing(p2Entry.id, {
+      at: [px, py, pz],
+      yawDeg: p1 ? (p1.yaw * 180) / Math.PI : 180,
+      playerSlot: 2,
+      faction: 'player',
+      tag: 'player-2',
+    });
+    p2.speech = { text: 'READY TO EXPLORE!', timer: 2.3 };
+    fighter2Id = p2.id;
+    exploreFallen = false;
+    victoryBannerEl.hidden = true;
+    syncFightHeaderMeta();
+    updateSidebarChrome();
+    if (heroPickerOpen) renderHeroPicker();
+    if (announce) {
+      showToast(`🎮 Controller 2 joined as ${getLiveEntryView(p2Entry).name} (2P)!`, 3400);
+    }
+  } else if (!wantCoop && existingP2) {
+    world.entities.delete(existingP2.id);
+    world.clearInputBuffer(existingP2.id);
+    world.player2Id = null;
+    fighter2Id = null;
+    currentNearbyP2 = null;
+    lastInteractKeyP2 = '';
+    interactPromptP2El.hidden = true;
+    interactPromptP2El.innerHTML = '';
+    if (editorOpen && editorTarget === 'p2') {
+      editorTarget = 'p1';
+      loadEditorForCurrentTarget({ resetScroll: true });
+    }
+    syncFightHeaderMeta();
+    updateSidebarChrome();
+    if (heroPickerOpen) renderHeroPicker();
+    if (announce) {
+      showToast('🎮 Controller 2 disconnected — back to 1P!', 2800);
+    }
+  }
+}
+
+function handleGamepadConnectionChange(count: number, prev: number): void {
+  updateGamepadBadges();
+
+  if (prev < 2 && count >= 2) {
+    if (screenMode === 'explore') {
+      syncExploreCoopPresence(true);
+    } else if (screenMode === 'select') {
+      arenaMode = '1p-2p';
+      renderRosterUi();
+      updateSidebarChrome();
+      showToast('🎮 2 controllers ready — switched to 1P vs 2P!', 3000);
+    } else if (screenMode === 'fight') {
+      const f2 = fighter2Id !== null ? world.entities.get(fighter2Id) : null;
+      if (arenaMode === '1p-ai' && f2) {
+        arenaMode = '1p-2p';
+        world.player2Id = f2.id;
+        syncFightHeaderMeta();
+        updateSidebarChrome();
+        showToast(`🎮 Controller 2 took over ${f2.name}!`, 3000);
+      } else {
+        syncFightHeaderMeta();
+      }
+    }
+  } else if (prev >= 2 && count < 2) {
+    if (screenMode === 'explore') {
+      syncExploreCoopPresence(true);
+    } else if (screenMode === 'select') {
+      if (arenaMode === '1p-2p') {
+        arenaMode = '1p-ai';
+        renderRosterUi();
+        updateSidebarChrome();
+        showToast(
+          count === 1
+            ? '🎮 Controller 2 disconnected — switched to 1P vs AI'
+            : '🎮 Controllers disconnected — switched to 1P vs AI',
+          2800,
+        );
+      }
+    } else if (screenMode === 'fight') {
+      if (arenaMode === '1p-2p') {
+        arenaMode = '1p-ai';
+        const f2 = world.getPlayer(2);
+        if (f2) world.clearInputBuffer(f2.id);
+        world.player2Id = null;
+        syncFightHeaderMeta();
+        updateSidebarChrome();
+        showToast(
+          `🎮 Controller 2 disconnected — AI took over ${f2?.name ?? '2P'}`,
+          2800,
+        );
+      } else {
+        syncFightHeaderMeta();
+      }
+    }
+  } else if (prev === 0 && count === 1) {
+    if (isPlayableMode()) syncFightHeaderMeta();
+    showToast('🎮 Controller 1 connected! (L-Stick Move · A Jump · X/B/RB/Y Moves)', 3200);
+  } else if (prev === 1 && count === 0) {
+    if (isPlayableMode()) syncFightHeaderMeta();
+    showToast('🎮 Controller disconnected — keyboard & mouse active', 2600);
+  }
+  resetAbilityHudCaches();
+  lastInteractKey = '';
+  lastInteractKeyP2 = '';
+}
+
+function stepRosterEntryByOffset(current: RosterEntry, delta: number): RosterEntry {
+  const pool = allRoster();
+  if (pool.length === 0) return current;
+  const idx = Math.max(0, pool.findIndex((e) => e.id === current.id));
+  const nextIdx = (idx + delta + pool.length * 4) % pool.length;
+  return pool[nextIdx];
+}
+
+function handleSelectMenuEvents(events: readonly GamepadMenuEvent[]): void {
+  if (events.length === 0 || isTyping()) return;
+  const cols = window.innerWidth <= 980 ? 4 : 9;
+  let dirtyRoster = false;
+  for (const ev of events) {
+    if (ev.kind === 'start') {
+      startMatch();
+      return;
+    }
+    const targetSlot: 1 | 2 = gamepads.connectedCount >= 2 ? (ev.slot === 1 ? 2 : 1) : activeSlot;
+    if (ev.kind === 'confirm') {
+      if (gamepads.connectedCount < 2) {
+        if (activeSlot === 1) {
+          activeSlot = 2;
+          dirtyRoster = true;
+        } else {
+          startMatch();
+          return;
+        }
+      } else {
+        startMatch();
+        return;
+      }
+      continue;
+    }
+    if (ev.kind === 'back' && gamepads.connectedCount < 2 && activeSlot === 2) {
+      activeSlot = 1;
+      dirtyRoster = true;
+      continue;
+    }
+    const delta =
+      ev.kind === 'left'
+        ? -1
+        : ev.kind === 'right'
+          ? 1
+          : ev.kind === 'up'
+            ? -cols
+            : ev.kind === 'down'
+              ? cols
+              : 0;
+    if (delta !== 0) {
+      hoveredEntry = null;
+      if (targetSlot === 1) p1Entry = stepRosterEntryByOffset(p1Entry, delta);
+      else p2Entry = stepRosterEntryByOffset(p2Entry, delta);
+      dirtyRoster = true;
+    }
+  }
+  if (dirtyRoster) {
+    if (editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
+      resetPreviewOrbit();
+      loadEditorForCurrentTarget({ resetScroll: true });
+    }
+    renderRosterUi();
+    spawnPreviewStage();
+  }
 }
 
 function leaveExploreMode(): void {
@@ -1771,10 +2069,13 @@ function leaveExploreMode(): void {
   world.drainEvents();
 
   exploreRadarEl.hidden = true;
+  p2CoopCardEl.hidden = true;
   partyListEl.hidden = true;
   partyListEl.innerHTML = '';
   interactPromptEl.hidden = true;
   interactPromptEl.innerHTML = '';
+  interactPromptP2El.hidden = true;
+  interactPromptP2El.innerHTML = '';
   heroPickerEl.hidden = true;
   heroPickBtn.hidden = true;
   heroPickBtn.classList.remove('active');
@@ -1794,10 +2095,13 @@ function leaveExploreMode(): void {
 
   inspectedWildEntityId = null;
   currentNearby = null;
+  currentNearbyP2 = null;
   lastInteractKey = '';
+  lastInteractKeyP2 = '';
   lastPartySig = '';
   exploreFallen = false;
   heroPickerOpen = false;
+  world.player2Id = null;
   if (editorTarget === 'wild') {
     editorTarget = 'p1';
   }
@@ -1825,7 +2129,9 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   hoveredEntry = null;
   inspectedWildEntityId = null;
   currentNearby = null;
+  currentNearbyP2 = null;
   lastInteractKey = '';
+  lastInteractKeyP2 = '';
   lastPartySig = '';
 
   selectTopEl.hidden = true;
@@ -1837,6 +2143,8 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   heroPickBtn.classList.remove('active');
   interactPromptEl.hidden = true;
   interactPromptEl.innerHTML = '';
+  interactPromptP2El.hidden = true;
+  interactPromptP2El.innerHTML = '';
   overlayEl.innerHTML = '';
 
   hudTopEl.hidden = false;
@@ -1864,6 +2172,7 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   world.entities.clear();
   world.projectiles.clear();
   world.playerId = null;
+  world.player2Id = null;
   world.hitstopTicks = 0;
   world.drainEvents();
   renderer.clearVfx();
@@ -1876,12 +2185,17 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   const player = world.spawnBeing(p1Entry.id, {
     at: [0, startY, 2.0],
     yawDeg: 180,
-    isPlayer: true,
+    playerSlot: 1,
     faction: 'player',
     tag: 'player',
   });
   fighter1Id = player.id;
   fighter2Id = null;
+
+  // If 2+ gamepads are already attached, automatically spawn Player 2 alongside Player 1!
+  if (gamepads.connectedCount >= 2) {
+    syncExploreCoopPresence(false);
+  }
 
   // Populate initial 5x5 wilderness & starter crossroads encounters synchronously for crisp frame 1
   openWorld.update(world, player.x, player.z, {
@@ -1898,11 +2212,12 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   renderer.cameraDist = 16.5;
   renderer.snapCameraToPlayer(world);
 
-  if (editorTarget === 'p2' || editorTarget === 'world' || editorTarget === 'wild') {
+  if (editorTarget === 'world' || editorTarget === 'wild' || (editorTarget === 'p2' && !isCoopActive())) {
     editorTarget = 'p1';
   }
   syncFightHeaderMeta();
   updateSidebarChrome();
+  updateGamepadBadges();
   if (editorOpen) {
     loadEditorForCurrentTarget({ resetScroll: false });
   }
@@ -1911,16 +2226,22 @@ function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): 
   }
 }
 
-function triggerExploreInteract(target?: NearbyInteraction | null): void {
+function triggerExploreInteract(target?: NearbyInteraction | null, slot: 1 | 2 = 1): void {
   if (screenMode !== 'explore' || !openWorld) return;
-  const t = target ?? currentNearby ?? openWorld.findNearestInteractable(world);
+  const actor = world.getPlayer(slot);
+  if (!actor || !actor.alive) return;
+  const fallback = slot === 2 ? currentNearbyP2 : currentNearby;
+  const t = target ?? fallback ?? openWorld.findNearestInteractable(world, 5.6, actor);
   if (!t) return;
   audio.unlock();
-  const msg = openWorld.interact(world, t);
+  const msg = openWorld.interact(world, t, actor);
   if (msg) {
     showToast(msg, 3400);
+    const padSlot = getPadSlotForPlayer(slot);
+    if (padSlot !== null) gamepads.rumble(padSlot, 0.15, 0.25, 80);
   }
   lastInteractKey = '';
+  lastInteractKeyP2 = '';
   lastPartySig = '';
 }
 
@@ -1941,6 +2262,10 @@ function enterSelectScreen(): void {
   if (editorTarget === 'repl' || editorTarget === 'wild') {
     editorTarget = activeSlot === 1 ? 'p1' : 'p2';
   }
+  if (gamepads.connectedCount >= 2 && arenaMode === '1p-ai') {
+    arenaMode = '1p-2p';
+  }
+  updateGamepadBadges();
   updateSidebarChrome();
   if (editorOpen) {
     resetPreviewOrbit();
@@ -1981,46 +2306,46 @@ function startMatch(): void {
   world.entities.clear();
   world.projectiles.clear();
   world.playerId = null;
+  world.player2Id = null;
   world.hitstopTicks = 0;
   world.drainEvents();
   renderer.clearVfx();
   renderer.previewMode = false;
   renderer.worldOverviewMode = false;
   renderer.previewFocusEntityId = null;
-  renderer.cameraYaw = aiVsAi ? 0.28 : 0.26;
-  renderer.cameraPitch = aiVsAi ? 0.44 : 0.44;
-  renderer.cameraDist = aiVsAi ? 15.6 : 13.8;
+  const isAi = arenaMode === 'ai-ai';
+  const isPvp = arenaMode === '1p-2p';
+  renderer.cameraYaw = isAi || isPvp ? 0.24 : 0.26;
+  renderer.cameraPitch = 0.44;
+  renderer.cameraDist = isAi || isPvp ? 15.8 : 13.8;
 
   const sp = world.activeWorld?.spawns;
-  const f1Sp = aiVsAi
+  const f1Sp = isAi || isPvp
     ? (sp?.ai1 ?? { at: [-4.2, 0, 0] as const, yawDeg: 90 })
     : (sp?.p1 ?? { at: [0, 0, 4.8] as const, yawDeg: 180 });
-  const f2Sp = aiVsAi
+  const f2Sp = isAi || isPvp
     ? (sp?.ai2 ?? { at: [4.2, 0, 0] as const, yawDeg: -90 })
     : (sp?.p2 ?? { at: [0, 0, -4.2] as const, yawDeg: 0 });
 
   const f1 = world.spawnBeing(p1Entry.id, {
     at: f1Sp.at,
     yawDeg: f1Sp.yawDeg,
-    isPlayer: !aiVsAi,
+    playerSlot: isAi ? undefined : 1,
     faction: 'player',
     tag: 'fighter-1',
   });
   const f2 = world.spawnBeing(p2Entry.id, {
     at: f2Sp.at,
     yawDeg: f2Sp.yawDeg,
-    isPlayer: false,
+    playerSlot: isPvp ? 2 : undefined,
     faction: 'enemy',
     tag: 'fighter-2',
   });
   fighter1Id = f1.id;
   fighter2Id = f2.id;
 
-  if (aiVsAi) {
-    controlsHintEl.innerHTML =
-      `<strong>Spectator Mode (AI vs AI)</strong> &nbsp;•&nbsp; <kbd>Q</kbd>/<kbd>R</kbd> Orbit &nbsp; <kbd>Scroll</kbd> Zoom`;
-  }
   syncFightHeaderMeta();
+  updateGamepadBadges();
   updateSidebarChrome();
   if (editorOpen) {
     loadEditorForCurrentTarget({ resetScroll: false });
@@ -2045,8 +2370,25 @@ slotP2El.addEventListener('click', () => {
   }
   renderRosterUi();
 });
-mode1pBtn.addEventListener('click', () => { aiVsAi = false; updateSidebarChrome(); renderRosterUi(); });
-modeAiBtn.addEventListener('click', () => { aiVsAi = true; updateSidebarChrome(); renderRosterUi(); });
+mode1pBtn.addEventListener('click', () => { arenaMode = '1p-ai'; updateSidebarChrome(); renderRosterUi(); });
+mode2pBtn.addEventListener('click', () => {
+  arenaMode = '1p-2p';
+  updateSidebarChrome();
+  renderRosterUi();
+  if (gamepads.connectedCount === 0) {
+    showToast('Tip: Connect 1 or 2 controllers (press any button) for 1P vs 2P!', 3400);
+  } else if (gamepads.connectedCount === 1) {
+    showToast('1P: Keyboard+Mouse • 2P: Gamepad 1 (connect a 2nd pad for dual controllers!)', 3400);
+  }
+});
+modeAiBtn.addEventListener('click', () => { arenaMode = 'ai-ai'; updateSidebarChrome(); renderRosterUi(); });
+hpSlot1Btn.addEventListener('click', () => { heroPickerSlot = 1; renderHeroPicker(); });
+hpSlot2Btn.addEventListener('click', () => { heroPickerSlot = 2; renderHeroPicker(); });
+for (const gpBtn of [selectGpPillEl, hudGpPillEl]) {
+  gpBtn.addEventListener('click', () => {
+    showToast(`🎮 ${GAMEPAD_CONTROLS_TIP}`, 4500);
+  });
+}
 mapSwitchEl.addEventListener('click', (e) => {
   const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.map-btn');
   const id = btn?.dataset.mapId;
@@ -2257,6 +2599,7 @@ let lastPointerY = 0;
 
 function clearQueuedInputs(): void {
   queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
+  gamepads.clearLatched();
   world.clearInputBuffer();
 }
 
@@ -2392,39 +2735,87 @@ window.addEventListener('resize', () => syncStageSize());
 function updateCombatCameraTurn(dt: number): void {
   if (keysDown.has('KeyQ')) renderer.cameraYaw += dt * 1.8;
   if (keysDown.has('KeyR')) renderer.cameraYaw -= dt * 1.8;
+  const rs1 = gamepads.getCameraYaw(0);
+  const rs2 = gamepads.getCameraYaw(1);
+  const rs = Math.abs(rs1) >= Math.abs(rs2) ? rs1 : rs2;
+  if (Math.abs(rs) > 0.01) {
+    renderer.cameraYaw -= rs * dt * 2.1;
+  }
 }
 
-function consumePlayerInputForTick(): PlayerInput {
-  if (isSpectating()) {
-    queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
-    return EMPTY_PLAYER_INPUT;
-  }
-
-  let forward = 0;
-  let right = 0;
-  if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) forward += 1;
-  if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) forward -= 1;
-  if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) right += 1;
-  if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) right -= 1;
-
+function buildCameraRelativeMove(right: number, forward: number): [number, number] {
+  const mag = Math.hypot(right, forward);
+  if (mag <= 0.001) return [0, 0];
+  const clamped = mag > 1 ? 1 / mag : 1;
+  const rx = right * clamped;
+  const fw = forward * clamped;
   const camFwdX = -Math.sin(renderer.cameraYaw);
   const camFwdZ = -Math.cos(renderer.cameraYaw);
   const camRightX = Math.cos(renderer.cameraYaw);
   const camRightZ = -Math.sin(renderer.cameraYaw);
+  return [camFwdX * fw + camRightX * rx, camFwdZ * fw + camRightZ * rx];
+}
 
-  const input: PlayerInput = {
-    moveX: camFwdX * forward + camRightX * right,
-    moveZ: camFwdZ * forward + camRightZ * right,
-    sprint: keysDown.has('ShiftLeft') || keysDown.has('ShiftRight'),
+function consumePlayerInputsForTick(): [PlayerInput, PlayerInput] {
+  if (isSpectating()) {
+    queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
+    gamepads.clearLatched();
+    return [EMPTY_PLAYER_INPUT, EMPTY_PLAYER_INPUT];
+  }
+
+  let kbForward = 0;
+  let kbRight = 0;
+  if (keysDown.has('KeyW') || keysDown.has('ArrowUp')) kbForward += 1;
+  if (keysDown.has('KeyS') || keysDown.has('ArrowDown')) kbForward -= 1;
+  if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) kbRight += 1;
+  if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) kbRight -= 1;
+  const kbMag = Math.hypot(kbRight, kbForward);
+  if (kbMag > 1) {
+    kbRight /= kbMag;
+    kbForward /= kbMag;
+  }
+  const kbSprint = keysDown.has('ShiftLeft') || keysDown.has('ShiftRight');
+
+  const p1PadSlot = getPadSlotForPlayer(1);
+  const p2PadSlot = getPadSlotForPlayer(2);
+  const p1Pad = p1PadSlot !== null ? gamepads.consumeCombatTick(p1PadSlot) : null;
+  const p2Pad = p2PadSlot !== null ? gamepads.consumeCombatTick(p2PadSlot) : null;
+
+  // Player 1 seamlessly merges keyboard+mouse with Pad 1 (when assigned)
+  const useKbMove = kbMag > 0.01;
+  const [m1x, m1z] = buildCameraRelativeMove(
+    useKbMove ? kbRight : (p1Pad?.moveX ?? 0),
+    useKbMove ? kbForward : (p1Pad?.moveForward ?? 0),
+  );
+  const p1Input: PlayerInput = {
+    moveX: m1x,
+    moveZ: m1z,
+    sprint: kbSprint || Boolean(p1Pad?.sprint),
     aimYaw: null,
-    jump: queuedJump,
-    dash: queuedDash,
-    primary: queuedPrimary,
-    secondary: queuedSecondary,
-    use: queuedUse,
+    jump: queuedJump || Boolean(p1Pad?.jump),
+    dash: queuedDash || Boolean(p1Pad?.dash),
+    primary: queuedPrimary || Boolean(p1Pad?.primary),
+    secondary: queuedSecondary || Boolean(p1Pad?.secondary),
+    use: queuedUse || Boolean(p1Pad?.use),
   };
   queuedJump = queuedDash = queuedPrimary = queuedSecondary = queuedUse = false;
-  return input;
+
+  let p2Input: PlayerInput = EMPTY_PLAYER_INPUT;
+  if (world.player2Id !== null && p2Pad) {
+    const [m2x, m2z] = buildCameraRelativeMove(p2Pad.moveX, p2Pad.moveForward);
+    p2Input = {
+      moveX: m2x,
+      moveZ: m2z,
+      sprint: p2Pad.sprint,
+      aimYaw: null,
+      jump: p2Pad.jump,
+      dash: p2Pad.dash,
+      primary: p2Pad.primary,
+      secondary: p2Pad.secondary,
+      use: p2Pad.use,
+    };
+  }
+  return [p1Input, p2Input];
 }
 
 // ── HUD, Ability Cooldowns & Victory Sync ────────────────────────────────
@@ -2450,13 +2841,39 @@ interface MiniCdChipDom {
   readonly timeEl: HTMLElement;
 }
 
-let builtPlayerBarBlueprint: Entity['blueprint'] | null = null;
-let builtPlayerBarColor = '';
-let playerAbilitySlots: PlayerAbilitySlotDom[] = [];
+interface AbilityBarDomState {
+  readonly groupEl: HTMLElement;
+  readonly barEl: HTMLElement;
+  readonly clickable: boolean;
+  blueprint: Entity['blueprint'] | null;
+  color: string;
+  usesPad: boolean;
+  slots: PlayerAbilitySlotDom[];
+}
+
+const p1BarState: AbilityBarDomState = {
+  groupEl: abGroupP1El,
+  barEl: abilityBarEl,
+  clickable: true,
+  blueprint: null,
+  color: '',
+  usesPad: false,
+  slots: [],
+};
+const p2BarState: AbilityBarDomState = {
+  groupEl: abGroupP2El,
+  barEl: abilityBarP2El,
+  clickable: false,
+  blueprint: null,
+  color: '',
+  usesPad: true,
+  slots: [],
+};
 const miniCdCache = new WeakMap<HTMLElement, { blueprint: Entity['blueprint'] | null; chips: MiniCdChipDom[] }>();
 
 function resetAbilityHudCaches(): void {
-  builtPlayerBarBlueprint = null;
+  p1BarState.blueprint = null;
+  p2BarState.blueprint = null;
   miniCdCache.delete(p1MiniCdsEl);
   miniCdCache.delete(p2MiniCdsEl);
 }
@@ -2474,17 +2891,25 @@ function formatBaseCd(sec: number): string {
   return `${rounded}s`;
 }
 
-const SLOT_KEY_LABELS: Record<AbilitySlotAction, string> = {
+const SLOT_KEY_LABELS_KB: Record<AbilitySlotAction, string> = {
   primary: 'LMB·J',
   secondary: 'RMB·K',
   dash: 'SHIFT',
   use: 'E',
 };
 
-function resolveAbilityBindings(ent: Entity): { id: string; key: string; action: AbilitySlotAction }[] {
+const SLOT_KEY_LABELS_PAD: Record<AbilitySlotAction, string> = {
+  primary: 'X·RT',
+  secondary: 'B·LT',
+  dash: 'RB',
+  use: 'Y',
+};
+
+function resolveAbilityBindings(ent: Entity, usesPad: boolean): { id: string; key: string; action: AbilitySlotAction }[] {
+  const labels = usesPad ? SLOT_KEY_LABELS_PAD : SLOT_KEY_LABELS_KB;
   return world.resolveAbilitySlots(ent).map(({ slot, id }) => ({
     id,
-    key: SLOT_KEY_LABELS[slot],
+    key: labels[slot],
     action: slot,
   }));
 }
@@ -2498,20 +2923,26 @@ function triggerSlotAction(action: AbilitySlotAction): void {
   else queuedUse = true;
 }
 
-function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): void {
+function updateAbilityBarInstance(
+  state: AbilityBarDomState,
+  ent: Entity | undefined,
+  accentColor: string,
+  usesPad: boolean,
+): void {
   if (isSpectating() || !ent) {
-    abilityBarEl.hidden = true;
+    state.groupEl.hidden = true;
     return;
   }
-  abilityBarEl.hidden = false;
+  state.groupEl.hidden = false;
 
-  if (builtPlayerBarBlueprint !== ent.blueprint || builtPlayerBarColor !== accentColor) {
-    builtPlayerBarBlueprint = ent.blueprint;
-    builtPlayerBarColor = accentColor;
-    playerAbilitySlots = [];
-    abilityBarEl.innerHTML = '';
+  if (state.blueprint !== ent.blueprint || state.color !== accentColor || state.usesPad !== usesPad) {
+    state.blueprint = ent.blueprint;
+    state.color = accentColor;
+    state.usesPad = usesPad;
+    state.slots = [];
+    state.barEl.innerHTML = '';
 
-    for (const binding of resolveAbilityBindings(ent)) {
+    for (const binding of resolveAbilityBindings(ent, usesPad)) {
       const ab = world.blueprints.abilities.get(binding.id);
       const label = ab?.name ?? binding.id;
       const baseCd = ab ? formatBaseCd(ab.cooldown) : '';
@@ -2530,14 +2961,16 @@ function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): v
         <div class="ab-cd-num" hidden></div>
         <div class="ab-bar-track"><div class="ab-bar-fill" style="background:${accentColor}"></div></div>
       `;
-      btn.addEventListener('mousedown', (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        triggerSlotAction(binding.action);
-      });
-      abilityBarEl.appendChild(btn);
+      if (state.clickable) {
+        btn.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          triggerSlotAction(binding.action);
+        });
+      }
+      state.barEl.appendChild(btn);
 
-      playerAbilitySlots.push({
+      state.slots.push({
         abilityId: binding.id,
         el: btn,
         metaEl: btn.querySelector('.ab-meta') as HTMLElement,
@@ -2552,7 +2985,7 @@ function updatePlayerAbilityBar(ent: Entity | undefined, accentColor: string): v
 
   const locked = !ent.alive || ent.staggerTimer > 0;
   const uninterruptibleBusy = ent.activeAbility !== null && !ent.activeAbility.ability.interruptible;
-  for (const slot of playerAbilitySlots) {
+  for (const slot of state.slots) {
     const ab = world.blueprints.abilities.get(slot.abilityId);
     const total = ab?.cooldown ?? 0;
     const rem = Math.max(0, ent.cooldowns.get(slot.abilityId) ?? 0);
@@ -2681,7 +3114,7 @@ function updateFighterHud(
   } else if (ent.staggerTimer > 0) {
     badgeEl.textContent = 'STAGGERED!';
     badgeEl.className = 'fh-badge stagger';
-  } else if (ent.hp / ent.maxHp < 0.5 && ent.id !== world.playerId) {
+  } else if (ent.hp / ent.maxHp < 0.5 && !world.isHumanPlayer(ent.id)) {
     badgeEl.textContent = 'PHASE 2';
     badgeEl.className = 'fh-badge phase2';
   } else {
@@ -2690,17 +3123,107 @@ function updateFighterHud(
   }
 }
 
+function renderInteractPromptBox(
+  el: HTMLElement,
+  nearby: NearbyInteraction | null,
+  slot: 1 | 2,
+  showSlotPrefix: boolean,
+): void {
+  if (!nearby) {
+    el.hidden = true;
+    el.innerHTML = '';
+    return;
+  }
+  const hasPad = getPadSlotForPlayer(slot) !== null;
+  const actKey = slot === 2 ? 'LB' : hasPad ? 'F·LB' : 'F';
+  const codeKey = slot === 2 ? 'Back' : hasPad ? 'I·Back' : 'I';
+  const pfx = showSlotPrefix ? `<span class="ip-badge" style="background:${slot === 2 ? 'var(--p2)' : 'var(--p1)'}">${slot}P</span>` : '';
+
+  if (nearby.kind === 'revive' && nearby.entity) {
+    const partner = nearby.entity;
+    el.hidden = false;
+    el.innerHTML =
+      `${pfx}<span class="ip-badge revive">DOWN</span>` +
+      `<span class="ip-name">${escapeHtml(partner.name)}</span>` +
+      `<button type="button" class="ip-btn primary revive" data-ip-act="revive">[${actKey}] Revive</button>`;
+    el.querySelector('[data-ip-act="revive"]')?.addEventListener('click', () => {
+      triggerExploreInteract(nearby, slot);
+    });
+    return;
+  }
+
+  if (nearby.kind === 'poi' && nearby.poi) {
+    const poi = nearby.poi;
+    el.hidden = false;
+    el.innerHTML =
+      `${pfx}<span class="ip-badge poi">${escapeHtml(poi.kind)}</span>` +
+      `<span class="ip-name">${escapeHtml(poi.name)}</span>` +
+      `<button type="button" class="ip-btn primary poi" data-ip-act="poi">[${actKey}] ${poi.canHeal ? 'Rest & Save' : 'Read'}</button>`;
+    el.querySelector('[data-ip-act="poi"]')?.addEventListener('click', () => {
+      triggerExploreInteract(nearby, slot);
+    });
+    return;
+  }
+
+  if (nearby.entity) {
+    const ent = nearby.entity;
+    const isHostile = ent.faction === 'enemy' || (ent.faction === 'neutral' && ent.provoked);
+    const badgeCls = ent.recruited ? 'ally' : isHostile ? 'enemy' : ent.disposition;
+    const badgeText = ent.recruited ? 'Ally' : isHostile ? 'Enemy' : ent.disposition;
+    const talkBtn =
+      ent.disposition === 'friendly'
+        ? `<button type="button" class="ip-btn primary" data-ip-act="talk">[${actKey}] ${ent.recruited ? 'Dismiss' : 'Befriend'}</button>`
+        : !isHostile
+          ? `<button type="button" class="ip-btn" data-ip-act="talk">[${actKey}] Greet</button>`
+          : '';
+    el.hidden = false;
+    el.innerHTML =
+      `${pfx}<span class="ip-badge ${badgeCls}">${badgeText}</span>` +
+      `<span class="ip-name">${escapeHtml(ent.name)}</span>` +
+      talkBtn +
+      `<button type="button" class="ip-btn inspect" data-ip-act="inspect">[${codeKey}] Code</button>`;
+    el.querySelector('[data-ip-act="talk"]')?.addEventListener('click', () => {
+      triggerExploreInteract(nearby, slot);
+    });
+    el.querySelector('[data-ip-act="inspect"]')?.addEventListener('click', () => {
+      inspectWildCreature(ent);
+    });
+  }
+}
+
+function interactionKeyFor(nearby: NearbyInteraction | null, hasPad: boolean, coop: boolean): string {
+  if (!nearby) return '';
+  const tail = `:${hasPad ? 1 : 0}:${coop ? 1 : 0}`;
+  if (nearby.kind === 'revive' && nearby.entity) {
+    return `rev:${nearby.entity.id}:${nearby.entity.alive}${tail}`;
+  }
+  if (nearby.kind === 'poi' && nearby.poi) {
+    return `poi:${nearby.poi.id}:${nearby.poi.canHeal}${tail}`;
+  }
+  if (nearby.entity) {
+    return `ent:${nearby.entity.id}:${nearby.entity.name}:${nearby.entity.recruited}:${nearby.entity.disposition}:${nearby.entity.provoked}${tail}`;
+  }
+  return '';
+}
+
 function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
   if (!openWorld) return;
-  const player = world.getPlayer();
-  if (!player) return;
+  const players = world.getPlayers();
+  if (players.length === 0) return;
+  const living = players.filter((p) => p.alive);
+  const focus = living.length > 0 ? living : players;
+  let ax = 0;
+  let az = 0;
+  for (const p of focus) { ax += p.x; az += p.z; }
+  ax /= focus.length;
+  az /= focus.length;
 
   minimap.render(world, openWorld);
 
   const pal = BIOME_PALETTES[currentBiomeId];
   radarBiomeDotEl.style.background = pal.badgeColor;
   radarBiomeNameEl.textContent = pal.name;
-  radarMetaEl.textContent = `${Math.round(player.x)}, ${Math.round(-player.z)} • ★ ${openWorld.discoveredPois.size}`;
+  radarMetaEl.textContent = `${Math.round(ax)}, ${Math.round(-az)} • ★ ${openWorld.discoveredPois.size}`;
 
   // Party companion chips (rebuilt only when party list or HP changes)
   const party = openWorld.getParty(world);
@@ -2723,55 +3246,30 @@ function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
     }
   }
 
-  // Contextual [F] / [I] interaction pill (cached by key so clicks never drop mid-frame!)
-  currentNearby = openWorld.findNearestInteractable(world);
-  const key = !currentNearby
-    ? ''
-    : currentNearby.kind === 'poi' && currentNearby.poi
-      ? `poi:${currentNearby.poi.id}:${currentNearby.poi.canHeal}`
-      : currentNearby.entity
-        ? `ent:${currentNearby.entity.id}:${currentNearby.entity.name}:${currentNearby.entity.recruited}:${currentNearby.entity.disposition}:${currentNearby.entity.provoked}`
-        : '';
+  // Contextual [F/LB] & [I/Back] interaction pills for P1 (and distinct P2 prompt during 2P co-op!)
+  const p1 = world.getPlayer(1);
+  const p2 = world.getPlayer(2);
+  const coop = p2 !== null;
 
-  if (key !== lastInteractKey) {
-    lastInteractKey = key;
-    if (!currentNearby) {
-      interactPromptEl.hidden = true;
-      interactPromptEl.innerHTML = '';
-    } else if (currentNearby.kind === 'poi' && currentNearby.poi) {
-      const poi = currentNearby.poi;
-      interactPromptEl.hidden = false;
-      interactPromptEl.innerHTML =
-        `<span class="ip-badge poi">${escapeHtml(poi.kind)}</span>` +
-        `<span class="ip-name">${escapeHtml(poi.name)}</span>` +
-        `<button type="button" class="ip-btn primary poi" data-ip-act="poi">[F] ${poi.canHeal ? 'Rest & Save' : 'Read'}</button>`;
-      interactPromptEl.querySelector('[data-ip-act="poi"]')?.addEventListener('click', () => {
-        triggerExploreInteract(currentNearby);
-      });
-    } else if (currentNearby.entity) {
-      const ent = currentNearby.entity;
-      const isHostile = ent.faction === 'enemy' || (ent.faction === 'neutral' && ent.provoked);
-      const badgeCls = ent.recruited ? 'ally' : isHostile ? 'enemy' : ent.disposition;
-      const badgeText = ent.recruited ? 'Ally' : isHostile ? 'Enemy' : ent.disposition;
-      const talkBtn =
-        ent.disposition === 'friendly'
-          ? `<button type="button" class="ip-btn primary" data-ip-act="talk">[F] ${ent.recruited ? 'Dismiss' : 'Befriend'}</button>`
-          : !isHostile
-            ? `<button type="button" class="ip-btn" data-ip-act="talk">[F] Greet</button>`
-            : '';
-      interactPromptEl.hidden = false;
-      interactPromptEl.innerHTML =
-        `<span class="ip-badge ${badgeCls}">${badgeText}</span>` +
-        `<span class="ip-name">${escapeHtml(ent.name)}</span>` +
-        talkBtn +
-        `<button type="button" class="ip-btn inspect" data-ip-act="inspect">[I] Code</button>`;
-      interactPromptEl.querySelector('[data-ip-act="talk"]')?.addEventListener('click', () => {
-        triggerExploreInteract(currentNearby);
-      });
-      interactPromptEl.querySelector('[data-ip-act="inspect"]')?.addEventListener('click', () => {
-        inspectWildCreature(ent);
-      });
-    }
+  currentNearby = p1 && p1.alive ? openWorld.findNearestInteractable(world, 5.6, p1) : null;
+  const key1 = interactionKeyFor(currentNearby, getPadSlotForPlayer(1) !== null, coop);
+  if (key1 !== lastInteractKey) {
+    lastInteractKey = key1;
+    renderInteractPromptBox(interactPromptEl, currentNearby, 1, coop);
+  }
+
+  currentNearbyP2 = p2 && p2.alive ? openWorld.findNearestInteractable(world, 5.6, p2) : null;
+  const sameAsP1 =
+    currentNearby !== null &&
+    currentNearbyP2 !== null &&
+    currentNearby.kind === currentNearbyP2.kind &&
+    ((currentNearby.poi && currentNearby.poi.id === currentNearbyP2.poi?.id) ||
+      (currentNearby.entity && currentNearby.entity.id === currentNearbyP2.entity?.id));
+  const showP2Prompt = sameAsP1 ? null : currentNearbyP2;
+  const key2 = interactionKeyFor(showP2Prompt, getPadSlotForPlayer(2) !== null, true);
+  if (key2 !== lastInteractKeyP2) {
+    lastInteractKeyP2 = key2;
+    renderInteractPromptBox(interactPromptP2El, showP2Prompt, 2, true);
   }
 
   // If the inspected wild creature despawned or vanished, fall back gracefully to HERO tab
@@ -2785,8 +3283,9 @@ function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
     }
   }
 
-  // Fallen player checkpoint respawn banner
-  if (!exploreFallen && !player.alive) {
+  // Fallen checkpoint respawn banner triggers only once ALL human explorers are KO'd
+  const allDown = players.every((p) => !p.alive);
+  if (!exploreFallen && allDown) {
     exploreFallen = true;
     victoryBannerEl.hidden = false;
     const url = portraitUrls.get(p1Entry.id);
@@ -2796,7 +3295,7 @@ function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
     } else {
       victoryAvatarEl.hidden = true;
     }
-    victorySubEl.textContent = 'WILDERNESS KNOCKOUT';
+    victorySubEl.textContent = coop ? 'BOTH EXPLORERS DOWN' : 'WILDERNESS KNOCKOUT';
     victoryTitleEl.textContent = 'Fallen on the Trail';
     victoryRematchBtn.textContent = 'Respawn at Camp';
     victoryRosterBtn.textContent = 'Arena Mode';
@@ -2805,14 +3304,40 @@ function updateExploreHud(currentBiomeId: keyof typeof BIOME_PALETTES): void {
 
 function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): void {
   const inExplore = screenMode === 'explore';
-  const f1 = inExplore ? (world.getPlayer() ?? undefined) : fighter1Id !== null ? world.entities.get(fighter1Id) : undefined;
-  const f2 = !inExplore && fighter2Id !== null ? world.entities.get(fighter2Id) : undefined;
+  const f1 = inExplore ? (world.getPlayer(1) ?? undefined) : fighter1Id !== null ? world.entities.get(fighter1Id) : undefined;
+  const f2 = inExplore ? (world.getPlayer(2) ?? undefined) : fighter2Id !== null ? world.entities.get(fighter2Id) : undefined;
+  const twoPlayer = isTwoPlayerActive();
 
-  updateFighterHud(f1, p1HpFill, p1PoiseFill, p1BadgeEl, isSpectating() ? 'AI 1' : 'YOU');
-  if (!inExplore) {
-    updateFighterHud(f2, p2HpFill, p2PoiseFill, p2BadgeEl, 'AI 2');
+  updateFighterHud(
+    f1,
+    p1HpFill,
+    p1PoiseFill,
+    p1BadgeEl,
+    isSpectating() ? 'AI 1' : twoPlayer ? '1P' : 'YOU',
+  );
+  if (inExplore) {
+    p2CoopCardEl.hidden = !f2;
+    if (f2) {
+      updateFighterHud(f2, p2CoopHpFill, p2CoopPoiseFill, p2CoopBadgeEl, '2P');
+    }
+  } else {
+    updateFighterHud(
+      f2,
+      p2HpFill,
+      p2PoiseFill,
+      p2BadgeEl,
+      arenaMode === 'ai-ai' ? 'AI 2' : arenaMode === '1p-2p' ? '2P' : 'CPU',
+    );
   }
-  updatePlayerAbilityBar(f1, getLiveEntryView(p1Entry).color);
+
+  hudBottomEl.classList.toggle('two-player', twoPlayer);
+  updateAbilityBarInstance(p1BarState, f1, getLiveEntryView(p1Entry).color, getPadSlotForPlayer(1) !== null);
+  updateAbilityBarInstance(
+    p2BarState,
+    twoPlayer ? f2 : undefined,
+    getLiveEntryView(p2Entry).color,
+    getPadSlotForPlayer(2) !== null,
+  );
   updateMiniCooldownChips(p1MiniCdsEl, f1);
   if (!inExplore) {
     updateMiniCooldownChips(p2MiniCdsEl, f2);
@@ -2828,20 +3353,36 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
     } else if (f1.alive) {
       const url = portraitUrls.get(p1Entry.id);
       if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
-      victorySubEl.textContent = aiVsAi ? 'FIGHTER 1 VICTORY!' : 'VICTORY!';
+      victorySubEl.textContent =
+        arenaMode === 'ai-ai' ? 'FIGHTER 1 VICTORY!' : arenaMode === '1p-2p' ? 'PLAYER 1 WINS!' : 'VICTORY!';
       victoryTitleEl.textContent = `${f1.name} Wins!`;
     } else {
       const url = portraitUrls.get(p2Entry.id);
       if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
-      victorySubEl.textContent = aiVsAi ? 'FIGHTER 2 VICTORY!' : 'DEFEAT!';
+      victorySubEl.textContent =
+        arenaMode === 'ai-ai' ? 'FIGHTER 2 VICTORY!' : arenaMode === '1p-2p' ? 'PLAYER 2 WINS!' : 'DEFEAT!';
       victoryTitleEl.textContent = `${f2.name} Wins!`;
     }
+    const p1Pad = getPadSlotForPlayer(1);
+    const p2Pad = getPadSlotForPlayer(2);
+    if (p1Pad !== null) gamepads.rumble(p1Pad, 0.7, 0.5, 240);
+    if (p2Pad !== null) gamepads.rumble(p2Pad, 0.7, 0.5, 240);
   }
 
   overlayEl.innerHTML = '';
   for (const item of overlays) {
+    if (item.kind === 'player-tag' && item.playerSlot) {
+      const el = document.createElement('div');
+      el.className = `player-marker p${item.playerSlot}` + (item.downed ? ' downed' : '');
+      el.textContent = item.downed && inExplore ? `✚ REVIVE ${item.playerSlot}P` : `${item.playerSlot}P`;
+      el.style.left = `${item.x}px`;
+      el.style.top = `${item.y}px`;
+      overlayEl.appendChild(el);
+      continue;
+    }
+
     if (inExplore && item.kind === 'health' && item.entityId !== undefined) {
-      if (item.entityId === world.playerId) continue;
+      if (world.isHumanPlayer(item.entityId)) continue;
       const ent = world.entities.get(item.entityId);
       if (!ent || !ent.alive) continue;
       const isHostile = item.disposition === 'enemy' || (item.disposition === 'neutral' && item.provoked);
@@ -2906,10 +3447,19 @@ function frame(now: number): void {
   lastNow = now;
   accum += dt;
 
+  // Poll W3C Gamepad API once per frame (latches rising-edge presses so 120Hz displays never drop inputs!)
+  const gpPoll = gamepads.poll(dt);
+  if (gpPoll.changed) {
+    handleGamepadConnectionChange(gpPoll.connectedCount, gpPoll.prevConnectedCount);
+  }
+
   // Re-render any edited portraits BEFORE drawing the live scene (zero viewport flicker!)
   flushDirtyPortraits();
 
   if (screenMode === 'select') {
+    handleSelectMenuEvents(gpPoll.menuEvents);
+    // Clear combat latches while browsing the roster so pressing A doesn't auto-jump on fight frame 1
+    gamepads.clearLatched();
     let steps = 0;
     while (accum >= SIM_DT && steps < 4) {
       world.stepIdlePreview();
@@ -2920,15 +3470,44 @@ function frame(now: number): void {
     return;
   }
 
+  // Handle gamepad meta buttons (LB interact, Back inspect SCL, Start retry/respawn)
+  if (!isTyping()) {
+    for (const playerSlot of [1, 2] as const) {
+      const padSlot = getPadSlotForPlayer(playerSlot);
+      if (padSlot === null) continue;
+      const meta = gamepads.consumeMetaActions(padSlot);
+      if (meta.start && !victoryBannerEl.hidden) {
+        victoryRematchBtn.click();
+        continue;
+      }
+      if (screenMode === 'explore' && openWorld) {
+        if (meta.interact) {
+          triggerExploreInteract(undefined, playerSlot);
+        }
+        if (meta.inspect) {
+          const actor = world.getPlayer(playerSlot);
+          const near = playerSlot === 2 ? currentNearbyP2 : currentNearby;
+          const target =
+            (near?.kind === 'creature' ? near.entity : null) ??
+            openWorld.findNearestInspectableCreature(world, 14.0, actor);
+          if (target) inspectWildCreature(target);
+          else showToast('Walk closer to a wild creature to inspect its SCL code!', 2200);
+        }
+      }
+    }
+  }
+
   updateCombatCameraTurn(dt);
   // Only consume one-shot queued presses when at least one 60Hz sim tick actually runs
-  // (prevents dropping ~50% of clicks/keypresses on 120Hz+ high-refresh displays!).
+  // (prevents dropping ~50% of clicks/keypresses/controller taps on 120Hz+ displays!).
   if (accum >= SIM_DT) {
-    const input = consumePlayerInputForTick();
+    const [in1, in2] = consumePlayerInputsForTick();
     let consumed = false;
     let steps = 0;
     while (accum >= SIM_DT && steps < 4) {
-      world.step(consumed ? { ...input, jump: false, dash: false, primary: false, secondary: false, use: false } : input);
+      const s1 = consumed ? { ...in1, jump: false, dash: false, primary: false, secondary: false, use: false } : in1;
+      const s2 = consumed ? { ...in2, jump: false, dash: false, primary: false, secondary: false, use: false } : in2;
+      world.step(s1, s2);
       consumed = true;
       accum -= SIM_DT;
       steps++;
@@ -2936,18 +3515,44 @@ function frame(now: number): void {
   }
 
   const events = world.drainEvents();
+  const p1Ent = world.getPlayer(1);
+  const p2Ent = world.getPlayer(2);
+  const p1PadSlot = getPadSlotForPlayer(1);
+  const p2PadSlot = getPadSlotForPlayer(2);
   for (const ev of events) {
     if (ev.kind === 'sound') {
       const s = world.blueprints.sounds.get(ev.soundId);
       if (s) audio.play(s, ev.pitch, ev.gain);
+    } else if (ev.kind === 'damage-number') {
+      const strong = ev.crit ? 0.55 : 0.18;
+      const weak = ev.crit ? 0.65 : 0.26;
+      const dur = ev.crit ? 145 : 70;
+      if (p1PadSlot !== null && p1Ent && Math.hypot(ev.x - p1Ent.x, ev.z - p1Ent.z) < 3.4) {
+        gamepads.rumble(p1PadSlot, strong, weak, dur);
+      }
+      if (p2PadSlot !== null && p2Ent && Math.hypot(ev.x - p2Ent.x, ev.z - p2Ent.z) < 3.4) {
+        gamepads.rumble(p2PadSlot, strong, weak, dur);
+      }
+    } else if (ev.kind === 'shake' && ev.intensity >= 0.45) {
+      const s = Math.min(0.65, ev.intensity * 0.6);
+      if (p1PadSlot !== null) gamepads.rumble(p1PadSlot, s, s * 0.8, 120);
+      if (p2PadSlot !== null) gamepads.rumble(p2PadSlot, s, s * 0.8, 120);
     }
   }
 
   let exploreBiome: keyof typeof BIOME_PALETTES | null = null;
   if (screenMode === 'explore' && openWorld) {
-    const player = world.getPlayer();
-    if (player) {
-      const upd = openWorld.update(world, player.x, player.z, {
+    openWorld.enforceCoopTether(world);
+    const players = world.getPlayers();
+    const living = players.filter((p) => p.alive);
+    const focus = living.length > 0 ? living : players;
+    if (focus.length > 0) {
+      let ax = 0;
+      let az = 0;
+      for (const p of focus) { ax += p.x; az += p.z; }
+      ax /= focus.length;
+      az /= focus.length;
+      const upd = openWorld.update(world, ax, az, {
         maxSpawns: 1,
         rosterSourceLookup,
       });
@@ -2970,6 +3575,13 @@ function frame(now: number): void {
 async function boot(): Promise<void> {
   await renderer.init();
   loadAllRosterBlueprints();
+
+  // Detect any already-plugged-in gamepads on launch so 2-pad setups boot straight into 2P!
+  const initPoll = gamepads.poll(0);
+  if (initPoll.connectedCount >= 2 && !startAiVsAi) {
+    arenaMode = '1p-2p';
+  }
+  updateGamepadBadges();
 
   if (startInFight) {
     startMatch();

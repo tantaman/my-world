@@ -84,7 +84,7 @@ interface ParticleVisual {
 }
 
 export interface ScreenOverlayItem {
-  readonly kind: 'speech' | 'damage' | 'health';
+  readonly kind: 'speech' | 'damage' | 'health' | 'player-tag';
   readonly x: number;
   readonly y: number;
   readonly text?: string;
@@ -99,6 +99,8 @@ export interface ScreenOverlayItem {
   readonly provoked?: boolean;
   readonly isBoss?: boolean;
   readonly title?: string | null;
+  readonly playerSlot?: 1 | 2;
+  readonly downed?: boolean;
 }
 
 export class ArenaRenderer {
@@ -149,6 +151,7 @@ export class ArenaRenderer {
   /** Subtle extra horizontal distance when sidebar narrows the VS viewport. */
   previewVsDist = 12.6;
   private readonly camTarget = new Vector3(0, 1.0, 0);
+  private dynamicDistBonus = 0;
   private shakeTime = 0;
   private shakeIntensity = 0;
   private initialized = false;
@@ -733,7 +736,12 @@ export class ArenaRenderer {
     // 4. Smooth camera framing (showcase face-off in previewMode, follow + opponent bias in combat/spectate)
     const desiredTarget = new Vector3(0, 1.1, 0);
     const living = [...world.entities.values()].filter((e) => e.alive);
-    const player = world.getPlayer();
+    const player = world.getPlayer(1);
+    const player2 = world.getPlayer(2);
+    const players = world.getPlayers();
+    const livingPlayers = players.filter((p) => p.alive);
+    const focusPlayers = livingPlayers.length > 0 ? livingPlayers : players;
+    let targetDistBonus = 0;
 
     let focusEnt: Entity | undefined;
     if (this.previewMode && this.worldOverviewMode) {
@@ -750,9 +758,28 @@ export class ArenaRenderer {
         // Shift target down so both 3D fighters + Corner Market rooftop sign frame cleanly above the deck
         desiredTarget.set(0, -0.18, 0.2);
       }
-    } else if (player && world.openWorldMode) {
-      // Smooth Tunic / Short Hike elevated 3/4 adventure follow camera
-      desiredTarget.set(player.x, player.y + 1.05, player.z);
+    } else if (focusPlayers.length > 0 && world.openWorldMode) {
+      // Smooth Tunic / Short Hike elevated 3/4 adventure follow camera (shared dynamic framing in 2P co-op!)
+      let sx = 0, sy = 0, sz = 0;
+      for (const p of focusPlayers) { sx += p.x; sy += p.y; sz += p.z; }
+      desiredTarget.set(sx / focusPlayers.length, sy / focusPlayers.length + 1.05, sz / focusPlayers.length);
+      if (player && player2 && player.alive && player2.alive) {
+        const sep = Math.hypot(player2.x - player.x, player2.z - player.z);
+        targetDistBonus = Math.min(18.0, Math.max(0, sep - 5.5) * 0.90);
+      }
+    } else if (player && player2) {
+      // Balanced 50/50 shared camera for local 1P vs 2P Arena fights
+      const a = player.alive ? player : player2;
+      const b = player2.alive ? player2 : player;
+      desiredTarget.set(
+        (a.x + b.x) * 0.5,
+        (a.y + b.y) * 0.5 + 1.05,
+        (a.z + b.z) * 0.5,
+      );
+      if (player.alive && player2.alive) {
+        const sep = Math.hypot(player2.x - player.x, player2.z - player.z);
+        targetDistBonus = Math.min(12.0, Math.max(0, sep - 8.5) * 0.72);
+      }
     } else if (player) {
       desiredTarget.set(player.x, player.y + 1.0, player.z);
       const foe = living.find((e) => e.id !== player.id && e.faction !== player.faction);
@@ -768,6 +795,7 @@ export class ArenaRenderer {
       desiredTarget.set(sx / living.length, sy / living.length + 1.1, sz / living.length);
     }
     this.camTarget.lerp(desiredTarget, 1 - Math.exp(-8 * Math.max(0, dt)));
+    this.dynamicDistBonus += (targetDistBonus - this.dynamicDistBonus) * (1 - Math.exp(-5.5 * Math.max(0, dt)));
 
     const activeYaw = this.previewMode
       ? (this.worldOverviewMode ? this.worldOrbitYaw : focusEnt ? this.previewOrbitYaw : 0.08)
@@ -777,7 +805,7 @@ export class ArenaRenderer {
       : this.cameraPitch;
     const activeDist = this.previewMode
       ? (this.worldOverviewMode ? this.worldOrbitDist : focusEnt ? this.previewOrbitDist : this.previewVsDist)
-      : this.cameraDist;
+      : this.cameraDist + this.dynamicDistBonus;
 
     const horiz = Math.cos(activePitch) * activeDist;
     const camY = this.camTarget.y + Math.sin(activePitch) * activeDist;
@@ -789,17 +817,20 @@ export class ArenaRenderer {
       shakeY = Math.cos(world.tick * 2.7) * s * 0.35;
     }
 
-    // Move directional shadow frustum & blend sky/horizon fog smoothly in infinite Explore mode
-    if (world.openWorldMode && this.openWorldSeed !== null && player) {
+    // Move directional shadow frustum & blend sky/horizon fog smoothly around focus midpoint in Explore mode
+    if (world.openWorldMode && this.openWorldSeed !== null && focusPlayers.length > 0) {
+      const anchorX = desiredTarget.x;
+      const anchorY = desiredTarget.y - 1.05;
+      const anchorZ = desiredTarget.z;
       if (this.keyLight) {
         // Snap light anchor to 0.5m grid so crisp cel shadows don't shimmer during motion
-        const sx = Math.round(player.x * 2) * 0.5;
-        const sz = Math.round(player.z * 2) * 0.5;
-        this.keyLight.target.position.set(sx, player.y, sz);
-        this.keyLight.position.set(sx - 14, player.y + 30, sz + 16);
+        const sx = Math.round(anchorX * 2) * 0.5;
+        const sz = Math.round(anchorZ * 2) * 0.5;
+        this.keyLight.target.position.set(sx, anchorY, sz);
+        this.keyLight.position.set(sx - 14, anchorY + 30, sz + 16);
         this.keyLight.target.updateMatrixWorld();
       }
-      const [sr, sg, sb] = sampleSkyColor(this.openWorldSeed, player.x, player.z);
+      const [sr, sg, sb] = sampleSkyColor(this.openWorldSeed, anchorX, anchorZ);
       this.targetSkyCol.setRGB(sr, sg, sb, SRGBColorSpace);
       this.currentSkyCol.lerp(this.targetSkyCol, 1 - Math.exp(-2.2 * Math.max(0, dt)));
       this.scene.background = this.currentSkyCol;
@@ -834,15 +865,39 @@ export class ArenaRenderer {
       return [(proj.x * 0.5 + 0.5) * w, (-proj.y * 0.5 + 0.5) * h];
     };
 
+    const hasTwoPlayers = player !== null && player2 !== null;
     for (const ent of world.entities.values()) {
-      const distToPlayer = player ? Math.hypot(ent.x - player.x, ent.z - player.z) : 0;
-      if (world.openWorldMode && distToPlayer > 32 && ent.id !== world.playerId) continue;
+      const isHuman = world.isHumanPlayer(ent.id);
+      let distToNearest = 0;
+      if (focusPlayers.length > 0 && !isHuman) {
+        distToNearest = Infinity;
+        for (const p of focusPlayers) {
+          const d = Math.hypot(ent.x - p.x, ent.z - p.z);
+          if (d < distToNearest) distToNearest = d;
+        }
+      }
+      if (world.openWorldMode && distToNearest > 34 && !isHuman) continue;
 
       if (ent.speech) {
         const pt = toScreen(ent.x, ent.y + 2.85, ent.z);
         if (pt) overlays.push({ kind: 'speech', x: pt[0], y: pt[1], text: ent.speech.text });
       }
-      if (ent.id !== world.playerId && ent.alive && (world.openWorldMode || !ent.tags.has('boss'))) {
+      if (hasTwoPlayers && isHuman && !this.previewMode) {
+        const slot: 1 | 2 = ent.id === world.player2Id ? 2 : 1;
+        const pt = toScreen(ent.x, ent.y + (ent.alive ? 2.48 : 1.55), ent.z);
+        if (pt) {
+          overlays.push({
+            kind: 'player-tag',
+            x: pt[0],
+            y: pt[1],
+            entityId: ent.id,
+            playerSlot: slot,
+            downed: !ent.alive,
+            name: ent.name,
+            hpRatio: ent.hp / Math.max(1, ent.maxHp),
+          });
+        }
+      } else if (!isHuman && ent.alive && (world.openWorldMode || !ent.tags.has('boss'))) {
         const pt = toScreen(ent.x, ent.y + 2.55, ent.z);
         if (pt) {
           overlays.push({
@@ -889,10 +944,16 @@ export class ArenaRenderer {
     this.shakeTime = 0;
   }
 
-  /** Instantly centers the adventure camera on the player (e.g. spawn, respawn, seed change). */
+  /** Instantly centers the adventure camera on the player(s) (e.g. spawn, respawn, seed change). */
   snapCameraToPlayer(world: GameWorld): void {
-    const p = world.getPlayer();
-    if (p) this.camTarget.set(p.x, p.y + 1.05, p.z);
+    const players = world.getPlayers();
+    const living = players.filter((p) => p.alive);
+    const list = living.length > 0 ? living : players;
+    if (list.length === 0) return;
+    let sx = 0, sy = 0, sz = 0;
+    for (const p of list) { sx += p.x; sy += p.y; sz += p.z; }
+    this.camTarget.set(sx / list.length, sy / list.length + 1.05, sz / list.length);
+    this.dynamicDistBonus = 0;
   }
 
   snapCamera(world?: GameWorld): void {

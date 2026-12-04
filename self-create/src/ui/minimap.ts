@@ -35,15 +35,20 @@ export class MinimapRenderer {
   }
 
   render(world: GameWorld, manager: OpenWorldManager): void {
-    const player = world.getPlayer();
-    if (!player) return;
+    const players = world.getPlayers();
+    if (players.length === 0) return;
+    const living = players.filter((p) => p.alive);
+    const focus = living.length > 0 ? living : players;
 
     const w = this.canvas.width;
     const h = this.canvas.height;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const px = player.x;
-    const pz = player.z;
+    let px = 0;
+    let pz = 0;
+    for (const p of focus) { px += p.x; pz += p.z; }
+    px /= focus.length;
+    pz /= focus.length;
 
     // Re-bake low-res biome/trail backdrop only when player moves > 2m or seed changes
     if (
@@ -103,7 +108,7 @@ export class MinimapRenderer {
 
     // 2. Wild creatures & recruited party companions
     for (const ent of world.entities.values()) {
-      if (ent.id === player.id || !ent.alive) continue;
+      if (world.isHumanPlayer(ent.id) || !ent.alive) continue;
       const pt = toMap(ent.x, ent.z);
       if (!pt) continue;
       const [mx, my] = pt;
@@ -125,23 +130,35 @@ export class MinimapRenderer {
       ctx.stroke();
     }
 
-    // 3. Player facing arrow at center (+Z is down/South on north-up map)
-    ctx.save();
-    ctx.translate(cx, cy);
-    // yaw=0 faces +Z (South = +Y on canvas), yaw=PI faces -Z (North = -Y)
-    ctx.rotate(-player.yaw + Math.PI);
-    ctx.beginPath();
-    ctx.moveTo(0, -6.5);
-    ctx.lineTo(4.6, 5.0);
-    ctx.lineTo(0, 2.5);
-    ctx.lineTo(-4.6, 5.0);
-    ctx.closePath();
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#1e2433';
-    ctx.stroke();
-    ctx.restore();
+    // 3. Player 1 & (optional) Player 2 facing arrows (+Z is down/South on north-up map)
+    const drawArrow = (wx: number, wz: number, yaw: number, fill: string, stroke: string) => {
+      const pt = toMap(wx, wz);
+      if (!pt) return;
+      ctx.save();
+      ctx.translate(pt[0], pt[1]);
+      // yaw=0 faces +Z (South = +Y on canvas), yaw=PI faces -Z (North = -Y)
+      ctx.rotate(-yaw + Math.PI);
+      ctx.beginPath();
+      ctx.moveTo(0, -6.4);
+      ctx.lineTo(4.5, 4.9);
+      ctx.lineTo(0, 2.4);
+      ctx.lineTo(-4.5, 4.9);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = stroke;
+      ctx.stroke();
+      ctx.restore();
+    };
+    const p2 = world.getPlayer(2);
+    if (p2) {
+      drawArrow(p2.x, p2.z, p2.yaw, p2.alive ? '#fb7185' : '#94a3b8', '#1e2433');
+    }
+    const p1 = world.getPlayer(1);
+    if (p1) {
+      drawArrow(p1.x, p1.z, p1.yaw, p1.alive ? (p2 ? '#4ade80' : '#ffffff') : '#94a3b8', '#1e2433');
+    }
 
     // Subtle North indicator
     ctx.font = '900 9px ui-sans-serif, system-ui, sans-serif';
