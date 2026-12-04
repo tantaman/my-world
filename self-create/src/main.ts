@@ -12,7 +12,7 @@ import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from 
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
 import { MinimapRenderer } from './ui/minimap.ts';
-import { GamepadManager } from './input/gamepad.ts';
+import { GamepadManager, resolveSelectSlotForPad } from './input/gamepad.ts';
 import type { GamepadMenuEvent, GamepadSlot } from './input/gamepad.ts';
 import { BIOME_PALETTES, OpenWorldManager, sampleTerrainHeight } from './world/index.ts';
 import type { NearbyInteraction } from './world/index.ts';
@@ -166,6 +166,8 @@ const DEFAULT_REPL_SNIPPET =
 let screenMode: ScreenMode = 'explore';
 let arenaMode: ArenaMode = startAiVsAi ? 'ai-ai' : startTwoPlayer ? '1p-2p' : '1p-ai';
 let activeSlot: 1 | 2 = 1;
+let p1Ready = false;
+let p2Ready = false;
 let heroPickerSlot: 1 | 2 = 1;
 let p1Entry: RosterEntry = (paramP1 ? findRosterEntry(paramP1) : undefined) ?? ROSTER[0];
 let p2Entry: RosterEntry = (paramP2 ? findRosterEntry(paramP2) : undefined) ?? ROSTER[1];
@@ -1548,12 +1550,21 @@ function renderSlotCard(el: HTMLElement, slot: 1 | 2, entry: RosterEntry, isPrev
     (!isP1 ? ' p2-layout' : '') +
     (isActive ? (isP1 ? ' active-p1' : ' active-p2') : '');
 
+  const count = gamepads.connectedCount;
+  const slotPadOwner =
+    resolveSelectSlotForPad(0, count, arenaMode) === slot ||
+    resolveSelectSlotForPad(1, count, arenaMode) === slot;
+  const isReady = isP1 ? p1Ready : p2Ready;
   const cornerTag = isP1
     ? (arenaMode === 'ai-ai' ? 'AI 1' : '1P')
     : (arenaMode === 'ai-ai' ? 'AI 2' : arenaMode === '1p-2p' ? '2P' : 'CPU');
-  const pickHint = isActive
-    ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">${isPreviewing ? 'Previewing' : 'Selecting…'}</span>`
-    : `<span class="slot-pick-hint idle">Click to Pick</span>`;
+  const pickHint = isReady
+    ? `<span class="slot-pick-hint ready ${isP1 ? 'p1' : 'p2'}">✓ Ready</span>`
+    : slotPadOwner
+      ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">🎮 ${isPreviewing ? 'Previewing' : 'Picking…'}</span>`
+      : isActive
+        ? `<span class="slot-pick-hint ${isP1 ? 'p1' : 'p2'}">${isPreviewing ? 'Previewing' : 'Selecting…'}</span>`
+        : `<span class="slot-pick-hint idle">Click to Pick</span>`;
 
   const hpPct = Math.max(4, Math.min(100, Math.round((view.stats.hp / 340) * 100)));
   const spdPct = Math.max(4, Math.min(100, Math.round((view.stats.speed / 6.5) * 100)));
@@ -1691,9 +1702,14 @@ function renderRosterUi(): void {
         loadEditorForCurrentTarget({ resetScroll: true });
       } else if (activeSlot === 1) {
         p1Entry = entry;
-        activeSlot = 2;
+        p1Ready = false;
+        // When a gamepad owns 2P in 1P vs 2P, keep mouse left-clicks on 1P so each player picks their own fighter
+        if (!(gamepads.connectedCount === 1 && arenaMode === '1p-2p')) {
+          activeSlot = 2;
+        }
       } else {
         p2Entry = entry;
+        p2Ready = false;
       }
       renderRosterUi();
       spawnPreviewStage();
@@ -1931,6 +1947,8 @@ function handleGamepadConnectionChange(count: number, prev: number): void {
       syncExploreCoopPresence(true);
     } else if (screenMode === 'select') {
       arenaMode = '1p-2p';
+      p1Ready = false;
+      p2Ready = false;
       renderRosterUi();
       updateSidebarChrome();
       showToast('🎮 2 controllers ready — switched to 1P vs 2P!', 3000);
@@ -1950,10 +1968,10 @@ function handleGamepadConnectionChange(count: number, prev: number): void {
     if (screenMode === 'explore') {
       syncExploreCoopPresence(true);
     } else if (screenMode === 'select') {
+      p1Ready = false;
+      p2Ready = false;
       if (arenaMode === '1p-2p') {
         arenaMode = '1p-ai';
-        renderRosterUi();
-        updateSidebarChrome();
         showToast(
           count === 1
             ? '🎮 Controller 2 disconnected — switched to 1P vs AI'
@@ -1961,6 +1979,8 @@ function handleGamepadConnectionChange(count: number, prev: number): void {
           2800,
         );
       }
+      renderRosterUi();
+      updateSidebarChrome();
     } else if (screenMode === 'fight') {
       if (arenaMode === '1p-2p') {
         arenaMode = '1p-ai';
@@ -1978,10 +1998,22 @@ function handleGamepadConnectionChange(count: number, prev: number): void {
       }
     }
   } else if (prev === 0 && count === 1) {
-    if (isPlayableMode()) syncFightHeaderMeta();
+    if (screenMode === 'select') {
+      p1Ready = false;
+      p2Ready = false;
+      renderRosterUi();
+    } else if (isPlayableMode()) {
+      syncFightHeaderMeta();
+    }
     showToast('🎮 Controller 1 connected! (L-Stick Move · A Jump · X/B/RB/Y Moves)', 3200);
   } else if (prev === 1 && count === 0) {
-    if (isPlayableMode()) syncFightHeaderMeta();
+    if (screenMode === 'select') {
+      p1Ready = false;
+      p2Ready = false;
+      renderRosterUi();
+    } else if (isPlayableMode()) {
+      syncFightHeaderMeta();
+    }
     showToast('🎮 Controller disconnected — keyboard & mouse active', 2600);
   }
   resetAbilityHudCaches();
@@ -2000,33 +2032,50 @@ function stepRosterEntryByOffset(current: RosterEntry, delta: number): RosterEnt
 function handleSelectMenuEvents(events: readonly GamepadMenuEvent[]): void {
   if (events.length === 0 || isTyping()) return;
   const cols = window.innerWidth <= 980 ? 4 : 9;
+  const count = gamepads.connectedCount;
   let dirtyRoster = false;
+  let selectionChanged = false;
+
   for (const ev of events) {
     if (ev.kind === 'start') {
       startMatch();
       return;
     }
-    const targetSlot: 1 | 2 = gamepads.connectedCount >= 2 ? (ev.slot === 1 ? 2 : 1) : activeSlot;
+    // Each connected gamepad strictly controls ONLY its own human fighter slot
+    const targetSlot = resolveSelectSlotForPad(ev.slot, count, arenaMode);
+    if (targetSlot === null) continue;
+
     if (ev.kind === 'confirm') {
-      if (gamepads.connectedCount < 2) {
-        if (activeSlot === 1) {
-          activeSlot = 2;
-          dirtyRoster = true;
-        } else {
-          startMatch();
-          return;
-        }
-      } else {
+      if (arenaMode === '1p-ai') {
+        startMatch();
+        return;
+      }
+      // In 1P vs 2P, pressing A toggles ready on your own slot; start once both pad players lock in
+      if (targetSlot === 1) p1Ready = !p1Ready;
+      else p2Ready = !p2Ready;
+      dirtyRoster = true;
+      if (count >= 2 && p1Ready && p2Ready) {
         startMatch();
         return;
       }
       continue;
     }
-    if (ev.kind === 'back' && gamepads.connectedCount < 2 && activeSlot === 2) {
-      activeSlot = 1;
-      dirtyRoster = true;
+    if (ev.kind === 'back') {
+      if (targetSlot === 1 && p1Ready) {
+        p1Ready = false;
+        dirtyRoster = true;
+      } else if (targetSlot === 2 && p2Ready) {
+        p2Ready = false;
+        dirtyRoster = true;
+      }
       continue;
     }
+
+    // Keep locked-in player's selection safe until they press B/A to unlock
+    if ((targetSlot === 1 && p1Ready) || (targetSlot === 2 && p2Ready)) {
+      continue;
+    }
+
     const delta =
       ev.kind === 'left'
         ? -1
@@ -2042,15 +2091,18 @@ function handleSelectMenuEvents(events: readonly GamepadMenuEvent[]): void {
       if (targetSlot === 1) p1Entry = stepRosterEntryByOffset(p1Entry, delta);
       else p2Entry = stepRosterEntryByOffset(p2Entry, delta);
       dirtyRoster = true;
+      selectionChanged = true;
     }
   }
   if (dirtyRoster) {
-    if (editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
+    if (selectionChanged && editorOpen && (editorTarget === 'p1' || editorTarget === 'p2')) {
       resetPreviewOrbit();
       loadEditorForCurrentTarget({ resetScroll: true });
     }
     renderRosterUi();
-    spawnPreviewStage();
+    if (selectionChanged) {
+      spawnPreviewStage();
+    }
   }
 }
 
@@ -2251,6 +2303,8 @@ function enterSelectScreen(): void {
   leaveExploreMode();
   screenMode = 'select';
   matchEnded = false;
+  p1Ready = false;
+  p2Ready = false;
   hoveredEntry = null;
   selectTopEl.hidden = false;
   selectDeckEl.hidden = false;
@@ -2370,9 +2424,18 @@ slotP2El.addEventListener('click', () => {
   }
   renderRosterUi();
 });
-mode1pBtn.addEventListener('click', () => { arenaMode = '1p-ai'; updateSidebarChrome(); renderRosterUi(); });
+mode1pBtn.addEventListener('click', () => {
+  arenaMode = '1p-ai';
+  p1Ready = false;
+  p2Ready = false;
+  updateSidebarChrome();
+  renderRosterUi();
+});
 mode2pBtn.addEventListener('click', () => {
   arenaMode = '1p-2p';
+  p1Ready = false;
+  p2Ready = false;
+  if (gamepads.connectedCount === 1) activeSlot = 1;
   updateSidebarChrome();
   renderRosterUi();
   if (gamepads.connectedCount === 0) {
@@ -2381,7 +2444,13 @@ mode2pBtn.addEventListener('click', () => {
     showToast('1P: Keyboard+Mouse • 2P: Gamepad 1 (connect a 2nd pad for dual controllers!)', 3400);
   }
 });
-modeAiBtn.addEventListener('click', () => { arenaMode = 'ai-ai'; updateSidebarChrome(); renderRosterUi(); });
+modeAiBtn.addEventListener('click', () => {
+  arenaMode = 'ai-ai';
+  p1Ready = false;
+  p2Ready = false;
+  updateSidebarChrome();
+  renderRosterUi();
+});
 hpSlot1Btn.addEventListener('click', () => { heroPickerSlot = 1; renderHeroPicker(); });
 hpSlot2Btn.addEventListener('click', () => { heroPickerSlot = 2; renderHeroPicker(); });
 for (const gpBtn of [selectGpPillEl, hudGpPillEl]) {
@@ -3345,28 +3414,21 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
 
   if (!inExplore && !matchEnded && f1 && f2 && (!f1.alive || !f2.alive)) {
     matchEnded = true;
-    victoryBannerEl.hidden = false;
-    if (!f1.alive && !f2.alive) {
-      victoryAvatarEl.hidden = true;
-      victorySubEl.textContent = 'DOUBLE KNOCKOUT!';
-      victoryTitleEl.textContent = "IT'S A DRAW!";
-    } else if (f1.alive) {
-      const url = portraitUrls.get(p1Entry.id);
-      if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
-      victorySubEl.textContent =
-        arenaMode === 'ai-ai' ? 'FIGHTER 1 VICTORY!' : arenaMode === '1p-2p' ? 'PLAYER 1 WINS!' : 'VICTORY!';
-      victoryTitleEl.textContent = `${f1.name} Wins!`;
-    } else {
-      const url = portraitUrls.get(p2Entry.id);
-      if (url) { victoryAvatarEl.src = url; victoryAvatarEl.hidden = false; }
-      victorySubEl.textContent =
-        arenaMode === 'ai-ai' ? 'FIGHTER 2 VICTORY!' : arenaMode === '1p-2p' ? 'PLAYER 2 WINS!' : 'DEFEAT!';
-      victoryTitleEl.textContent = `${f2.name} Wins!`;
-    }
     const p1Pad = getPadSlotForPlayer(1);
     const p2Pad = getPadSlotForPlayer(2);
     if (p1Pad !== null) gamepads.rumble(p1Pad, 0.7, 0.5, 240);
     if (p2Pad !== null) gamepads.rumble(p2Pad, 0.7, 0.5, 240);
+
+    const winnerToast =
+      !f1.alive && !f2.alive
+        ? '⚔️ Double Knockout — Draw!'
+        : f1.alive
+          ? `🏆 ${f1.name} Wins! (${arenaMode === 'ai-ai' ? 'AI 1' : '1P'})`
+          : `🏆 ${f2.name} Wins! (${arenaMode === 'ai-ai' ? 'AI 2' : arenaMode === '1p-2p' ? '2P' : 'CPU'})`;
+
+    enterSelectScreen();
+    showToast(winnerToast, 3200);
+    return;
   }
 
   overlayEl.innerHTML = '';

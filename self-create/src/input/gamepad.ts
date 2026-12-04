@@ -44,6 +44,26 @@ export interface GamepadLike {
 }
 
 export type GamepadSlot = 0 | 1;
+export type ArenaSelectMode = '1p-ai' | '1p-2p' | 'ai-ai';
+
+/**
+ * Resolves which character-select fighter slot (`1` or `2`) a connected gamepad
+ * is allowed to choose, ensuring every gamepad user only edits their own slot:
+ *  - `ai-ai`: neither fighter is human-controlled -> `null`
+ *  - `1p-ai`: Pad 0 owns `1P` only (Pad 1 -> `null`)
+ *  - `1p-2p` with 2+ pads: Pad 0 owns `1P`, Pad 1 owns `2P`
+ *  - `1p-2p` with 1 pad: keyboard/mouse owns `1P`, Pad 0 owns `2P`
+ */
+export function resolveSelectSlotForPad(
+  padSlot: GamepadSlot,
+  connectedCount: number,
+  arenaMode: ArenaSelectMode,
+): 1 | 2 | null {
+  if (connectedCount <= 0 || arenaMode === 'ai-ai') return null;
+  if (arenaMode === '1p-ai') return padSlot === 0 ? 1 : null;
+  if (connectedCount >= 2) return padSlot === 0 ? 1 : 2;
+  return padSlot === 0 ? 2 : null;
+}
 
 export interface GamepadTickState {
   readonly connected: boolean;
