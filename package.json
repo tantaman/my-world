@@ -32,6 +32,7 @@
     "abduction:publish": "node abduction/tools/publish.mjs",
     "self-create": "pnpm --filter self-create dev",
     "self-create:build": "pnpm --filter self-create build",
+    "self-create:deploy": "pnpm --filter self-create run deploy",
     "self-create:test": "pnpm --filter self-create test"
   },
   "dependencies": {
