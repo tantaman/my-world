@@ -505,6 +505,8 @@ export function stepAnimation(anim: AnimState, input: AnimStepInput): AnimPose {
       out[2] += Math.sin(anim.idleTime * flapFreq) * flapAmp * s;
     } else if (role === 'wheel' || role === 'tread') {
       out[0] += (anim.gaitPhase / DEG2RAD);
+    } else if (role === 'propeller') {
+      out[2] += anim.idleTime * (alive ? 980 : 0);
     } else if (role === 'antenna' || role === 'ear') {
       const s = joint.side === 'left' ? 1 : -1;
       out[2] += Math.sin(anim.idleTime * 3.8 + joint.phase * 6) * 4 * s;

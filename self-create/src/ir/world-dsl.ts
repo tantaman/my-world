@@ -135,8 +135,8 @@ export interface WorldDslHooks {
   readonly sdfLimits?: Partial<SdfLimits>;
 }
 
-const MAX_WORLD_BLOCKS = 1400;
-const MAX_WORLD_FORMS = 32;
+const MAX_WORLD_BLOCKS = 2600;
+const MAX_WORLD_FORMS = 48;
 const DEG2RAD = Math.PI / 180;
 
 const DEFAULT_COLOR: Vec3Tuple = [0.96, 0.92, 0.84];

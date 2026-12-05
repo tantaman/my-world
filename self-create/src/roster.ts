@@ -1,5 +1,6 @@
 import { WAVE1_ROSTER } from './roster-wave1.ts';
 import { EXTRA_ROSTER } from './roster-extra.ts';
+import { FUN_ROSTER } from './roster-fun.ts';
 
 export interface RosterEntry {
   readonly id: string;
@@ -788,6 +789,7 @@ export const ROSTER: readonly RosterEntry[] = [
   ...CORE_ORIGINALS,
   ...EXTRA_ROSTER,
   ...BOSS_ROSTER,
+  ...FUN_ROSTER,
 ];
 
 export function findRosterEntry(id: string): RosterEntry | undefined {

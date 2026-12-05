@@ -1,0 +1,964 @@
+import {
+  EMPTY_MAP,
+  NIL,
+  SclError,
+  asNum,
+  asVec3,
+  fullName,
+  makeFloat,
+  makeKey,
+  makeMap,
+  mapGet,
+  mapHas,
+  prStr,
+  valTypeName,
+} from '../lang/index.ts';
+import type { EvalContext, MapVal, SclRuntime, Span, Val } from '../lang/index.ts';
+import { compileFormParts } from './sdf-compiler.ts';
+import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
+
+export type Vec2Tuple = readonly [number, number];
+export type Vec3Tuple = readonly [number, number, number];
+
+export type EasingName =
+  | 'linear'
+  | 'step'
+  | 'ease-in-quad'
+  | 'ease-out-quad'
+  | 'ease-in-out-quad'
+  | 'ease-in-cubic'
+  | 'ease-out-cubic'
+  | 'ease-in-out-cubic'
+  | 'ease-in-out-sine'
+  | 'ease-out-back'
+  | 'bounce';
+
+const VALID_EASINGS: ReadonlySet<string> = new Set<EasingName>([
+  'linear',
+  'step',
+  'ease-in-quad',
+  'ease-out-quad',
+  'ease-in-out-quad',
+  'ease-in-cubic',
+  'ease-out-cubic',
+  'ease-in-out-cubic',
+  'ease-in-out-sine',
+  'ease-out-back',
+  'bounce',
+]);
+
+export interface Keyframe<T> {
+  readonly t: number; // shot-local seconds
+  readonly value: T;
+  readonly ease: EasingName;
+}
+
+export type Track<T> =
+  | { readonly kind: 'const'; readonly value: T }
+  | { readonly kind: 'keys'; readonly keys: readonly Keyframe<T>[] };
+
+export type DynamicParamValue =
+  | { readonly ptype: 'num'; readonly track: Track<number> }
+  | { readonly ptype: 'vec3'; readonly track: Track<Vec3Tuple> }
+  | { readonly ptype: 'str'; readonly track: Track<string> }
+  | { readonly ptype: 'bool'; readonly value: boolean };
+
+export interface CompiledCastMember {
+  readonly id: string;
+  readonly beingId: string;
+  readonly scale: number;
+  readonly resolution: number;
+}
+
+export interface CompiledPropDef {
+  readonly id: string;
+  readonly kind: string;
+  readonly sdfParts: readonly CompiledSdf[];
+  readonly resolution: number;
+  readonly params: ReadonlyMap<string, DynamicParamValue>;
+}
+
+export interface CompiledCaption {
+  readonly text: string;
+  readonly inTime: number;
+  readonly outTime: number;
+  readonly dot: boolean;
+}
+
+export interface CompiledCameraTrack {
+  readonly pos: Track<Vec3Tuple>;
+  readonly look: Track<Vec3Tuple>;
+  readonly fov: Track<number>;
+  readonly roll: Track<number>; // degrees
+  readonly shakeAmp: Track<number>;
+  readonly shakeFreq: number;
+  readonly outlineDist: Track<number> | null;
+}
+
+export interface CompiledAtmosphereTrack {
+  readonly skyTop: Track<Vec3Tuple>;
+  readonly skyBottom: Track<Vec3Tuple>;
+  readonly sunGlow: Track<number>;
+  readonly sunColor: Track<Vec3Tuple>;
+  readonly sunPos: Track<Vec3Tuple>;
+  readonly keyDir: Track<Vec3Tuple>;
+  readonly lightTint: Track<Vec3Tuple>;
+  readonly shadeTint: Track<Vec3Tuple>;
+  readonly ambientLift: Track<number>;
+  readonly fogColor: Track<Vec3Tuple>;
+  readonly fogNear: Track<number>;
+  readonly fogFar: Track<number>;
+  readonly fogStrength: Track<number>;
+  readonly shadowOpacity: Track<number>;
+}
+
+export interface CompiledActorTrack {
+  readonly id: string;
+  readonly visible: boolean;
+  readonly at: Track<Vec3Tuple>;
+  readonly yaw: Track<number>; // degrees
+  readonly rot: Track<Vec3Tuple>; // degrees XYZ
+  readonly scale: Track<number>;
+  readonly pose: string | null;
+  readonly gaitSpeed: Track<number>;
+  readonly gaitPhase: number;
+  readonly gaitAmp: Track<number>;
+  readonly bobAmp: Track<number>;
+  readonly bobFreq: number;
+  readonly waddleAmp: Track<number>;
+  readonly vibrate: Track<number>;
+  readonly squash: Track<number>;
+  readonly expression: Track<string> | null;
+  readonly look: Track<Vec2Tuple>;
+  readonly blink: Track<number>;
+  readonly hideJoints: readonly string[];
+  readonly joints: ReadonlyMap<string, Track<Vec3Tuple>>; // degrees XYZ
+  readonly faceOffset: Vec3Tuple | null;
+  readonly faceScale: Vec2Tuple | null;
+}
+
+export interface CompiledPropTrack {
+  readonly id: string;
+  readonly visible: boolean;
+  readonly at: Track<Vec3Tuple>;
+  readonly rot: Track<Vec3Tuple>; // degrees XYZ
+  readonly scale: Track<Vec3Tuple>;
+  readonly opacity: Track<number>;
+  readonly attachTo: string | null;
+  readonly attachJoint: string | null;
+  readonly attachOffset: Vec3Tuple;
+  readonly attachRot: Vec3Tuple; // degrees
+  readonly params: ReadonlyMap<string, DynamicParamValue>;
+}
+
+export type CompiledShotFx =
+  | {
+      readonly kind: 'flash';
+      readonly at: number;
+      readonly duration: number;
+      readonly rampIn: boolean;
+      readonly color: Vec3Tuple;
+      readonly alpha: number;
+      readonly power: number;
+    }
+  | {
+      readonly kind: 'ping';
+      readonly at: number;
+      readonly duration: number;
+      readonly targetProp: string | null;
+      readonly targetPos: Vec3Tuple | null;
+      readonly screenFallback: Vec2Tuple | null; // normalized 0..1
+      readonly offset: Vec3Tuple;
+      readonly r0: number;
+      readonly r1: number;
+      readonly width: number;
+      readonly color: Vec3Tuple;
+      readonly alpha: number;
+      readonly double: boolean;
+    }
+  | {
+      readonly kind: 'shock-lines';
+      readonly alpha: Track<number>;
+      readonly count: number;
+      readonly color: Vec3Tuple;
+    };
+
+export interface CompiledEndCard {
+  readonly headline: string;
+  readonly subtitle: string;
+  readonly badge: string;
+  readonly paperColor: Vec3Tuple;
+  readonly panelColor: Vec3Tuple;
+  readonly inkColor: Vec3Tuple;
+  readonly inkDimColor: Vec3Tuple;
+  readonly lineColor: Vec3Tuple;
+  readonly accentColor: Vec3Tuple;
+}
+
+export interface CompiledShot {
+  readonly id: string;
+  readonly title: string;
+  readonly from: number;
+  readonly to: number;
+  readonly xfade: number;
+  readonly caption: CompiledCaption | null;
+  readonly camera: CompiledCameraTrack;
+  readonly atmosphere: CompiledAtmosphereTrack;
+  readonly actors: readonly CompiledActorTrack[];
+  readonly props: readonly CompiledPropTrack[];
+  readonly fx: readonly CompiledShotFx[];
+  readonly endCard: CompiledEndCard | null;
+}
+
+export interface CompiledAudioCue {
+  readonly at: number; // global scene seconds
+  readonly soundId: string;
+  readonly pitch: number;
+  readonly gain: number;
+}
+
+export interface CompiledScene {
+  readonly id: string;
+  readonly name: string;
+  readonly worldId: string | null;
+  readonly duration: number;
+  readonly fps: number;
+  readonly aspect: Vec2Tuple;
+  readonly audioTrack: string | null;
+  readonly fadeIn: number;
+  readonly fadeOut: number;
+  readonly fadeColor: Vec3Tuple;
+  readonly vignette: number;
+  readonly cast: ReadonlyMap<string, CompiledCastMember>;
+  readonly props: ReadonlyMap<string, CompiledPropDef>;
+  readonly shots: readonly CompiledShot[];
+  readonly cues: readonly CompiledAudioCue[];
+}
+
+export interface SceneDslHooks {
+  readonly registerScene: (scene: CompiledScene) => void;
+  readonly sdfLimits?: Partial<SdfLimits>;
+}
+
+// ── Parsing Helpers ──────────────────────────────────────────────────────
+
+function asMapVal(v: Val, who: string, span?: Span): MapVal {
+  if (v.tag !== 'map') {
+    throw new SclError({
+      code: 'err/type',
+      phase: 'validate',
+      message: `${who} expected a map {...}, got ${valTypeName(v)} (${prStr(v)})`,
+      span,
+    });
+  }
+  return v;
+}
+
+function asKeyOrStr(v: Val, who: string, span?: Span): string {
+  if (v.tag === 'key') return fullName(v);
+  if (v.tag === 'str') return v.value;
+  throw new SclError({
+    code: 'err/type',
+    phase: 'validate',
+    message: `${who} expected keyword or string, got ${valTypeName(v)} (${prStr(v)})`,
+    span,
+  });
+}
+
+function asVec2(v: Val, who: string, span?: Span): Vec2Tuple {
+  if (v.tag !== 'vec' || v.items.length < 2) {
+    throw new SclError({
+      code: 'err/type',
+      phase: 'validate',
+      message: `${who} expected [x y] vector, got ${prStr(v)}`,
+      span,
+    });
+  }
+  return [asNum(v.items[0], `${who}[0]`, span), asNum(v.items[1], `${who}[1]`, span)];
+}
+
+function optBool(m: MapVal, key: string, fallback: boolean): boolean {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return fallback;
+  const v = mapGet(m, k);
+  return !(v.tag === 'nil' || (v.tag === 'bool' && !v.value));
+}
+
+function optNum(m: MapVal, key: string, fallback: number, who: string, span?: Span): number {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return fallback;
+  return asNum(mapGet(m, k), `${who} :${key}`, span);
+}
+
+function optStr(m: MapVal, key: string, fallback: string): string {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return fallback;
+  const v = mapGet(m, k);
+  if (v.tag === 'str') return v.value;
+  if (v.tag === 'key') return fullName(v);
+  return fallback;
+}
+
+function optVec3(m: MapVal, key: string, fallback: Vec3Tuple, who: string, span?: Span): Vec3Tuple {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return fallback;
+  const [x, y, z] = asVec3(mapGet(m, k), `${who} :${key}`, span);
+  return [x, y, z];
+}
+
+function isKeyframeNode(v: Val): v is MapVal {
+  if (v.tag !== 'map') return false;
+  const t = mapGet(v, makeKey('type'), NIL);
+  return t.tag === 'key' && fullName(t) === 'scene/kf';
+}
+
+function parseEase(v: Val, who: string, span?: Span): EasingName {
+  if (v.tag === 'nil') return 'linear';
+  const name = asKeyOrStr(v, who, span);
+  if (!VALID_EASINGS.has(name)) {
+    throw new SclError({
+      code: 'err/unknown-key',
+      phase: 'validate',
+      message: `${who}: unknown easing :${name}`,
+      expected: [...VALID_EASINGS].map((e) => `:${e}`),
+      span,
+    });
+  }
+  return name as EasingName;
+}
+
+function parseTrack<T>(
+  raw: Val,
+  parseItem: (v: Val, who: string, span?: Span) => T,
+  who: string,
+  span?: Span,
+): Track<T> {
+  if (isKeyframeNode(raw)) {
+    const t = asNum(mapGet(raw, makeKey('t'), NIL), `${who} kf :t`, span);
+    const val = parseItem(mapGet(raw, makeKey('v'), NIL), `${who} kf :v`, span);
+    const ease = parseEase(mapGet(raw, makeKey('ease'), NIL), `${who} kf :ease`, span);
+    return { kind: 'keys', keys: [{ t, value: val, ease }] };
+  }
+  if (raw.tag === 'vec' && raw.items.length > 0 && isKeyframeNode(raw.items[0])) {
+    const keys: Keyframe<T>[] = raw.items.map((el, idx) => {
+      if (!isKeyframeNode(el)) {
+        throw new SclError({
+          code: 'err/type',
+          phase: 'validate',
+          message: `${who}[${idx}] expected (kf t value :ease)`,
+          span,
+        });
+      }
+      const t = asNum(mapGet(el, makeKey('t'), NIL), `${who}[${idx}] :t`, span);
+      const val = parseItem(mapGet(el, makeKey('v'), NIL), `${who}[${idx}] :v`, span);
+      const ease = parseEase(mapGet(el, makeKey('ease'), NIL), `${who}[${idx}] :ease`, span);
+      return { t, value: val, ease };
+    });
+    keys.sort((a, b) => a.t - b.t);
+    return { kind: 'keys', keys };
+  }
+  return { kind: 'const', value: parseItem(raw, who, span) };
+}
+
+function optNumTrack(m: MapVal, key: string, fallback: number, who: string, span?: Span): Track<number> {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return { kind: 'const', value: fallback };
+  return parseTrack(mapGet(m, k), (v, w, s) => asNum(v, w, s), `${who} :${key}`, span);
+}
+
+function optVec2Track(m: MapVal, key: string, fallback: Vec2Tuple, who: string, span?: Span): Track<Vec2Tuple> {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return { kind: 'const', value: fallback };
+  return parseTrack(mapGet(m, k), asVec2, `${who} :${key}`, span);
+}
+
+function optVec3Track(m: MapVal, key: string, fallback: Vec3Tuple, who: string, span?: Span): Track<Vec3Tuple> {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return { kind: 'const', value: fallback };
+  return parseTrack(
+    mapGet(m, k),
+    (v, w, s) => {
+      const [x, y, z] = asVec3(v, w, s);
+      return [x, y, z] as Vec3Tuple;
+    },
+    `${who} :${key}`,
+    span,
+  );
+}
+
+function optScaleTrack(m: MapVal, key: string, fallback: Vec3Tuple, who: string, span?: Span): Track<Vec3Tuple> {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return { kind: 'const', value: fallback };
+  return parseTrack(
+    mapGet(m, k),
+    (v, w, s) => {
+      if (v.tag === 'int' || v.tag === 'float') return [v.value, v.value, v.value] as Vec3Tuple;
+      const [x, y, z] = asVec3(v, w, s);
+      return [x, y, z] as Vec3Tuple;
+    },
+    `${who} :${key}`,
+    span,
+  );
+}
+
+function optStrTrack(m: MapVal, key: string, who: string, span?: Span): Track<string> | null {
+  const k = makeKey(key);
+  if (!mapHas(m, k)) return null;
+  const raw = mapGet(m, k);
+  if (raw.tag === 'nil') return null;
+  return parseTrack(raw, asKeyOrStr, `${who} :${key}`, span);
+}
+
+function parseDynamicParams(raw: Val, who: string, span?: Span): Map<string, DynamicParamValue> {
+  const out = new Map<string, DynamicParamValue>();
+  if (raw.tag !== 'map') return out;
+  for (const [k, v] of raw.entries) {
+    const name = asKeyOrStr(k, `${who} key`, span);
+    const pWho = `${who} :${name}`;
+    if (v.tag === 'bool') {
+      out.set(name, { ptype: 'bool', value: v.value });
+    } else if (v.tag === 'int' || v.tag === 'float') {
+      out.set(name, { ptype: 'num', track: { kind: 'const', value: v.value } });
+    } else if (v.tag === 'str' || v.tag === 'key') {
+      out.set(name, { ptype: 'str', track: { kind: 'const', value: asKeyOrStr(v, pWho, span) } });
+    } else if (v.tag === 'vec') {
+      if (v.items.length > 0 && isKeyframeNode(v.items[0])) {
+        const sample = mapGet(v.items[0], makeKey('v'), NIL);
+        if (sample.tag === 'int' || sample.tag === 'float') {
+          out.set(name, { ptype: 'num', track: parseTrack(v, (x, w, s) => asNum(x, w, s), pWho, span) });
+        } else if (sample.tag === 'vec' && sample.items.length === 3) {
+          out.set(name, {
+            ptype: 'vec3',
+            track: parseTrack(
+              v,
+              (x, w, s) => {
+                const [a, b, c] = asVec3(x, w, s);
+                return [a, b, c] as Vec3Tuple;
+              },
+              pWho,
+              span,
+            ),
+          });
+        } else {
+          out.set(name, { ptype: 'str', track: parseTrack(v, asKeyOrStr, pWho, span) });
+        }
+      } else if (v.items.length === 3) {
+        const [a, b, c] = asVec3(v, pWho, span);
+        out.set(name, { ptype: 'vec3', track: { kind: 'const', value: [a, b, c] } });
+      }
+    } else if (isKeyframeNode(v)) {
+      const sample = mapGet(v, makeKey('v'), NIL);
+      if (sample.tag === 'int' || sample.tag === 'float') {
+        out.set(name, { ptype: 'num', track: parseTrack(v, (x, w, s) => asNum(x, w, s), pWho, span) });
+      } else if (sample.tag === 'vec' && sample.items.length === 3) {
+        out.set(name, {
+          ptype: 'vec3',
+          track: parseTrack(
+            v,
+            (x, w, s) => {
+              const [a, b, c] = asVec3(x, w, s);
+              return [a, b, c] as Vec3Tuple;
+            },
+            pWho,
+            span,
+          ),
+        });
+      } else {
+        out.set(name, { ptype: 'str', track: parseTrack(v, asKeyOrStr, pWho, span) });
+      }
+    }
+  }
+  return out;
+}
+
+const DEFAULT_ATMOSPHERE_COLORS = {
+  skyTop: [0.47, 0.59, 0.70] as Vec3Tuple,
+  skyBottom: [0.75, 0.82, 0.87] as Vec3Tuple,
+  sunColor: [1.0, 0.94, 0.76] as Vec3Tuple,
+  sunPos: [0, 24, -4] as Vec3Tuple,
+  keyDir: [-0.46, 0.76, 0.56] as Vec3Tuple,
+  lightTint: [1.0, 1.0, 1.0] as Vec3Tuple,
+  shadeTint: [1.0, 1.0, 1.0] as Vec3Tuple,
+  fogColor: [0.68, 0.76, 0.83] as Vec3Tuple,
+};
+
+function compileCamera(raw: Val, who: string, span?: Span): CompiledCameraTrack {
+  const m = raw.tag === 'map' ? raw : EMPTY_MAP;
+  let shakeAmp: Track<number> = { kind: 'const', value: 0 };
+  let shakeFreq = 28;
+  if (mapHas(m, makeKey('shake'))) {
+    const sv = mapGet(m, makeKey('shake'));
+    if (sv.tag === 'map') {
+      shakeAmp = optNumTrack(sv, 'amp', 0, `${who} :shake`, span);
+      shakeFreq = optNum(sv, 'freq', 28, `${who} :shake`, span);
+    } else {
+      shakeAmp = parseTrack(sv, (x, w, s) => asNum(x, w, s), `${who} :shake`, span);
+    }
+  }
+  const outlineDist = mapHas(m, makeKey('outline-dist'))
+    ? optNumTrack(m, 'outline-dist', 8, who, span)
+    : null;
+  return {
+    pos: optVec3Track(m, 'pos', [0, 3, 10], who, span),
+    look: optVec3Track(m, 'look', [0, 1.2, 0], who, span),
+    fov: optNumTrack(m, 'fov', 36, who, span),
+    roll: optNumTrack(m, 'roll', 0, who, span),
+    shakeAmp,
+    shakeFreq,
+    outlineDist,
+  };
+}
+
+function compileAtmosphere(raw: Val, who: string, span?: Span): CompiledAtmosphereTrack {
+  const m = raw.tag === 'map' ? raw : EMPTY_MAP;
+  return {
+    skyTop: optVec3Track(m, 'sky-top', DEFAULT_ATMOSPHERE_COLORS.skyTop, who, span),
+    skyBottom: optVec3Track(m, 'sky-bottom', DEFAULT_ATMOSPHERE_COLORS.skyBottom, who, span),
+    sunGlow: optNumTrack(m, 'sun-glow', 0, who, span),
+    sunColor: optVec3Track(m, 'sun-color', DEFAULT_ATMOSPHERE_COLORS.sunColor, who, span),
+    sunPos: optVec3Track(m, 'sun-pos', DEFAULT_ATMOSPHERE_COLORS.sunPos, who, span),
+    keyDir: optVec3Track(m, 'key-dir', DEFAULT_ATMOSPHERE_COLORS.keyDir, who, span),
+    lightTint: optVec3Track(m, 'light-tint', DEFAULT_ATMOSPHERE_COLORS.lightTint, who, span),
+    shadeTint: optVec3Track(m, 'shade-tint', DEFAULT_ATMOSPHERE_COLORS.shadeTint, who, span),
+    ambientLift: optNumTrack(m, 'ambient-lift', 0, who, span),
+    fogColor: optVec3Track(m, 'fog-color', DEFAULT_ATMOSPHERE_COLORS.fogColor, who, span),
+    fogNear: optNumTrack(m, 'fog-near', 18, who, span),
+    fogFar: optNumTrack(m, 'fog-far', 52, who, span),
+    fogStrength: optNumTrack(m, 'fog-strength', 0, who, span),
+    shadowOpacity: optNumTrack(m, 'shadow-opacity', 0.22, who, span),
+  };
+}
+
+function compileShotFx(raw: Val, who: string, span?: Span): CompiledShotFx[] {
+  if (raw.tag !== 'vec' && raw.tag !== 'list') return [];
+  const out: CompiledShotFx[] = [];
+  for (let i = 0; i < raw.items.length; i++) {
+    const fWho = `${who}[${i}]`;
+    const fm = asMapVal(raw.items[i], fWho, span);
+    const kind = asKeyOrStr(mapGet(fm, makeKey('kind'), NIL), `${fWho} :kind`, span);
+    if (kind === 'flash') {
+      out.push({
+        kind: 'flash',
+        at: optNum(fm, 'at', 0, fWho, span),
+        duration: Math.max(0.01, optNum(fm, 'duration', 0.12, fWho, span)),
+        rampIn: optBool(fm, 'ramp-in', false),
+        color: optVec3(fm, 'color', [1.0, 0.953, 0.839], fWho, span),
+        alpha: optNum(fm, 'alpha', 0.25, fWho, span),
+        power: optNum(fm, 'power', 1.0, fWho, span),
+      });
+    } else if (kind === 'ping') {
+      const targetV = mapGet(fm, makeKey('target'), NIL);
+      const targetProp = targetV.tag === 'key' || targetV.tag === 'str' ? asKeyOrStr(targetV, fWho, span) : null;
+      const targetPos = mapHas(fm, makeKey('pos')) ? optVec3(fm, 'pos', [0, 0, 0], fWho, span) : null;
+      const screenFallback = mapHas(fm, makeKey('screen'))
+        ? asVec2(mapGet(fm, makeKey('screen')), `${fWho} :screen`, span)
+        : null;
+      out.push({
+        kind: 'ping',
+        at: optNum(fm, 'at', 0, fWho, span),
+        duration: Math.max(0.05, optNum(fm, 'duration', 1.25, fWho, span)),
+        targetProp,
+        targetPos,
+        screenFallback,
+        offset: optVec3(fm, 'offset', [0, 0, 0], fWho, span),
+        r0: optNum(fm, 'r0', 18, fWho, span),
+        r1: optNum(fm, 'r1', 165, fWho, span),
+        width: optNum(fm, 'width', 5.0, fWho, span),
+        color: optVec3(fm, 'color', [1.0, 0.302, 0.0], fWho, span),
+        alpha: optNum(fm, 'alpha', 0.88, fWho, span),
+        double: optBool(fm, 'double', true),
+      });
+    } else if (kind === 'shock-lines') {
+      out.push({
+        kind: 'shock-lines',
+        alpha: optNumTrack(fm, 'alpha', 0.82, fWho, span),
+        count: Math.max(8, Math.min(72, Math.round(optNum(fm, 'count', 28, fWho, span)))),
+        color: optVec3(fm, 'color', [1.0, 1.0, 1.0], fWho, span),
+      });
+    } else {
+      throw new SclError({
+        code: 'err/unknown-key',
+        phase: 'validate',
+        message: `${fWho}: unknown fx :kind :${kind}`,
+        expected: [':flash', ':ping', ':shock-lines'],
+        span,
+      });
+    }
+  }
+  return out;
+}
+
+export function compileScene(
+  id: string,
+  specVal: Val,
+  sdfLimits?: Partial<SdfLimits>,
+  span?: Span,
+): CompiledScene {
+  const who = `defscene :${id}`;
+  const m = asMapVal(specVal, who, span);
+  const name = optStr(m, 'name', id);
+  const worldVal = mapGet(m, makeKey('world'), NIL);
+  const worldId = worldVal.tag === 'key' || worldVal.tag === 'str' ? asKeyOrStr(worldVal, `${who} :world`, span) : null;
+  const fps = Math.max(1, Math.min(120, Math.round(optNum(m, 'fps', 24, who, span))));
+  const aspect: Vec2Tuple = mapHas(m, makeKey('aspect'))
+    ? asVec2(mapGet(m, makeKey('aspect')), `${who} :aspect`, span)
+    : [16, 9];
+  const audioVal = mapGet(m, makeKey('audio-track'), NIL);
+  const audioTrack = audioVal.tag === 'str' && audioVal.value.length > 0 ? audioVal.value : null;
+  const fadeIn = Math.max(0, optNum(m, 'fade-in', 0.0, who, span));
+  const fadeOut = Math.max(0, optNum(m, 'fade-out', 0.0, who, span));
+  const fadeColor = optVec3(m, 'fade-color', [0.09, 0.078, 0.067], who, span);
+  const vignette = Math.max(0, Math.min(0.6, optNum(m, 'vignette', 0.11, who, span)));
+
+  // Cast map {:tick {:being :being/tick :scale 1.0 :res 44}}
+  const cast = new Map<string, CompiledCastMember>();
+  const castVal = mapGet(m, makeKey('cast'), NIL);
+  if (castVal.tag === 'map') {
+    for (const [ck, cv] of castVal.entries) {
+      const cid = asKeyOrStr(ck, `${who} :cast key`, span);
+      const cWho = `${who} :cast :${cid}`;
+      const cm = asMapVal(cv, cWho, span);
+      const beingId = asKeyOrStr(mapGet(cm, makeKey('being'), NIL), `${cWho} :being`, span);
+      const scale = Math.max(0.05, optNum(cm, 'scale', 1.0, cWho, span));
+      const resolution = Math.max(16, Math.min(64, Math.round(optNum(cm, 'res', 42, cWho, span))));
+      cast.set(cid, { id: cid, beingId, scale, resolution });
+    }
+  }
+
+  // Props map {:rindle-tile {:kind :rindle-tile :params {...}}}
+  const props = new Map<string, CompiledPropDef>();
+  const propsVal = mapGet(m, makeKey('props'), NIL);
+  if (propsVal.tag === 'map') {
+    for (const [pk, pv] of propsVal.entries) {
+      const pid = asKeyOrStr(pk, `${who} :props key`, span);
+      const pWho = `${who} :props :${pid}`;
+      const pm = asMapVal(pv, pWho, span);
+      const kind = asKeyOrStr(mapGet(pm, makeKey('kind'), NIL), `${pWho} :kind`, span);
+      const formVal = mapGet(pm, makeKey('form'), NIL);
+      const sdfParts = formVal.tag === 'nil' ? [] : compileFormParts(formVal, sdfLimits);
+      const resolution = Math.max(12, Math.min(48, Math.round(optNum(pm, 'res', 26, pWho, span))));
+      const params = parseDynamicParams(mapGet(pm, makeKey('params'), NIL), `${pWho} :params`, span);
+      props.set(pid, { id: pid, kind, sdfParts, resolution, params });
+    }
+  }
+
+  // Audio cues
+  const cues: CompiledAudioCue[] = [];
+  const cuesVal = mapGet(m, makeKey('cues'), NIL);
+  if (cuesVal.tag === 'vec' || cuesVal.tag === 'list') {
+    for (let i = 0; i < cuesVal.items.length; i++) {
+      const qWho = `${who} :cues[${i}]`;
+      const qm = asMapVal(cuesVal.items[i], qWho, span);
+      const at = asNum(mapGet(qm, makeKey('at'), NIL), `${qWho} :at`, span);
+      const soundId = asKeyOrStr(mapGet(qm, makeKey('sound'), NIL), `${qWho} :sound`, span);
+      const pitch = Math.max(0.1, Math.min(8, optNum(qm, 'pitch', 1.0, qWho, span)));
+      const gain = Math.max(0, Math.min(3, optNum(qm, 'gain', 1.0, qWho, span)));
+      cues.push({ at, soundId, pitch, gain });
+    }
+    cues.sort((a, b) => a.at - b.at);
+  }
+
+  // Shots
+  const shotsVal = mapGet(m, makeKey('shots'), NIL);
+  if ((shotsVal.tag !== 'vec' && shotsVal.tag !== 'list') || shotsVal.items.length === 0) {
+    throw new SclError({
+      code: 'err/invalid-form',
+      phase: 'validate',
+      message: `${who} requires a non-empty :shots vector`,
+      span,
+    });
+  }
+
+  const shots: CompiledShot[] = [];
+  let maxTo = 0;
+  for (let i = 0; i < shotsVal.items.length; i++) {
+    const rawShot = asMapVal(shotsVal.items[i], `${who} :shots[${i}]`, span);
+    const sType = mapGet(rawShot, makeKey('type'), NIL);
+    const isWrapped = sType.tag === 'key' && fullName(sType) === 'scene/shot';
+    const sm = isWrapped ? asMapVal(mapGet(rawShot, makeKey('opts'), EMPTY_MAP), `${who} shot`, span) : rawShot;
+    const sid = isWrapped
+      ? asKeyOrStr(mapGet(rawShot, makeKey('id'), NIL), `${who} shot id`, span)
+      : optStr(sm, 'id', String(i + 1).padStart(2, '0'));
+    const sWho = `${who} shot:${sid}`;
+    const title = optStr(sm, 'title', sid);
+    const from = optNum(sm, 'from', maxTo, sWho, span);
+    const to = optNum(sm, 'to', from + optNum(sm, 'duration', 3.0, sWho, span), sWho, span);
+    if (to <= from) {
+      throw new SclError({
+        code: 'err/domain',
+        phase: 'validate',
+        message: `${sWho}: :to (${to}) must be > :from (${from})`,
+        span,
+      });
+    }
+    if (to > maxTo) maxTo = to;
+
+    const xfade = Math.max(0, Math.min(to - from, optNum(sm, 'xfade', 0, sWho, span)));
+
+    let caption: CompiledCaption | null = null;
+    const capVal = mapGet(sm, makeKey('caption'), NIL);
+    if (capVal.tag === 'str' && capVal.value.length > 0) {
+      caption = { text: capVal.value, inTime: 0.22, outTime: 0.22, dot: false };
+    } else if (capVal.tag === 'map') {
+      const text = optStr(capVal, 'text', '');
+      if (text.length > 0) {
+        caption = {
+          text,
+          inTime: Math.max(0, optNum(capVal, 'in', 0.22, `${sWho} :caption`, span)),
+          outTime: Math.max(0, optNum(capVal, 'out', 0.22, `${sWho} :caption`, span)),
+          dot: optBool(capVal, 'dot', false),
+        };
+      }
+    }
+
+    const camera = compileCamera(mapGet(sm, makeKey('camera'), NIL), `${sWho} :camera`, span);
+    const atmosphere = compileAtmosphere(mapGet(sm, makeKey('atmosphere'), NIL), `${sWho} :atmosphere`, span);
+
+    const actors: CompiledActorTrack[] = [];
+    const actorsVal = mapGet(sm, makeKey('actors'), NIL);
+    if (actorsVal.tag === 'map') {
+      for (const [ak, av] of actorsVal.entries) {
+        const aid = asKeyOrStr(ak, `${sWho} :actors key`, span);
+        const aWho = `${sWho} :actors :${aid}`;
+        if (!cast.has(aid)) {
+          throw new SclError({
+            code: 'err/unknown-key',
+            phase: 'validate',
+            message: `${aWho}: unknown cast actor :${aid}`,
+            expected: [...cast.keys()].map((k) => `:${k}`),
+            span,
+          });
+        }
+        const am = asMapVal(av, aWho, span);
+        const joints = new Map<string, Track<Vec3Tuple>>();
+        const jVal = mapGet(am, makeKey('joints'), NIL);
+        if (jVal.tag === 'map') {
+          for (const [jk, jv] of jVal.entries) {
+            const jid = asKeyOrStr(jk, `${aWho} :joints key`, span);
+            joints.set(
+              jid,
+              parseTrack(
+                jv,
+                (x, w, s) => {
+                  const [rx, ry, rz] = asVec3(x, w, s);
+                  return [rx, ry, rz] as Vec3Tuple;
+                },
+                `${aWho} :joints :${jid}`,
+                span,
+              ),
+            );
+          }
+        }
+        const hideJoints: string[] = [];
+        const hjVal = mapGet(am, makeKey('hide-joints'), NIL);
+        if (hjVal.tag === 'vec' || hjVal.tag === 'set' || hjVal.tag === 'list') {
+          for (const h of hjVal.items) hideJoints.push(asKeyOrStr(h, `${aWho} :hide-joints`, span));
+        }
+        const poseV = mapGet(am, makeKey('pose'), NIL);
+        const pose = poseV.tag === 'key' || poseV.tag === 'str' ? asKeyOrStr(poseV, `${aWho} :pose`, span) : null;
+        const faceOffset = mapHas(am, makeKey('face-offset'))
+          ? optVec3(am, 'face-offset', [0, 0, 0], aWho, span)
+          : null;
+        const faceScale = mapHas(am, makeKey('face-scale'))
+          ? asVec2(mapGet(am, makeKey('face-scale')), `${aWho} :face-scale`, span)
+          : null;
+        actors.push({
+          id: aid,
+          visible: optBool(am, 'visible', true),
+          at: optVec3Track(am, 'at', [0, 0, 0], aWho, span),
+          yaw: optNumTrack(am, 'yaw', 0, aWho, span),
+          rot: optVec3Track(am, 'rot', [0, 0, 0], aWho, span),
+          scale: optNumTrack(am, 'scale', cast.get(aid)!.scale, aWho, span),
+          pose,
+          gaitSpeed: optNumTrack(am, 'gait-speed', 0, aWho, span),
+          gaitPhase: optNum(am, 'gait-phase', 0, aWho, span),
+          gaitAmp: optNumTrack(am, 'gait-amp', 1.0, aWho, span),
+          bobAmp: optNumTrack(am, 'bob-amp', 0.0, aWho, span),
+          bobFreq: optNum(am, 'bob-freq', 2.8, aWho, span),
+          waddleAmp: optNumTrack(am, 'waddle-amp', 0.0, aWho, span),
+          vibrate: optNumTrack(am, 'vibrate', 0.0, aWho, span),
+          squash: optNumTrack(am, 'squash', 1.0, aWho, span),
+          expression: optStrTrack(am, 'expression', aWho, span),
+          look: optVec2Track(am, 'look', [0, 0], aWho, span),
+          blink: optNumTrack(am, 'blink', 0, aWho, span),
+          hideJoints,
+          joints,
+          faceOffset,
+          faceScale,
+        });
+      }
+    }
+
+    const shotProps: CompiledPropTrack[] = [];
+    const sPropsVal = mapGet(sm, makeKey('props'), NIL);
+    if (sPropsVal.tag === 'map') {
+      for (const [pk, pv] of sPropsVal.entries) {
+        const pid = asKeyOrStr(pk, `${sWho} :props key`, span);
+        const pWho = `${sWho} :props :${pid}`;
+        if (!props.has(pid)) {
+          throw new SclError({
+            code: 'err/unknown-key',
+            phase: 'validate',
+            message: `${pWho}: unknown prop :${pid}`,
+            expected: [...props.keys()].map((k) => `:${k}`),
+            span,
+          });
+        }
+        const pm = asMapVal(pv, pWho, span);
+        const attV = mapGet(pm, makeKey('attach'), NIL);
+        let attachTo: string | null = null;
+        let attachJoint: string | null = null;
+        let attachOffset: Vec3Tuple = [0, 0, 0];
+        let attachRot: Vec3Tuple = [0, 0, 0];
+        if (attV.tag === 'map') {
+          const av = mapGet(attV, makeKey('actor'), NIL);
+          if (av.tag === 'key' || av.tag === 'str') attachTo = asKeyOrStr(av, `${pWho} :attach :actor`, span);
+          const jv = mapGet(attV, makeKey('joint'), NIL);
+          if (jv.tag === 'key' || jv.tag === 'str') attachJoint = asKeyOrStr(jv, `${pWho} :attach :joint`, span);
+          attachOffset = optVec3(attV, 'offset', [0, 0, 0], `${pWho} :attach`, span);
+          attachRot = optVec3(attV, 'rot', [0, 0, 0], `${pWho} :attach`, span);
+        }
+        shotProps.push({
+          id: pid,
+          visible: optBool(pm, 'visible', true),
+          at: optVec3Track(pm, 'at', [0, 0, 0], pWho, span),
+          rot: optVec3Track(pm, 'rot', [0, 0, 0], pWho, span),
+          scale: optScaleTrack(pm, 'scale', [1, 1, 1], pWho, span),
+          opacity: optNumTrack(pm, 'opacity', 1.0, pWho, span),
+          attachTo,
+          attachJoint,
+          attachOffset,
+          attachRot,
+          params: parseDynamicParams(mapGet(pm, makeKey('params'), NIL), `${pWho} :params`, span),
+        });
+      }
+    }
+
+    const fx = compileShotFx(mapGet(sm, makeKey('fx'), NIL), `${sWho} :fx`, span);
+
+    let endCard: CompiledEndCard | null = null;
+    const ecVal = mapGet(sm, makeKey('end-card'), NIL);
+    if (ecVal.tag === 'map') {
+      endCard = {
+        headline: optStr(ecVal, 'headline', 'Stop polling. Stop stitching.'),
+        subtitle: optStr(ecVal, 'subtitle', 'Live SQL. Wakes your agent on the change.'),
+        badge: optStr(ecVal, 'badge', 'rindle.sh'),
+        paperColor: optVec3(ecVal, 'paper', [242 / 255, 238 / 255, 231 / 255], `${sWho} :end-card`, span),
+        panelColor: optVec3(ecVal, 'panel', [252 / 255, 250 / 255, 245 / 255], `${sWho} :end-card`, span),
+        inkColor: optVec3(ecVal, 'ink', [23 / 255, 20 / 255, 17 / 255], `${sWho} :end-card`, span),
+        inkDimColor: optVec3(ecVal, 'ink-dim', [95 / 255, 86 / 255, 75 / 255], `${sWho} :end-card`, span),
+        lineColor: optVec3(ecVal, 'line', [216 / 255, 206 / 255, 188 / 255], `${sWho} :end-card`, span),
+        accentColor: optVec3(ecVal, 'accent', [1.0, 77 / 255, 0.0], `${sWho} :end-card`, span),
+      };
+    }
+
+    shots.push({
+      id: sid,
+      title,
+      from,
+      to,
+      xfade,
+      caption,
+      camera,
+      atmosphere,
+      actors,
+      props: shotProps,
+      fx,
+      endCard,
+    });
+  }
+
+  shots.sort((a, b) => a.from - b.from);
+  const duration = Math.max(0.1, optNum(m, 'duration', maxTo, who, span));
+
+  return {
+    id,
+    name,
+    worldId,
+    duration,
+    fps,
+    aspect,
+    audioTrack,
+    fadeIn,
+    fadeOut,
+    fadeColor,
+    vignette,
+    cast,
+    props,
+    shots,
+    cues,
+  };
+}
+
+/**
+ * Installs the pure SCL Cutscene DSL (`kf`, `shot`, `defscene`) into an SclRuntime
+ * so entire scripted animated shorts, trailers, and in-game cutscenes are authored
+ * declaratively and live-edited right alongside fighters and worlds.
+ */
+export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void {
+  const reg = (name: string, doc: string, fn: (args: readonly Val[], ctx: EvalContext, span?: Span) => Val) => {
+    runtime.registerBuiltin('core', name, fn, doc);
+  };
+
+  reg(
+    'kf',
+    '(kf t value) or (kf t value :ease-out-cubic) — Timed keyframe in shot-local seconds.',
+    (args, ctx, span) => {
+      if (args.length < 2 || args.length > 3) {
+        throw new SclError({ code: 'err/arity', message: `kf expected 2..3 args, got ${args.length}`, span });
+      }
+      const t = asNum(args[0], 'kf time', span);
+      const ease = args.length === 3 ? args[2] : makeKey('linear');
+      ctx.budget.alloc(8, span);
+      return makeMap([
+        [makeKey('type'), makeKey('kf', 'scene')],
+        [makeKey('t'), makeFloat(t)],
+        [makeKey('v'), args[1]],
+        [makeKey('ease'), ease],
+      ]);
+    },
+  );
+
+  reg(
+    'shot',
+    '(shot :01 {:from 0.0 :to 4.0 :camera {...} :atmosphere {...} :actors {...} :props {...}}) — Defines a timed cutscene shot.',
+    (args, ctx, span) => {
+      if (args.length !== 2) {
+        throw new SclError({ code: 'err/arity', message: `shot expected 2 args (:id opts), got ${args.length}`, span });
+      }
+      if (args[0].tag !== 'key' && args[0].tag !== 'str') {
+        throw new SclError({ code: 'err/type', message: `shot id must be a keyword or string`, span });
+      }
+      if (args[1].tag !== 'map') {
+        throw new SclError({ code: 'err/type', message: `shot opts must be a map {...}`, span });
+      }
+      ctx.budget.alloc(6, span);
+      return makeMap([
+        [makeKey('type'), makeKey('shot', 'scene')],
+        [makeKey('id'), args[0]],
+        [makeKey('opts'), args[1]],
+      ]);
+    },
+  );
+
+  reg(
+    'defscene',
+    '(defscene :scene/id {:name "..." :world :world/... :duration 52.0 :cast {...} :props {...} :shots [...]}) — Defines a scripted cutscene blueprint.',
+    (args, ctx, span) => {
+      ctx.requireCapability('define', 'defscene', span);
+      if (args.length !== 2) {
+        throw new SclError({ code: 'err/arity', message: `defscene expected 2 args (:scene/id map), got ${args.length}`, span });
+      }
+      if (args[0].tag !== 'key') {
+        throw new SclError({ code: 'err/type', message: `defscene id must be a keyword like :scene/intro`, span });
+      }
+      if (args[1].tag !== 'map') {
+        throw new SclError({ code: 'err/type', message: `defscene spec must be a map {...}`, span });
+      }
+      const id = fullName(args[0]);
+      const compiled = compileScene(id, args[1], hooks.sdfLimits, span);
+      hooks.registerScene(compiled);
+      return args[0];
+    },
+  );
+}

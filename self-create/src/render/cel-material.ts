@@ -7,6 +7,7 @@ import {
   Group,
   Mesh,
   MeshBasicNodeMaterial,
+  Vector3,
 } from 'three/webgpu';
 import {
   attribute,
@@ -36,6 +37,10 @@ export interface CelMaterialRig {
   readonly hitFlashMaterial: MeshBasicNodeMaterial;
   readonly outlineWidth: { value: number };
   readonly worldOutlineWidth: { value: number };
+  readonly keyDir: { value: Vector3 };
+  readonly lightTint: { value: Color };
+  readonly shadeTint: { value: Color };
+  readonly ambientLift: { value: number };
   readonly fogColor: { value: Color };
   readonly fogNear: { value: number };
   readonly fogFar: { value: number };
@@ -80,7 +85,10 @@ export function createCelMaterialRig(): CelMaterialRig {
   const fogFar = uniform(76.0);
   const fogStrength = uniform(0.0);
   // Upper-left-front studio key light matching the reference illustration
-  const keyDirUniform = uniform(vec3(-0.46, 0.76, 0.56));
+  const keyDir = uniform(new Vector3(-0.46, 0.76, 0.56));
+  const lightTint = uniform(new Color(1, 1, 1));
+  const shadeTint = uniform(new Color(1, 1, 1));
+  const ambientLift = uniform(0.0);
 
   // ── Pass 1: Cel-Shaded Body ────────────────────────────────────────────
   const aColor = attribute('color', 'vec3');
@@ -90,21 +98,23 @@ export function createCelMaterialRig(): CelMaterialRig {
 
   const N = normalize(normalWorld);
   const V = normalize(cameraPosition.sub(positionWorld));
-  const L = normalize(keyDirUniform);
+  const L = normalize(keyDir);
 
   const NdotL = dot(N, L);
 
   // Crisp primary cel shadow step (rich color-shifted shadow vs bright lit tone)
   const litBand = smoothstep(float(0.08), float(0.15), NdotL);
-  const baseCel = mix(aShade, aColor, litBand);
+  const tintedLit = aColor.mul(lightTint);
+  const tintedShade = aShade.mul(shadeTint);
+  const baseCel = mix(tintedShade, tintedLit, litBand);
 
   // Deeper shadow step on underside overhangs
   const deepBand = smoothstep(float(-0.52), float(-0.34), NdotL);
-  const shadedCel = mix(aShade.mul(0.76), baseCel, deepBand);
+  const shadedCel = mix(tintedShade.mul(0.76), baseCel, deepBand);
 
   // Subtle bright cartoon top-plane highlight
   const topPop = smoothstep(float(0.76), float(0.84), NdotL).mul(0.10);
-  const poppedCel = shadedCel.add(aColor.mul(topPop));
+  const poppedCel = shadedCel.add(tintedLit.mul(topPop)).add(tintedLit.mul(ambientLift));
 
   // Crisp cel specular glint on metallic/glossy parts (pipes, wrenches, cartoon pupils)
   const H = normalize(L.add(V));
@@ -116,7 +126,7 @@ export function createCelMaterialRig(): CelMaterialRig {
   const rimMask = smoothstep(float(0.38), float(0.52), fresnel)
     .mul(smoothstep(float(-0.1), float(0.35), NdotL))
     .mul(aMatProps.x);
-  const rimLight = mix(aColor, vec3(1.0, 0.99, 0.96), float(0.55)).mul(rimMask.mul(0.28));
+  const rimLight = mix(tintedLit, vec3(1.0, 0.99, 0.96).mul(lightTint), float(0.55)).mul(rimMask.mul(0.28));
 
   const camDist = length(cameraPosition.sub(positionWorld));
   const fogFactor = smoothstep(fogNear, fogFar, camDist).mul(fogStrength);
@@ -163,6 +173,10 @@ export function createCelMaterialRig(): CelMaterialRig {
     hitFlashMaterial,
     outlineWidth,
     worldOutlineWidth,
+    keyDir,
+    lightTint,
+    shadeTint,
+    ambientLift,
     fogColor,
     fogNear,
     fogFar,

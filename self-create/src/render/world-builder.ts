@@ -29,6 +29,9 @@ export interface BuiltWorldVisual {
   readonly group: Group;
   readonly skyColor: Color;
   readonly outlineScale: number;
+  readonly shadowMaterial: ShadowNodeMaterial;
+  readonly defaultShadowOpacity: number;
+  readonly signMaterials: readonly MeshBasicNodeMaterial[];
   dispose(): void;
 }
 
@@ -166,7 +169,7 @@ class OutlineBatch {
  * Computes position-welded mitered extrusion directions for any hard-edged
  * BufferGeometry so inverted-hull comic ink outlines stay 100% watertight at corners.
  */
-function computeMiterDirs(geo: BufferGeometry, isBox = false): Float32Array {
+export function computeMiterDirs(geo: BufferGeometry, isBox = false): Float32Array {
   const pAttr = geo.getAttribute('position');
   const nAttr = geo.getAttribute('normal');
   const out = new Float32Array(pAttr.count * 3);
@@ -301,6 +304,7 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
   const group = new Group();
   const ownedGeos: BufferGeometry[] = [];
   const ownedMats: (MeshBasicNodeMaterial | ShadowNodeMaterial)[] = [];
+  const signMaterials: MeshBasicNodeMaterial[] = [];
   const ownedTexs: Texture[] = [];
 
   const bodyCast = new BodyBatch();
@@ -436,6 +440,7 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
       ownedTexs.push(tex);
       const faceMat = new MeshBasicNodeMaterial({ map: tex, toneMapped: false });
       ownedMats.push(faceMat);
+      signMaterials.push(faceMat);
       const faceGeo = new PlaneGeometry(b.size[0] * 0.99, b.size[1] * 0.99);
       ownedGeos.push(faceGeo);
 
@@ -510,6 +515,9 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
     group,
     skyColor,
     outlineScale: world.outlineScale,
+    shadowMaterial: shadowMat,
+    defaultShadowOpacity: world.shadowOpacity,
+    signMaterials,
     dispose() {
       for (const g of ownedGeos) g.dispose();
       for (const m of ownedMats) m.dispose();

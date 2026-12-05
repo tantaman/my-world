@@ -10,6 +10,28 @@ export type {
   WorldCollider,
   WorldDslHooks,
 } from './world-dsl.ts';
+export { compileScene, installSceneDsl } from './scene-dsl.ts';
+export type {
+  CompiledActorTrack,
+  CompiledAtmosphereTrack,
+  CompiledAudioCue,
+  CompiledCameraTrack,
+  CompiledCaption,
+  CompiledCastMember,
+  CompiledEndCard,
+  CompiledPropDef,
+  CompiledPropTrack,
+  CompiledScene,
+  CompiledShot,
+  CompiledShotFx,
+  DynamicParamValue,
+  EasingName,
+  Keyframe,
+  SceneDslHooks,
+  Track,
+  Vec2Tuple,
+  Vec3Tuple,
+} from './scene-dsl.ts';
 export {
   BlueprintStore,
   compileAbility,

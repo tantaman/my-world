@@ -6,3 +6,25 @@ export { createAnimState, stepAnimation, triggerHitFlash, triggerSquash } from '
 export type { ActiveActionAnim, AnimPose, AnimState, AnimStepInput } from './anim.ts';
 export { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT } from './world.ts';
 export type { ActiveAbilityState, Entity, PlayerInput, ProjectileEntity, WorldEvent } from './world.ts';
+export {
+  applyEasing,
+  collectAudioCuesInRange,
+  evaluateCutscene,
+  findShotAtTime,
+  sampleNumTrack,
+  sampleStrTrack,
+  sampleVec2Track,
+  sampleVec3Track,
+} from './cutscene.ts';
+export type {
+  EvaluatedActor,
+  EvaluatedAtmosphere,
+  EvaluatedCamera,
+  EvaluatedCaption,
+  EvaluatedFlash,
+  EvaluatedParam,
+  EvaluatedPing,
+  EvaluatedProp,
+  EvaluatedSceneFrame,
+  EvaluatedShockLines,
+} from './cutscene.ts';
