@@ -289,9 +289,8 @@ export const TICK_SCENE_SCL = `
        (row 64.9 :c "Order #431" "$60"  60)
        (row 64.9 :d "Order #407" "$40"  40)
        (row 66.2 :c "Order #431" "$120" 120)
-       (row 67.5 :d "Order #407" "$150" 150)
-       (row 68.8 :a "Order #418" "$15"  15)
-       (row 70.0 :b "Order #422" "$180" 180)]))}
+       ;; Then it holds still: nothing more of his changes while the street does.
+       (row 67.5 :d "Order #407" "$150" 150)]))}
 
    ;; ── What's said ──────────────────────────────────────────────────────
    ;; [from to who x y text]: x and y place the balloon in the frame; its tail
@@ -366,8 +365,8 @@ export const TICK_SCENE_SCL = `
       (merge (rindle 61.75 64.85 :card-macro 0.22 0.30 "When your result changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
     (aloud :serene "[relaxed] Joined, ranked, and up to date..."
       (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date..."))
-    (aloud :serene "[sighs] [relaxed] Ahhh. Let the world move."
-      (say   68.45 70.90 :tick  0.31 0.28 "Ahhh. Let the world move!"))]
+    (aloud :serene "[sighs] [relaxed] Not my result? Not my problem."
+      (say   68.25 70.95 :tick  0.31 0.28 "Not my result? Not my problem."))]
 
    ;; ── Cast ─────────────────────────────────────────────────────────────
    :cast
@@ -570,8 +569,6 @@ export const TICK_SCENE_SCL = `
     {:at 64.2 :sound :sound/tick-ping :gain 0.65}
     {:at 66.2 :sound :sound/tick-ping :gain 0.6}
     {:at 67.5 :sound :sound/tick-ping :pitch 1.12 :gain 0.6}
-    {:at 68.8 :sound :sound/tick-ping :pitch 0.9 :gain 0.6}
-    {:at 70.0 :sound :sound/tick-ping :pitch 1.19 :gain 0.6}
     {:at 71.12 :sound :sound/tick-chord :pitch 0.75 :gain 0.7}
     {:at 71.78 :sound :sound/tick-ping :pitch 1.19 :gain 0.9}]
 
@@ -1620,7 +1617,7 @@ export const TICK_SCENE_SCL = `
        :xfade 0.48
        :end-card
        {:headline "Stop polling. Stop stitching."
-        :subtitle "Live SQL. Wakes your agent on the change."
+        :subtitle "Live SQL. Wakes your agent when its result changes."
         :badge    "rindle.sh"
         :paper    (rgb "#f2eee7")
         :panel    (rgb "#fcfaf5")
