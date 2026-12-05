@@ -1,0 +1,28 @@
+{
+  "tick": {
+    "voice": "K7KzxwUJ2QRSnwVRfuBE",
+    "name": "Tick",
+    "preview": "K7KzxwUJ2QRSnwVRfuBE"
+  },
+  "rindle": {
+    "voice": "Fet55NcRwjmDtF4XE76F",
+    "name": "Rindle",
+    "preview": "Fet55NcRwjmDtF4XE76F"
+  },
+  "frog": {
+    "voice": "4Ymm6kGMKa8wAVCMxY1E",
+    "name": "Frog troublemaker",
+    "preview": "4Ymm6kGMKa8wAVCMxY1E"
+  },
+  "kettle": {
+    "voice": "nghzNd2pBw1KysIWBpCA",
+    "name": "Kettle shopkeeper",
+    "preview": "nghzNd2pBw1KysIWBpCA"
+  },
+  "tick-frantic": {
+    "voice": "0yPT3LyOw0wKYEAIrvk7",
+    "name": "Tick (frantic)",
+    "preview": "0yPT3LyOw0wKYEAIrvk7",
+    "pitch": -1.2
+  }
+}

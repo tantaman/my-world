@@ -306,7 +306,7 @@ export const TICK_SCENE_SCL = `
     (aloud :taunt "[mischievously] Cancelled!"
       (merge (shout 9.68 10.60 :frog 0.25 0.20 "CANCELLED!") {:size 0.9}))
     (aloud :shout "[panicked] Oh no! The order changed!"
-      (shout 10.62 12.00 :tick  0.40 0.21 "Oh no! The order changed!"))
+      (shout 10.58 12.06 :tick  0.40 0.21 "Oh no! The order changed!"))
     (aloud :shout "[shocked] Already?!"
       (shout 12.30 13.55 :tick  0.76 0.80 "Already?!"))
     (aloud :tense "[nervously] I gotta go check again!"
@@ -337,7 +337,7 @@ export const TICK_SCENE_SCL = `
       (say   35.30 36.95 :tick  0.24 0.15 "#431! No wait... #407!"))
     (aloud :shout "[shouting] STOP MOVING!"
       (shout 37.00 38.20 :tick  0.25 0.17 "STOP MOVING!"))
-    (aloud :breaking "[crying] [desperate] Open?! Refunded?! WHICH IS IT?!"
+    (aloud :breaking "[desperate] [rushed] Open?! Refunded?! WHICH IS IT?!"
       (shout 38.50 40.75 :tick  0.50 0.84 "OPEN?! REFUNDED?! Which is it?!"))
     ;; Overload: thoughts arriving faster than they can be finished.
     (aloud :racing "[frantic] [rushed] Check orders!"
@@ -347,7 +347,7 @@ export const TICK_SCENE_SCL = `
     (aloud :racing "[whispers] [frantic] Re-sort!"
       (merge (think 42.65 44.55 :tick 0.17 0.66 "Re-sort!") {:size 0.96}))
     (aloud :racing "[whispers] [frantic] Which one?!"
-      (merge (think 43.40 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96}))
+      (merge (think 43.55 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96}))
     (aloud :breaking "[panicked] [rushed] TOO MANY NOTES!"
       (merge (shout 44.60 45.97 :tick 0.37 0.18 "TOO MANY NOTES!!!") {:size 1.2}))
     (aloud :spent "[exhausted] I can't keep up..."
@@ -362,8 +362,8 @@ export const TICK_SCENE_SCL = `
       (rindle 57.55 60.30 :card-hover 0.76 0.74 "Just write ONE live SQL query."))
     (aloud :elated "[excited] No more polling?!"
       (shout 60.36 61.48 :tick  0.24 0.18 "NO MORE POLLING?!"))
-    (aloud :oasis "[calm] [gently] When something changes... I'll wake you."
-      (merge (rindle 61.75 64.85 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
+    (aloud :oasis "[calm] [gently] When your result changes... I'll wake you."
+      (merge (rindle 61.75 64.85 :card-macro 0.22 0.30 "When your result changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
     (aloud :serene "[relaxed] Joined, ranked, and up to date..."
       (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date..."))
     (aloud :serene "[sighs] [relaxed] Ahhh. Let the world move."
