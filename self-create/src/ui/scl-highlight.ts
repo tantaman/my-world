@@ -29,7 +29,7 @@ export type BracketMatch =
 
 const DEF_FORMS: ReadonlySet<string> = new Set([
   'ns', 'def', 'defn', 'defmacro', 'defonce',
-  'defbeing', 'defability', 'defprojectile', 'defsound', 'defworld',
+  'defbeing', 'defability', 'defprojectile', 'defsound', 'defworld', 'defscene',
 ]);
 
 const SPECIAL_FORMS: ReadonlySet<string> = new Set([
@@ -42,9 +42,11 @@ const SPECIAL_FORMS: ReadonlySet<string> = new Set([
 const DSL_RIG_FORMS: ReadonlySet<string> = new Set([
   'part', 'joint', 'socket', 'weakpoint',
   'wbox', 'wcyl', 'wsphere', 'wsign', 'wform', 'wgroup',
+  'shot', 'kf',
   'world/spawn', 'world/hot-reload', 'world/despawn', 'world/clear-tag',
   'world/player', 'world/time', 'world/entities-near', 'world/blueprints',
   'world/set-player', 'world/terrain-height', 'world/set-world', 'world/add-block',
+  'world/play-scene', 'world/stop-scene', 'world/scenes',
 ]);
 
 const DSL_SDF_FORMS: ReadonlySet<string> = new Set([

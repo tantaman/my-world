@@ -1,13 +1,16 @@
 import { formatDiagnostic, prStr } from './lang/index.ts';
 import type { Span } from './lang/index.ts';
-import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT } from './sim/index.ts';
+import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT, collectAudioCuesInRange, evaluateCutscene } from './sim/index.ts';
 import type { Entity, PlayerInput } from './sim/index.ts';
-import { ArenaRenderer } from './render/index.ts';
+import type { CompiledScene } from './ir/index.ts';
+import { ArenaRenderer, CutsceneOverlay } from './render/index.ts';
 import { ProceduralAudio } from './audio/synth.ts';
 import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
 import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
 import type { WorldPreset } from './world-map.ts';
+import { DEFAULT_SCENE_PRESET, SCENE_PRESETS, findScenePreset } from './scenes/index.ts';
+import type { ScenePreset } from './scenes/index.ts';
 import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
 import { SclEditor } from './ui/scl-editor.ts';
 import { extractPrimaryHexColor } from './ui/scl-highlight.ts';
@@ -25,10 +28,16 @@ const startTwoPlayer = params.has('2p');
 const paramP1 = params.get('p1');
 const paramP2 = params.get('p2');
 const paramMap = params.get('map');
-const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'world' | 'repl'
+const paramEdit = params.get('edit'); // 'p1' | 'p2' | 'world' | 'scene' | 'repl'
 const paramView = params.get('view'); // 'vs' | 'solo'
 const paramSeed = params.get('seed');
+const paramScene = params.get('scene');
+const paramSceneTime = params.get('t');
+const paramClean = params.has('clean') && params.get('clean') !== '0';
+const paramCaptionsOff = params.get('captions') === '0' || params.has('no-captions');
+const paramAutoplay = params.get('autoplay') !== '0' && paramSceneTime === null;
 const startInArena =
+  !paramScene &&
   !params.has('explore') &&
   (params.has('arena') || params.has('map') || paramEdit === 'world' || paramEdit === 'p1' || paramEdit === 'p2');
 const simTicksParam = Number(params.get('ticks') ?? '0');
@@ -36,11 +45,28 @@ const simTicksParam = Number(params.get('ticks') ?? '0');
 const layoutEl = document.getElementById('layout')!;
 const stageWrapEl = document.getElementById('stage-wrap')!;
 const viewportEl = document.getElementById('viewport')!;
+const cutsceneCanvasEl = document.getElementById('cutscene-overlay') as HTMLCanvasElement;
+const cutsceneUiEl = document.getElementById('cutscene-ui')!;
+const csExitBtn = document.getElementById('cs-exit-btn') as HTMLButtonElement;
+const csTitleEl = document.getElementById('cs-title')!;
+const csShotMetaEl = document.getElementById('cs-shot-meta')!;
+const csCcBtn = document.getElementById('cs-cc-btn') as HTMLButtonElement;
+const csMuteBtn = document.getElementById('cs-mute-btn') as HTMLButtonElement;
+const csEditBtn = document.getElementById('cs-edit-btn') as HTMLButtonElement;
+const csRailEl = document.getElementById('cs-rail')!;
+const csPlayheadEl = document.getElementById('cs-playhead')!;
+const csPlayBtn = document.getElementById('cs-play-btn') as HTMLButtonElement;
+const csRestartBtn = document.getElementById('cs-restart-btn') as HTMLButtonElement;
+const csPrevBtn = document.getElementById('cs-prev-btn') as HTMLButtonElement;
+const csNextBtn = document.getElementById('cs-next-btn') as HTMLButtonElement;
+const csTimeEl = document.getElementById('cs-time')!;
+const csLoopBtn = document.getElementById('cs-loop-btn') as HTMLButtonElement;
 const overlayEl = document.getElementById('overlays')!;
 const selectTopEl = document.getElementById('select-top')!;
 const backExploreBtn = document.getElementById('back-explore-btn') as HTMLButtonElement;
 const mapSwitchEl = document.getElementById('map-switch')!;
 const selectGpPillEl = document.getElementById('select-gp-pill') as HTMLButtonElement;
+const selectSceneBtn = document.getElementById('select-scene-btn') as HTMLButtonElement;
 const selectEditBtn = document.getElementById('select-edit-btn') as HTMLButtonElement;
 const previewOrbitHintEl = document.getElementById('preview-orbit-hint')!;
 const vsBadgeEl = document.getElementById('vs-badge')!;
@@ -108,6 +134,7 @@ const victoryRosterBtn = document.getElementById('victory-roster') as HTMLButton
 
 const exploreModeBtn = document.getElementById('explore-mode-btn') as HTMLButtonElement;
 const rosterBtn = document.getElementById('roster-btn') as HTMLButtonElement;
+const sceneModeBtn = document.getElementById('scene-mode-btn') as HTMLButtonElement;
 const heroPickBtn = document.getElementById('hero-pick-btn') as HTMLButtonElement;
 const newSeedBtn = document.getElementById('new-seed-btn') as HTMLButtonElement;
 const rematchBtn = document.getElementById('rematch-btn') as HTMLButtonElement;
@@ -121,6 +148,7 @@ const tabP1Btn = document.getElementById('tab-p1') as HTMLButtonElement;
 const tabP2Btn = document.getElementById('tab-p2') as HTMLButtonElement;
 const tabWildBtn = document.getElementById('tab-wild') as HTMLButtonElement;
 const tabWorldBtn = document.getElementById('tab-world') as HTMLButtonElement;
+const tabSceneBtn = document.getElementById('tab-scene') as HTMLButtonElement;
 const tabConsoleBtn = document.getElementById('tab-console') as HTMLButtonElement;
 const sidebarCloseBtn = document.getElementById('sidebar-close') as HTMLButtonElement;
 const liveToggleBtn = document.getElementById('live-toggle-btn') as HTMLButtonElement;
@@ -144,14 +172,15 @@ const renderer = new ArenaRenderer({
   resolution: 40,
   forceWebGL,
 });
+const cutsceneOverlay = new CutsceneOverlay(cutsceneCanvasEl);
 const minimap = new MinimapRenderer(minimapCanvas);
 const gamepads = new GamepadManager();
 
 // ── Screen, Roster, Portrait & Live Editor State ─────────────────────────
 
-type ScreenMode = 'explore' | 'select' | 'fight';
+type ScreenMode = 'explore' | 'select' | 'fight' | 'cutscene';
 type ArenaMode = '1p-ai' | '1p-2p' | 'ai-ai';
-type EditorTarget = 'p1' | 'p2' | 'wild' | 'world' | 'repl';
+type EditorTarget = 'p1' | 'p2' | 'wild' | 'world' | 'scene' | 'repl';
 type StatusTone = 'ok' | 'pending' | 'warn' | 'err';
 
 const GAMEPAD_CONTROLS_TIP =
@@ -284,6 +313,21 @@ let liveDebounceTimer: number | null = null;
 let lastErrorSpan: Span | null = null;
 let replDraft = DEFAULT_REPL_SNIPPET;
 let selectedWorld: WorldPreset = findWorldPreset(paramMap) ?? DEFAULT_WORLD_PRESET;
+let selectedScene: ScenePreset = findScenePreset(paramScene) ?? DEFAULT_SCENE_PRESET;
+let cutsceneReturnMode: 'explore' | 'select' = 'explore';
+const cutsceneLoadedIds = new Set<string>();
+let cutsceneTime = 0;
+let cutscenePrevTime = -1;
+let cutscenePlaying = false;
+let cutsceneLoop = false;
+let cutsceneShowCaptions = !paramCaptionsOff;
+const cutsceneClean = paramClean;
+let cutsceneSegEls: HTMLDivElement[] = [];
+let cutsceneSegFillEls: HTMLDivElement[] = [];
+let cutsceneScrubbing = false;
+let cutsceneExportCanvas: HTMLCanvasElement | null = null;
+const editedSceneSources = new Map<string, string>();
+const draftSceneSources = new Map<string, string>();
 
 /** Last successfully evaluated custom source per map preset ID. */
 const editedWorldSources = new Map<string, string>();
@@ -920,6 +964,11 @@ function saveActiveDraft(): void {
     else draftWorldSources.set(selectedWorld.id, text);
     return;
   }
+  if (editorTarget === 'scene') {
+    if (text === currentSavedSceneSource()) draftSceneSources.delete(selectedScene.id);
+    else draftSceneSources.set(selectedScene.id, text);
+    return;
+  }
   if (editorTarget === 'wild') {
     const wildEnt = activeWildEntity();
     if (!wildEnt) return;
@@ -969,7 +1018,7 @@ function updateSidebarChrome(): void {
       (hasAnyWildChange(wildEnt) ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
   }
 
-  tabWorldBtn.hidden = inExplore;
+  tabWorldBtn.hidden = inExplore || screenMode === 'cutscene';
   tabWorldBtn.className = 'ed-tab' + (editorTarget === 'world' ? ' active-world' : '');
   tabWorldBtn.innerHTML =
     `<span class="ed-tab-chip world">MAP</span>` +
@@ -977,30 +1026,41 @@ function updateSidebarChrome(): void {
     (hasAnyWorldChange() ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
   renderMapSwitch();
 
+  const inCutscene = screenMode === 'cutscene';
+  tabSceneBtn.hidden = !inCutscene;
+  tabSceneBtn.className = 'ed-tab' + (editorTarget === 'scene' ? ' active-scene' : '');
+  tabSceneBtn.innerHTML =
+    `<span class="ed-tab-chip scene">FILM</span>` +
+    `<span class="ed-tab-name">${escapeHtml(selectedScene.label)}</span>` +
+    (hasAnySceneChange() ? `<span class="ed-tab-mod" title="Modified"></span>` : '');
+
   tabConsoleBtn.hidden = screenMode === 'select';
   tabConsoleBtn.className = 'ed-tab' + (editorTarget === 'repl' ? ' active-repl' : '');
 
   const isRepl = editorTarget === 'repl';
   const isWorld = editorTarget === 'world';
   const isWild = editorTarget === 'wild';
+  const isScene = editorTarget === 'scene';
   liveToggleBtn.hidden = isRepl;
   liveToggleBtn.className = 'sm-btn' + (livePreviewEnabled ? ' on' : '');
   liveToggleBtn.innerHTML = `<span class="live-dot"></span><span>${livePreviewEnabled ? 'Live' : 'Manual'}</span>`;
 
-  previewViewBtn.hidden = screenMode !== 'select' || isRepl || isWorld;
+  previewViewBtn.hidden = screenMode !== 'select' || isRepl || isWorld || isScene;
   previewViewBtn.className = 'sm-btn' + (editorFocusSolo ? '' : ' vs');
   previewViewBtn.textContent = editorFocusSolo ? 'View: Solo' : 'View: VS';
 
   saveWildBtn.hidden = !(isWild && wildEnt && !findAnyRosterEntry(wildEnt.blueprintId));
 
   const entry = activeEditedEntry();
-  const changed = isWorld
-    ? hasAnyWorldChange()
-    : isWild
-      ? (wildEnt ? hasAnyWildChange(wildEnt) : false)
-      : entry
-        ? hasAnyChangeFor(entry)
-        : false;
+  const changed = isScene
+    ? hasAnySceneChange()
+    : isWorld
+      ? hasAnyWorldChange()
+      : isWild
+        ? (wildEnt ? hasAnyWildChange(wildEnt) : false)
+        : entry
+          ? hasAnyChangeFor(entry)
+          : false;
   copyReadmeBtn.title = isWorld
     ? `Copy LLM-ready SCL 3D world guide targeting :${selectedWorld.id}`
     : isWild && wildEnt
@@ -1035,6 +1095,10 @@ function syncStageSize(): void {
   updateDeckNarrowClass();
   renderer.previewVsDist = editorOpen && stageWrapEl.clientWidth < 900 ? 14.2 : 12.6;
   renderer.resize();
+  if (screenMode === 'cutscene') {
+    renderer.invalidateCutsceneCache();
+    renderCurrentCutsceneFrame();
+  }
 }
 
 function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void {
@@ -1044,6 +1108,29 @@ function loadEditorForCurrentTarget(opts: { resetScroll?: boolean } = {}): void 
   if (editorTarget === 'repl') {
     editor.setValue(replDraft, opts);
     setEditorStatus('ok', 'REPL ready — press ⌘↵ to evaluate');
+    updateSidebarChrome();
+    return;
+  }
+
+  if (editorTarget === 'scene') {
+    const draft = draftSceneSources.get(selectedScene.id);
+    const saved = currentSavedSceneSource();
+    const code = draft ?? saved;
+    editor.setValue(code, opts);
+    const sc = world.blueprints.scenes.get(selectedScene.id);
+    if (draft !== undefined && draft !== saved) {
+      evaluateCurrentBuffer(code, 'live');
+    } else if (editedSceneSources.has(selectedScene.id)) {
+      setEditorStatus('ok', `Live • ${sc?.name ?? selectedScene.name} (modified)`);
+    } else {
+      const nShots = sc?.shots.length ?? 0;
+      setEditorStatus(
+        'ok',
+        livePreviewEnabled
+          ? `Live • ${selectedScene.name} (${nShots} shots, ${selectedScene.duration.toFixed(1)}s)`
+          : 'Manual • press ⌘↵ to apply',
+      );
+    }
     updateSidebarChrome();
     return;
   }
@@ -1256,11 +1343,55 @@ function evaluateCurrentBuffer(source: string, mode: 'live' | 'manual'): void {
       world.hotReloadBlueprint(id);
       dirtyPortraits.add(id);
     }
+    const replEvents = world.drainEvents();
+    for (const ev of replEvents) {
+      if (ev.kind === 'scene-control') {
+        if (ev.action === 'play' && ev.sceneId) {
+          const preset = findScenePreset(ev.sceneId) ?? selectedScene;
+          enterCutsceneMode(preset, { startTime: ev.startTime, autoplay: true });
+        } else if (ev.action === 'stop') {
+          exitCutsceneMode();
+        }
+      }
+    }
     setEditorStatus(
       'ok',
       `Evaluated in ${ms}ms • ${res.fuelUsed.toLocaleString()} fuel`,
       `=> ${prStr(res.value)}`,
     );
+    return;
+  }
+
+  if (editorTarget === 'scene') {
+    const res = world.evalScript(source, `${selectedScene.id}.scl`);
+    const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
+    if (!res.ok) {
+      editor.setErrorLine(res.error.span?.line ?? null);
+      const loc = res.error.span ? `Line ${res.error.span.line}:${res.error.span.col}` : res.error.phase;
+      setEditorStatus(
+        'err',
+        `${loc} — keeping last valid cutscene`,
+        formatDiagnostic(res.error),
+        res.error.span,
+      );
+      return;
+    }
+    editor.setErrorLine(null);
+    world.drainEvents();
+    const def = defaultSceneSource();
+    if (source === def) editedSceneSources.delete(selectedScene.id);
+    else editedSceneSources.set(selectedScene.id, source);
+    draftSceneSources.delete(selectedScene.id);
+    renderer.invalidateCutsceneCache();
+    const compiled = world.blueprints.scenes.get(selectedScene.id);
+    if (compiled) {
+      cutsceneTime = Math.min(cutsceneTime, compiled.duration);
+      rebuildCutsceneRail(compiled);
+      if (screenMode === 'cutscene') renderCurrentCutsceneFrame();
+    }
+    updateSidebarChrome();
+    const verb = mode === 'live' ? 'Live' : 'Applied';
+    setEditorStatus('ok', `${verb} • ${compiled?.shots.length ?? 0} shots (${elapsedMs}ms)`);
     return;
   }
 
@@ -1459,6 +1590,25 @@ function collectUpdatedBeingIds(): string[] {
 }
 
 function resetCurrentFighter(): void {
+  if (editorTarget === 'scene') {
+    cancelLiveDebounce();
+    const def = defaultSceneSource();
+    editedSceneSources.delete(selectedScene.id);
+    draftSceneSources.delete(selectedScene.id);
+    world.evalScript(def, `${selectedScene.id}.scl`);
+    world.drainEvents();
+    renderer.invalidateCutsceneCache();
+    const compiled = world.blueprints.scenes.get(selectedScene.id);
+    if (compiled) {
+      rebuildCutsceneRail(compiled);
+      if (screenMode === 'cutscene') renderCurrentCutsceneFrame();
+    }
+    editor.setErrorLine(null);
+    editor.setValue(def, { resetScroll: false });
+    updateSidebarChrome();
+    setEditorStatus('ok', `Restored default ${selectedScene.name}`);
+    return;
+  }
   if (editorTarget === 'world') {
     cancelLiveDebounce();
     const def = defaultWorldSource();
@@ -2031,7 +2181,7 @@ function stepRosterEntryByOffset(current: RosterEntry, delta: number): RosterEnt
 
 function handleSelectMenuEvents(events: readonly GamepadMenuEvent[]): void {
   if (events.length === 0 || isTyping()) return;
-  const cols = window.innerWidth <= 980 ? 4 : 9;
+  const cols = window.innerWidth <= 980 ? 4 : 11;
   const count = gamepads.connectedCount;
   let dirtyRoster = false;
   let selectionChanged = false;
@@ -2160,6 +2310,7 @@ function leaveExploreMode(): void {
 }
 
 function startExplore(newSeed?: number, opts: { announceSeed?: boolean } = {}): void {
+  leaveCutsceneMode();
   if (newSeed !== undefined) {
     worldSeed = newSeed | 0;
   }
@@ -2297,7 +2448,320 @@ function triggerExploreInteract(target?: NearbyInteraction | null, slot: 1 | 2 =
   lastPartySig = '';
 }
 
+function defaultSceneSource(preset: ScenePreset = selectedScene): string {
+  return preset.sceneSource.trimStart();
+}
+
+function currentSavedSceneSource(preset: ScenePreset = selectedScene): string {
+  return editedSceneSources.get(preset.id) ?? defaultSceneSource(preset);
+}
+
+function hasAnySceneChange(preset: ScenePreset = selectedScene): boolean {
+  const def = defaultSceneSource(preset);
+  const draft = draftSceneSources.get(preset.id);
+  return editedSceneSources.has(preset.id) || (draft !== undefined && draft !== def);
+}
+
+function formatSceneTime(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const m = Math.floor(clamped / 60);
+  const s = clamped - m * 60;
+  return `${String(m).padStart(2, '0')}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
+}
+
+function ensureScenePresetLoaded(preset: ScenePreset): CompiledScene | null {
+  if (!cutsceneLoadedIds.has(preset.id)) {
+    const prevWorld = world.activeWorld;
+    const cRes = world.evalScript(preset.castSource, `${preset.id}-cast.scl`);
+    if (!cRes.ok) {
+      console.error(`Failed loading cutscene cast for ${preset.id}:`, formatDiagnostic(cRes.error));
+      return null;
+    }
+    const wRes = world.evalScript(preset.worldSource, `${preset.worldId}.scl`);
+    if (!wRes.ok) {
+      console.error(`Failed loading cutscene world for ${preset.id}:`, formatDiagnostic(wRes.error));
+      return null;
+    }
+    const sRes = world.evalScript(currentSavedSceneSource(preset), `${preset.id}.scl`);
+    if (!sRes.ok) {
+      console.error(`Failed loading cutscene script for ${preset.id}:`, formatDiagnostic(sRes.error));
+      return null;
+    }
+    world.activeWorld = prevWorld;
+    world.drainEvents();
+    cutsceneLoadedIds.add(preset.id);
+  }
+  return world.blueprints.scenes.get(preset.id) ?? null;
+}
+
+function rebuildCutsceneRail(scene: CompiledScene): void {
+  csRailEl.innerHTML = '';
+  cutsceneSegEls = [];
+  cutsceneSegFillEls = [];
+  for (const s of scene.shots) {
+    const seg = document.createElement('div');
+    seg.className = 'cs-seg';
+    seg.style.flexGrow = String(Math.max(0.2, s.to - s.from));
+    seg.title = `Shot ${s.id}: ${s.title} (${s.from.toFixed(1)}–${s.to.toFixed(1)}s)`;
+    const fill = document.createElement('div');
+    fill.className = 'cs-seg-fill';
+    seg.appendChild(fill);
+    csRailEl.appendChild(seg);
+    cutsceneSegEls.push(seg);
+    cutsceneSegFillEls.push(fill);
+  }
+  csRailEl.appendChild(csPlayheadEl);
+}
+
+function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
+  const s = scene.shots[shotIdx];
+  csTitleEl.textContent = scene.name;
+  csShotMetaEl.textContent = `${s.id} / ${String(scene.shots.length).padStart(2, '0')} • ${s.title}`;
+  csTimeEl.textContent = `${formatSceneTime(cutsceneTime)} / ${formatSceneTime(scene.duration)}`;
+  csPlayBtn.textContent = cutscenePlaying ? '⏸ Pause' : cutsceneTime >= scene.duration - 0.01 ? '⟲ Replay' : '▶ Play';
+  csPlayBtn.classList.toggle('active', cutscenePlaying);
+  csCcBtn.classList.toggle('active', cutsceneShowCaptions);
+  csMuteBtn.textContent = audio.muted ? 'Sound: Off' : 'Sound: On';
+  csEditBtn.classList.toggle('active', editorOpen && editorTarget === 'scene');
+  csLoopBtn.textContent = cutsceneLoop ? 'Loop: On' : 'Loop: Off';
+  csLoopBtn.classList.toggle('active', cutsceneLoop);
+  cutsceneUiEl.classList.toggle('auto-dim', cutscenePlaying && !editorOpen && !cutsceneScrubbing);
+  cutsceneUiEl.classList.toggle('pinned', !cutscenePlaying || editorOpen || cutsceneScrubbing);
+
+  const pct = scene.duration > 0 ? Math.max(0, Math.min(1, cutsceneTime / scene.duration)) * 100 : 0;
+  csPlayheadEl.style.left = `${pct.toFixed(3)}%`;
+  for (let i = 0; i < scene.shots.length; i++) {
+    const sh = scene.shots[i];
+    const seg = cutsceneSegEls[i];
+    const fill = cutsceneSegFillEls[i];
+    if (!seg || !fill) continue;
+    seg.classList.toggle('current', i === shotIdx);
+    const ratio = cutsceneTime <= sh.from ? 0 : cutsceneTime >= sh.to ? 1 : (cutsceneTime - sh.from) / Math.max(1e-4, sh.to - sh.from);
+    fill.style.width = `${(ratio * 100).toFixed(2)}%`;
+  }
+}
+
+function renderCurrentCutsceneFrame(): void {
+  const scene = world.blueprints.scenes.get(selectedScene.id);
+  if (!scene) return;
+  const frame = evaluateCutscene(scene, cutsceneTime);
+  renderer.renderCutsceneFrame(world, scene, frame, cutsceneOverlay, {
+    showCaptions: cutsceneShowCaptions,
+  });
+  if (!cutsceneClean) {
+    updateCutsceneChrome(scene, frame.shotIndex);
+  }
+}
+
+function seekCutscene(timeSec: number): void {
+  const scene = world.blueprints.scenes.get(selectedScene.id);
+  if (!scene) return;
+  cutsceneTime = Math.max(0, Math.min(scene.duration, timeSec));
+  cutscenePrevTime = cutsceneTime;
+  audio.syncTrack(cutsceneTime, cutscenePlaying);
+  if (screenMode === 'cutscene') {
+    renderCurrentCutsceneFrame();
+  }
+}
+
+function stepCutsceneShot(delta: -1 | 1): void {
+  const scene = world.blueprints.scenes.get(selectedScene.id);
+  if (!scene || scene.shots.length === 0) return;
+  const cur = evaluateCutscene(scene, cutsceneTime).shotIndex;
+  const curShot = scene.shots[cur];
+  let nextIdx = cur + delta;
+  if (delta < 0 && cutsceneTime - curShot.from > 0.45) {
+    nextIdx = cur;
+  }
+  nextIdx = Math.max(0, Math.min(scene.shots.length - 1, nextIdx));
+  seekCutscene(scene.shots[nextIdx].from + 0.001);
+}
+
+function leaveCutsceneMode(): void {
+  if (screenMode !== 'cutscene') return;
+  cutscenePlaying = false;
+  audio.stopTrack();
+  renderer.exitCutsceneVisuals();
+  cutsceneOverlay.clear();
+  cutsceneCanvasEl.hidden = true;
+  cutsceneUiEl.hidden = true;
+  stageWrapEl.classList.remove('cutscene-mode');
+  if (editorTarget === 'scene') {
+    editorTarget = 'p1';
+  }
+  renderer.resize();
+}
+
+function enterCutsceneMode(
+  preset: ScenePreset = selectedScene,
+  opts: { startTime?: number; autoplay?: boolean; returnTo?: 'explore' | 'select' } = {},
+): void {
+  if (editorOpen) saveActiveDraft();
+  clearQueuedInputs();
+  if (screenMode === 'explore' || screenMode === 'select') {
+    cutsceneReturnMode = opts.returnTo ?? screenMode;
+  } else if (opts.returnTo) {
+    cutsceneReturnMode = opts.returnTo;
+  }
+  if (openWorld) {
+    leaveExploreMode();
+  }
+
+  selectedScene = preset;
+  const compiled = ensureScenePresetLoaded(preset);
+  if (!compiled) {
+    showToast(`Failed to load cutscene :${preset.id}`, 3200);
+    return;
+  }
+
+  screenMode = 'cutscene';
+  selectTopEl.hidden = true;
+  selectDeckEl.hidden = true;
+  previewOrbitHintEl.hidden = true;
+  vsBadgeEl.hidden = true;
+  hudTopEl.hidden = true;
+  hudBottomEl.hidden = true;
+  victoryBannerEl.hidden = true;
+  overlayEl.innerHTML = '';
+
+  stageWrapEl.classList.add('cutscene-mode');
+  cutsceneCanvasEl.hidden = false;
+  cutsceneUiEl.hidden = cutsceneClean;
+
+  rebuildCutsceneRail(compiled);
+  cutsceneTime = Math.max(0, Math.min(compiled.duration, opts.startTime ?? 0));
+  cutscenePrevTime = -1;
+  cutscenePlaying = opts.autoplay ?? true;
+
+  if (compiled.audioTrack) {
+    audio.loadTrack(compiled.audioTrack);
+  } else {
+    audio.stopTrack();
+  }
+
+  updateSidebarChrome();
+  if (editorOpen && editorTarget !== 'scene' && editorTarget !== 'repl') {
+    editorTarget = 'scene';
+    loadEditorForCurrentTarget({ resetScroll: true });
+  }
+  renderer.resize();
+  renderer.invalidateCutsceneCache();
+  renderCurrentCutsceneFrame();
+  audio.syncTrack(cutsceneTime, cutscenePlaying);
+  exposeCutsceneApi();
+}
+
+function exitCutsceneMode(): void {
+  leaveCutsceneMode();
+  if (cutsceneReturnMode === 'select') {
+    generateAllPortraitsNow();
+    enterSelectScreen();
+  } else {
+    generateAllPortraitsNow();
+    startExplore();
+  }
+}
+
+function exposeCutsceneApi(): void {
+  const win = window as unknown as {
+    __SCL_CUTSCENE__?: {
+      play: () => void;
+      pause: () => void;
+      seek: (t: number) => void;
+      setShot: (id: string) => boolean;
+      setCaptions: (on: boolean) => void;
+      enter: (id?: string, opts?: { startTime?: number; autoplay?: boolean }) => void;
+      exit: () => void;
+      listScenes: () => string[];
+      getState: () => {
+        active: boolean;
+        sceneId: string;
+        time: number;
+        duration: number;
+        fps: number;
+        playing: boolean;
+        shotId: string;
+        shotTitle: string;
+        shotCount: number;
+      };
+      renderFrameAt: (t: number, opts?: { captions?: boolean }) => { shotId: string; shotTitle: string; time: number };
+      captureCompositeDataUrl: (mime?: string, quality?: number) => string;
+    };
+  };
+  win.__SCL_CUTSCENE__ = {
+    play: () => {
+      const sc = world.blueprints.scenes.get(selectedScene.id);
+      if (sc && cutsceneTime >= sc.duration - 0.01) cutsceneTime = 0;
+      cutscenePlaying = true;
+      audio.syncTrack(cutsceneTime, true);
+      if (sc && !cutsceneClean) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+    },
+    pause: () => {
+      cutscenePlaying = false;
+      audio.syncTrack(cutsceneTime, false);
+      const sc = world.blueprints.scenes.get(selectedScene.id);
+      if (sc && !cutsceneClean) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+    },
+    seek: (t: number) => seekCutscene(t),
+    setShot: (id: string) => {
+      const sc = world.blueprints.scenes.get(selectedScene.id);
+      if (!sc) return false;
+      const found = sc.shots.find((s) => s.id === id || s.id === id.padStart(2, '0'));
+      if (!found) return false;
+      seekCutscene(found.from + 0.001);
+      return true;
+    },
+    setCaptions: (on: boolean) => {
+      cutsceneShowCaptions = on;
+      if (screenMode === 'cutscene') renderCurrentCutsceneFrame();
+    },
+    enter: (id?: string, opts?: { startTime?: number; autoplay?: boolean }) => {
+      const preset = findScenePreset(id) ?? selectedScene;
+      enterCutsceneMode(preset, opts);
+    },
+    exit: () => exitCutsceneMode(),
+    listScenes: () => SCENE_PRESETS.map((s) => s.id),
+    getState: () => {
+      const sc = world.blueprints.scenes.get(selectedScene.id);
+      const ev = sc ? evaluateCutscene(sc, cutsceneTime) : null;
+      return {
+        active: screenMode === 'cutscene',
+        sceneId: selectedScene.id,
+        time: cutsceneTime,
+        duration: sc?.duration ?? selectedScene.duration,
+        fps: sc?.fps ?? 24,
+        playing: cutscenePlaying,
+        shotId: ev?.shot.id ?? '',
+        shotTitle: ev?.shot.title ?? '',
+        shotCount: sc?.shots.length ?? 0,
+      };
+    },
+    renderFrameAt: (t: number, opts?: { captions?: boolean }) => {
+      if (screenMode !== 'cutscene') {
+        enterCutsceneMode(selectedScene, { startTime: t, autoplay: false });
+      }
+      if (opts?.captions !== undefined) cutsceneShowCaptions = opts.captions;
+      cutscenePlaying = false;
+      const sc = world.blueprints.scenes.get(selectedScene.id)!;
+      cutsceneTime = Math.max(0, Math.min(sc.duration, t));
+      cutscenePrevTime = cutsceneTime;
+      const ev = evaluateCutscene(sc, cutsceneTime);
+      renderer.renderCutsceneFrame(world, sc, ev, cutsceneOverlay, {
+        showCaptions: cutsceneShowCaptions,
+      });
+      if (!cutsceneClean) updateCutsceneChrome(sc, ev.shotIndex);
+      return { shotId: ev.shot.id, shotTitle: ev.shot.title, time: cutsceneTime };
+    },
+    captureCompositeDataUrl: (mime = 'image/png', quality = 0.94) => {
+      if (!cutsceneExportCanvas) cutsceneExportCanvas = document.createElement('canvas');
+      renderer.compositeCutsceneToCanvas(cutsceneOverlay, cutsceneExportCanvas);
+      return cutsceneExportCanvas.toDataURL(mime, quality);
+    },
+  };
+}
+
 function enterSelectScreen(): void {
+  leaveCutsceneMode();
   if (editorOpen) saveActiveDraft();
   clearQueuedInputs();
   leaveExploreMode();
@@ -2531,7 +2995,100 @@ victoryRosterBtn.addEventListener('click', () => enterSelectScreen());
 muteBtn.addEventListener('click', () => {
   audio.muted = !audio.muted;
   muteBtn.textContent = audio.muted ? 'Sound: Off' : 'Sound: On';
+  csMuteBtn.textContent = muteBtn.textContent;
 });
+
+selectSceneBtn.addEventListener('click', () => {
+  audio.unlock();
+  enterCutsceneMode(selectedScene, { startTime: 0, autoplay: true, returnTo: 'select' });
+});
+
+sceneModeBtn.addEventListener('click', () => {
+  audio.unlock();
+  enterCutsceneMode(selectedScene, { startTime: 0, autoplay: true, returnTo: screenMode === 'explore' ? 'explore' : 'select' });
+});
+
+csExitBtn.addEventListener('click', () => exitCutsceneMode());
+csPlayBtn.addEventListener('click', () => {
+  audio.unlock();
+  const sc = world.blueprints.scenes.get(selectedScene.id);
+  if (!sc) return;
+  if (!cutscenePlaying && cutsceneTime >= sc.duration - 0.01) {
+    cutsceneTime = 0;
+    cutscenePrevTime = -1;
+  }
+  cutscenePlaying = !cutscenePlaying;
+  audio.syncTrack(cutsceneTime, cutscenePlaying);
+  updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+});
+csRestartBtn.addEventListener('click', () => {
+  audio.unlock();
+  cutsceneTime = 0;
+  cutscenePrevTime = -1;
+  cutscenePlaying = true;
+  audio.syncTrack(0, true);
+  renderCurrentCutsceneFrame();
+});
+csPrevBtn.addEventListener('click', () => {
+  audio.unlock();
+  stepCutsceneShot(-1);
+});
+csNextBtn.addEventListener('click', () => {
+  audio.unlock();
+  stepCutsceneShot(1);
+});
+csCcBtn.addEventListener('click', () => {
+  cutsceneShowCaptions = !cutsceneShowCaptions;
+  renderCurrentCutsceneFrame();
+});
+csMuteBtn.addEventListener('click', () => {
+  audio.unlock();
+  audio.muted = !audio.muted;
+  muteBtn.textContent = audio.muted ? 'Sound: Off' : 'Sound: On';
+  csMuteBtn.textContent = muteBtn.textContent;
+  audio.syncTrack(cutsceneTime, cutscenePlaying);
+});
+csLoopBtn.addEventListener('click', () => {
+  cutsceneLoop = !cutsceneLoop;
+  const sc = world.blueprints.scenes.get(selectedScene.id);
+  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+});
+csEditBtn.addEventListener('click', () => {
+  if (editorOpen && editorTarget === 'scene') {
+    closeEditor();
+  } else {
+    cutscenePlaying = false;
+    audio.syncTrack(cutsceneTime, false);
+    openEditor('scene', { focusEditor: false });
+  }
+  const sc = world.blueprints.scenes.get(selectedScene.id);
+  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+});
+
+const scrubRailFromPointer = (clientX: number) => {
+  const sc = world.blueprints.scenes.get(selectedScene.id);
+  if (!sc) return;
+  const rect = csRailEl.getBoundingClientRect();
+  const u = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  seekCutscene(u * sc.duration);
+};
+csRailEl.addEventListener('pointerdown', (e) => {
+  audio.unlock();
+  cutsceneScrubbing = true;
+  csRailEl.setPointerCapture(e.pointerId);
+  scrubRailFromPointer(e.clientX);
+});
+csRailEl.addEventListener('pointermove', (e) => {
+  if (cutsceneScrubbing) scrubRailFromPointer(e.clientX);
+});
+const endRailScrub = () => {
+  if (!cutsceneScrubbing) return;
+  cutsceneScrubbing = false;
+  const sc = world.blueprints.scenes.get(selectedScene.id);
+  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+};
+csRailEl.addEventListener('pointerup', endRailScrub);
+csRailEl.addEventListener('pointercancel', endRailScrub);
 
 consoleToggleBtn.addEventListener('click', () => {
   if (editorOpen) closeEditor();
@@ -2542,6 +3099,7 @@ tabP1Btn.addEventListener('click', () => switchEditorTarget('p1'));
 tabP2Btn.addEventListener('click', () => switchEditorTarget('p2'));
 tabWildBtn.addEventListener('click', () => switchEditorTarget('wild'));
 tabWorldBtn.addEventListener('click', () => switchEditorTarget('world'));
+tabSceneBtn.addEventListener('click', () => switchEditorTarget('scene'));
 tabConsoleBtn.addEventListener('click', () => switchEditorTarget('repl'));
 sidebarCloseBtn.addEventListener('click', () => closeEditor());
 saveWildBtn.addEventListener('click', () => {
@@ -2682,6 +3240,28 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && heroPickerOpen) {
     e.preventDefault();
     toggleHeroPicker(false);
+    return;
+  }
+  if (screenMode === 'cutscene') {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      csPlayBtn.click();
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      stepCutsceneShot(-1);
+    } else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      stepCutsceneShot(1);
+    } else if (e.code === 'KeyR') {
+      e.preventDefault();
+      csRestartBtn.click();
+    } else if (e.code === 'KeyM') {
+      e.preventDefault();
+      csMuteBtn.click();
+    } else if (e.code === 'Escape') {
+      e.preventDefault();
+      exitCutsceneMode();
+    }
     return;
   }
   if (screenMode === 'select' && e.code === 'Enter') {
@@ -3518,6 +4098,38 @@ function frame(now: number): void {
   // Re-render any edited portraits BEFORE drawing the live scene (zero viewport flicker!)
   flushDirtyPortraits();
 
+  if (screenMode === 'cutscene') {
+    const sc = world.blueprints.scenes.get(selectedScene.id);
+    if (sc && cutscenePlaying && !cutsceneScrubbing) {
+      const prev = cutsceneTime;
+      const includeStart = cutscenePrevTime < 0;
+      cutsceneTime += dt;
+      if (cutsceneTime >= sc.duration) {
+        if (cutsceneLoop) {
+          cutsceneTime = 0;
+          cutscenePrevTime = -1;
+          audio.syncTrack(0, true);
+        } else {
+          cutsceneTime = sc.duration;
+          cutscenePlaying = false;
+          audio.syncTrack(cutsceneTime, false);
+        }
+      } else {
+        if (!audio.hasActiveTrack()) {
+          const cues = collectAudioCuesInRange(sc, prev, cutsceneTime, includeStart);
+          for (const c of cues) {
+            const snd = world.blueprints.sounds.get(c.soundId);
+            if (snd) audio.play(snd, c.pitch, c.gain);
+          }
+        }
+        audio.syncTrack(cutsceneTime, true);
+        cutscenePrevTime = cutsceneTime;
+      }
+      renderCurrentCutsceneFrame();
+    }
+    return;
+  }
+
   if (screenMode === 'select') {
     handleSelectMenuEvents(gpPoll.menuEvents);
     // Clear combat latches while browsing the roster so pressing A doesn't auto-jump on fight frame 1
@@ -3595,6 +4207,15 @@ function frame(now: number): void {
       if (p2PadSlot !== null && p2Ent && Math.hypot(ev.x - p2Ent.x, ev.z - p2Ent.z) < 3.4) {
         gamepads.rumble(p2PadSlot, strong, weak, dur);
       }
+    } else if (ev.kind === 'scene-control') {
+      if (ev.action === 'play' && ev.sceneId) {
+        const preset = findScenePreset(ev.sceneId) ?? selectedScene;
+        enterCutsceneMode(preset, { startTime: ev.startTime, autoplay: true });
+        return;
+      } else if (ev.action === 'stop') {
+        exitCutsceneMode();
+        return;
+      }
     } else if (ev.kind === 'shake' && ev.intensity >= 0.45) {
       const s = Math.min(0.65, ev.intensity * 0.6);
       if (p1PadSlot !== null) gamepads.rumble(p1PadSlot, s, s * 0.8, 120);
@@ -3645,7 +4266,20 @@ async function boot(): Promise<void> {
   }
   updateGamepadBadges();
 
-  if (startInFight) {
+  if (paramScene) {
+    const startSec =
+      paramSceneTime !== null && Number.isFinite(Number(paramSceneTime))
+        ? Math.max(0, Number(paramSceneTime))
+        : 0;
+    enterCutsceneMode(selectedScene, {
+      startTime: startSec,
+      autoplay: paramAutoplay,
+      returnTo: 'explore',
+    });
+    if (paramEdit === 'scene' || paramEdit === 'repl') {
+      openEditor(paramEdit);
+    }
+  } else if (startInFight) {
     startMatch();
     if (paramEdit === 'p1' || paramEdit === 'p2' || paramEdit === 'world' || paramEdit === 'repl') {
       openEditor(paramEdit);
@@ -3679,6 +4313,7 @@ async function boot(): Promise<void> {
   }
 
   exposeWindowGlobals();
+  exposeCutsceneApi();
   (window as unknown as { __SCL_READY__?: boolean }).__SCL_READY__ = true;
 
   lastNow = performance.now();

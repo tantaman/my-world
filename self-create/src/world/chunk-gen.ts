@@ -150,10 +150,10 @@ const FLOWER_MATS = [
 ];
 
 const BIOME_ROSTER_POOL: Readonly<Record<BiomeId, readonly string[]>> = {
-  fields: ['being/dozer-bull', 'being/toaster-knight', 'being/cactus-punk', 'being/shutter-bug', 'being/gumball-mech'],
-  forest: ['being/clockwork-owl', 'being/bramble-brute', 'being/boombox-ape', 'being/volt-beetle', 'being/sprocket-frog'],
-  meadow: ['being/sprocket-frog', 'being/bubblegum-slime', 'being/arcade-cab', 'being/pengu-tank', 'being/toaster-knight'],
-  swamp: ['being/anvil-crab', 'being/tesla-cyclops', 'being/magma-kettle', 'being/the-unmaker', 'being/volt-beetle'],
+  fields: ['being/dozer-bull', 'being/toaster-knight', 'being/cactus-punk', 'being/shutter-bug', 'being/gumball-mech', 'being/clover-horse', 'being/aero-ace'],
+  forest: ['being/clockwork-owl', 'being/bramble-brute', 'being/boombox-ape', 'being/volt-beetle', 'being/sprocket-frog', 'being/christmas-tree'],
+  meadow: ['being/sprocket-frog', 'being/bubblegum-slime', 'being/arcade-cab', 'being/pengu-tank', 'being/toaster-knight', 'being/clover-horse', 'being/aero-ace', 'being/christmas-tree'],
+  swamp: ['being/anvil-crab', 'being/tesla-cyclops', 'being/magma-kettle', 'being/the-unmaker', 'being/volt-beetle', 'being/poop-monster'],
 };
 
 const DEG = Math.PI / 180;

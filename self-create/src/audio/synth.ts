@@ -6,6 +6,9 @@ import type { CompiledSound } from '../ir/being-ir.ts';
 export class ProceduralAudio {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private trackEl: HTMLAudioElement | null = null;
+  private trackUrl: string | null = null;
+  private trackLoaded = false;
   muted = false;
 
   unlock(): void {
@@ -88,5 +91,72 @@ export class ProceduralAudio {
 
       gainNode.connect(ctx.destination);
     }
+  }
+
+  /** Loads an optional mastered soundtrack URL (e.g. from `defscene :audio-track`) for synced cutscene playback. */
+  loadTrack(url: string | null): void {
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    if (this.trackUrl === url) return;
+    this.stopTrack();
+    this.trackUrl = url;
+    this.trackLoaded = false;
+    if (!url) return;
+    const el = new Audio(url);
+    el.preload = 'auto';
+    el.volume = this.muted ? 0 : 0.92;
+    el.addEventListener('canplay', () => {
+      if (this.trackEl === el) this.trackLoaded = true;
+    });
+    el.addEventListener('error', () => {
+      if (this.trackEl === el) this.trackLoaded = false;
+    });
+    this.trackEl = el;
+  }
+
+  /** Returns true when an external mastered audio track is loaded and actively handling cutscene sound. */
+  hasActiveTrack(): boolean {
+    return this.trackEl !== null && this.trackLoaded;
+  }
+
+  /** Synchronizes the cutscene soundtrack element to `(timeSec, playing)` with drift correction. */
+  syncTrack(timeSec: number, playing: boolean): void {
+    const el = this.trackEl;
+    if (!el) return;
+    el.muted = this.muted;
+    el.volume = this.muted ? 0 : 0.92;
+    if (playing && !this.muted) {
+      const drift = Math.abs(el.currentTime - timeSec);
+      if (drift > 0.14 && Number.isFinite(timeSec)) {
+        try {
+          el.currentTime = Math.max(0, timeSec);
+        } catch {
+          // Ignore seek before metadata is loaded
+        }
+      }
+      if (el.paused) {
+        void el.play().catch(() => {
+          // Autoplay gesture not unlocked yet; procedural fallback / next user interaction unlocks
+        });
+      }
+    } else {
+      if (!el.paused) el.pause();
+      if (Math.abs(el.currentTime - timeSec) > 0.08 && Number.isFinite(timeSec)) {
+        try {
+          el.currentTime = Math.max(0, timeSec);
+        } catch {
+          // Ignore seek before metadata is loaded
+        }
+      }
+    }
+  }
+
+  stopTrack(): void {
+    if (this.trackEl) {
+      this.trackEl.pause();
+      this.trackEl.src = '';
+      this.trackEl = null;
+    }
+    this.trackUrl = null;
+    this.trackLoaded = false;
   }
 }

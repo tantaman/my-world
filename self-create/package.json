@@ -9,7 +9,9 @@
     "build": "vite build",
     "preview": "vite preview --port 4175",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "pnpm run typecheck && node --test \"test/*.test.ts\" \"test/*.test.js\""
+    "test": "pnpm run typecheck && node --test \"test/*.test.ts\" \"test/*.test.js\"",
+    "render:tick:stills": "pnpm run build && node tools/render-cutscene.mjs --scene tick --stills out/stills --width 1280 --height 720",
+    "render:tick": "pnpm run build && node tools/render-cutscene.mjs --scene tick --mp4 out/rindle_tick_3d_1080p.mp4"
   },
   "dependencies": {
     "three": "^0.187.0"

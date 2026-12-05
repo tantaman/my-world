@@ -21,13 +21,16 @@ import {
   Vector3,
   WebGPURenderer,
 } from 'three/webgpu';
-import type { CompiledBeing, CompiledProjectile, CompiledRigPart, CompiledWorld } from '../ir/index.ts';
-import { meshSdfParts } from '../sim/index.ts';
-import type { Entity, GameWorld, ProjectileEntity, WorldEvent } from '../sim/index.ts';
+import type { CompiledBeing, CompiledProjectile, CompiledRigPart, CompiledScene, CompiledWorld } from '../ir/index.ts';
+import { evaluateCutscene, meshSdfParts } from '../sim/index.ts';
+import type { Entity, EvaluatedSceneFrame, GameWorld, ProjectileEntity, WorldEvent } from '../sim/index.ts';
 import { buildMeshedGeometry, createCelMaterialRig } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
 import { buildWorldVisual } from './world-builder.ts';
 import type { BuiltWorldVisual } from './world-builder.ts';
+import { CutsceneStage } from './cutscene-stage.ts';
+import { CutsceneOverlay } from './cutscene-overlay.ts';
+import type { ProjectedPing } from './cutscene-overlay.ts';
 import { buildChunkVisual, createOpenWorldSharedMaterials } from './terrain-mesh.ts';
 import type { BuiltChunkVisual } from './terrain-mesh.ts';
 import { sampleSkyColor } from '../world/index.ts';
@@ -124,6 +127,10 @@ export class ArenaRenderer {
   private readonly owMats = createOpenWorldSharedMaterials();
   private readonly currentSkyCol = new Color(0xe6f3fc);
   private readonly targetSkyCol = new Color(0xe6f3fc);
+  private readonly cutsceneStage: CutsceneStage;
+  private cutsceneActive = false;
+  private prevTailCanvas: HTMLCanvasElement | null = null;
+  private prevTailKey = '';
 
   private readonly telegraphs: TelegraphVisual[] = [];
   private readonly shockwaves: ShockwaveVisual[] = [];
@@ -176,6 +183,8 @@ export class ArenaRenderer {
     this.camera = new PerspectiveCamera(40, 1, 0.1, 160);
     this.rig = createCelMaterialRig();
     this.rig.outlineWidth.value = 0.032;
+    this.cutsceneStage = new CutsceneStage(this.rig, (bp) => this.getOrBuildBeingCache(bp));
+    this.scene.add(this.cutsceneStage.root);
 
     this.buildArenaStage(opts.arenaRadius ?? 15.0);
   }
@@ -614,6 +623,10 @@ export class ArenaRenderer {
   /** Syncs Three.js scene with GameWorld state, updates VFX, renders frame, and returns screen-space overlays. */
   syncAndRender(world: GameWorld, events: readonly WorldEvent[], dt: number): ScreenOverlayItem[] {
     if (!this.initialized) return [];
+
+    if (this.cutsceneActive) {
+      this.exitCutsceneVisuals();
+    }
 
     // 0. Sync cel-shaded 3D diorama world blueprint (rebuilds only on live world edits!)
     this.syncWorldVisual(world.activeWorld, world.openWorldMode);
@@ -1074,7 +1087,202 @@ export class ArenaRenderer {
     return out.toDataURL('image/png');
   }
 
+  /** Restores default gameplay lighting, camera FOV, and entity visibility after leaving cutscene mode. */
+  exitCutsceneVisuals(): void {
+    this.cutsceneActive = false;
+    this.cutsceneStage.hide();
+    this.cutsceneStage.resetAtmosphere(this.activeWorldVisual?.signMaterials ?? []);
+    if (this.activeWorldVisual) {
+      this.activeWorldVisual.shadowMaterial.opacity = this.activeWorldVisual.defaultShadowOpacity;
+    }
+    for (const vis of this.entityVisuals.values()) vis.root.visible = true;
+    for (const g of this.projVisuals.values()) g.visible = true;
+    this.camera.fov = 40;
+    this.camera.rotation.order = 'XYZ';
+    this.camera.up.set(0, 1, 0);
+    this.camera.updateProjectionMatrix();
+    this.prevTailKey = '';
+  }
+
+  /** Clears the cached crossfade tail snapshot (call when a cutscene script is hot-reloaded or resized). */
+  invalidateCutsceneCache(): void {
+    this.prevTailKey = '';
+  }
+
+  private renderSingleCutscenePass(
+    world: GameWorld,
+    scene: CompiledScene,
+    frame: EvaluatedSceneFrame,
+    pixelW: number,
+    pixelH: number,
+  ): ProjectedPing[] {
+    const cam = frame.camera;
+    const atm = frame.atmosphere;
+
+    const aspect = pixelW / Math.max(1, pixelH);
+    if (this.camera.fov !== cam.fov || Math.abs(this.camera.aspect - aspect) > 1e-4) {
+      this.camera.fov = cam.fov;
+      this.camera.aspect = aspect;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const pos = new Vector3(cam.pos[0] + cam.shakeX, cam.pos[1] + cam.shakeY, cam.pos[2]);
+    const look = new Vector3(cam.look[0] + cam.shakeX * 0.35, cam.look[1] + cam.shakeY * 0.35, cam.look[2]);
+    const fwd = new Vector3().subVectors(look, pos).normalize();
+    // Handle near-vertical upward sky shots cleanly without gimbal collapse
+    const baseUp = Math.abs(fwd.y) > 0.96 ? new Vector3(0, 0, -1) : new Vector3(0, 1, 0);
+    if (Math.abs(cam.rollDeg) > 0.001) {
+      baseUp.applyAxisAngle(fwd, (cam.rollDeg * Math.PI) / 180);
+    }
+    this.camera.up.copy(baseUp);
+    this.camera.position.copy(pos);
+    this.camera.lookAt(look);
+    this.camera.updateMatrixWorld(true);
+
+    // Sync world visual and dynamic atmosphere / cel lighting
+    const targetWorld = scene.worldId ? world.blueprints.worlds.get(scene.worldId) ?? world.activeWorld : world.activeWorld;
+    this.syncWorldVisual(targetWorld, false);
+    if (this.activeWorldVisual) {
+      this.activeWorldVisual.shadowMaterial.opacity = atm.shadowOpacity;
+    }
+    this.cutsceneStage.applyAtmosphere(atm, pos, this.activeWorldVisual?.signMaterials ?? []);
+
+    if (this.keyLight) {
+      const kd = new Vector3(atm.keyDir[0], atm.keyDir[1], atm.keyDir[2]).normalize();
+      this.keyLight.target.position.set(look.x, Math.max(0, look.y - 1), look.z);
+      this.keyLight.position.set(look.x + kd.x * 32, look.y + Math.max(8, kd.y * 36), look.z + kd.z * 32);
+      this.keyLight.target.updateMatrixWorld();
+    }
+
+    const skyCol = new Color().setRGB(atm.skyTop[0], atm.skyTop[1], atm.skyTop[2], SRGBColorSpace);
+    this.scene.background = skyCol;
+
+    this.cutsceneStage.syncFrame(scene, frame, world.blueprints.beings);
+
+    const dist = cam.outlineDist ?? Math.max(2.0, pos.distanceTo(look));
+    this.rig.outlineWidth.value = Math.max(0.011, Math.min(0.045, dist * 0.0028));
+    const wScale = this.activeWorldVisual?.outlineScale ?? 0.60;
+    this.rig.worldOutlineWidth.value = Math.max(0.008, Math.min(0.052, (dist * 0.0019 * wScale) / 0.60));
+
+    this.renderer.render(this.scene, this.camera);
+
+    // Project 3D world-space ping targets to exact overlay pixel coords
+    const pings: ProjectedPing[] = [];
+    const proj = new Vector3();
+    for (const p of frame.pings) {
+      let cx: number | null = null;
+      let cy: number | null = null;
+      let worldPt: Vector3 | null = null;
+      if (p.targetProp) {
+        worldPt = this.cutsceneStage.getPropWorldPoint(p.targetProp, p.offset);
+      } else if (p.targetPos) {
+        worldPt = new Vector3(p.targetPos[0] + p.offset[0], p.targetPos[1] + p.offset[1], p.targetPos[2] + p.offset[2]);
+      }
+      if (worldPt) {
+        proj.copy(worldPt).project(this.camera);
+        if (proj.z <= 1) {
+          cx = (proj.x * 0.5 + 0.5) * pixelW;
+          cy = (-proj.y * 0.5 + 0.5) * pixelH;
+        }
+      }
+      if ((cx === null || cy === null) && p.screenFallback) {
+        cx = p.screenFallback[0] * pixelW;
+        cy = p.screenFallback[1] * pixelH;
+      }
+      if (cx !== null && cy !== null) {
+        pings.push({
+          cx,
+          cy,
+          progress: p.progress,
+          r0: p.r0,
+          r1: p.r1,
+          width: p.width,
+          color: p.color,
+          alpha: p.alpha,
+          double: p.double,
+        });
+      }
+    }
+    return pings;
+  }
+
+  /**
+   * Renders a deterministic cutscene frame (3D cel-shaded world + SDF actors + dynamic props +
+   * automatic crossfade tail snapshots + 2D compositor overlay).
+   */
+  renderCutsceneFrame(
+    world: GameWorld,
+    scene: CompiledScene,
+    frame: EvaluatedSceneFrame,
+    overlay: CutsceneOverlay,
+    opts: { showCaptions?: boolean } = {},
+  ): void {
+    if (!this.initialized) return;
+    this.cutsceneActive = true;
+
+    // Hide live gameplay entities/projectiles/open-world chunks during scripted sequence
+    this.openWorldGroup.visible = false;
+    for (const vis of this.entityVisuals.values()) vis.root.visible = false;
+    for (const g of this.projVisuals.values()) g.visible = false;
+    if (this.fallbackStageGroup) this.fallbackStageGroup.visible = false;
+
+    const src = this.renderer.domElement;
+    const pw = Math.max(1, src.width);
+    const ph = Math.max(1, src.height);
+    overlay.resize(pw, ph);
+
+    // Deterministic crossfade tail capture whenever blending from previous shot
+    let prevTail: HTMLCanvasElement | null = null;
+    if (frame.xfadeAlpha < 0.999 && frame.prevShot) {
+      const key = `${scene.id}:${frame.prevShot.id}:${pw}x${ph}`;
+      if (!this.prevTailCanvas) {
+        this.prevTailCanvas = document.createElement('canvas');
+      }
+      if (this.prevTailKey !== key) {
+        this.prevTailCanvas.width = pw;
+        this.prevTailCanvas.height = ph;
+        const tCtx = this.prevTailCanvas.getContext('2d')!;
+        const tailFrame = evaluateCutscene(scene, Math.max(frame.prevShot.from, frame.prevShot.to - 0.002));
+        const tailPings = tailFrame.endCard ? [] : this.renderSingleCutscenePass(world, scene, tailFrame, pw, ph);
+        tCtx.clearRect(0, 0, pw, ph);
+        if (!tailFrame.endCard) {
+          tCtx.drawImage(src, 0, 0, pw, ph);
+        }
+        overlay.render(tailFrame, tailPings, {
+          showCaptions: false,
+          skipGlobalFade: true,
+          targetCtx: tCtx,
+          width: pw,
+          height: ph,
+        });
+        this.prevTailKey = key;
+      }
+      prevTail = this.prevTailCanvas;
+    }
+
+    const pings = frame.endCard ? [] : this.renderSingleCutscenePass(world, scene, frame, pw, ph);
+    overlay.render(frame, pings, {
+      showCaptions: opts.showCaptions !== false,
+      prevTail,
+    });
+  }
+
+  /** Composites the active WebGPU canvas + 2D cutscene overlay into a single 2D canvas for export. */
+  compositeCutsceneToCanvas(overlay: CutsceneOverlay, dst: HTMLCanvasElement): void {
+    const src = this.renderer.domElement;
+    const pw = Math.max(1, src.width);
+    const ph = Math.max(1, src.height);
+    if (dst.width !== pw || dst.height !== ph) {
+      dst.width = pw;
+      dst.height = ph;
+    }
+    const ctx = dst.getContext('2d')!;
+    ctx.drawImage(src, 0, 0, pw, ph);
+    ctx.drawImage(overlay.canvas, 0, 0, pw, ph);
+  }
+
   dispose(): void {
+    this.cutsceneStage.dispose();
     if (this.activeWorldVisual) {
       this.activeWorldVisual.dispose();
       this.activeWorldVisual = null;

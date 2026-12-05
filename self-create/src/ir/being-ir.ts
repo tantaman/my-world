@@ -15,6 +15,7 @@ import type { MapVal, Val } from '../lang/index.ts';
 import { compileFormParts } from './sdf-compiler.ts';
 import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
 import type { CompiledWorld } from './world-dsl.ts';
+import type { CompiledScene } from './scene-dsl.ts';
 
 export type RigRole =
   | 'torso'
@@ -28,6 +29,7 @@ export type RigRole =
   | 'wing'
   | 'wheel'
   | 'tread'
+  | 'propeller'
   | 'antenna'
   | 'ear'
   | 'tail'
@@ -37,7 +39,7 @@ export type RigRole =
 
 const VALID_ROLES: ReadonlySet<string> = new Set<RigRole>([
   'torso', 'pelvis', 'head', 'eye', 'arm-left', 'arm-right', 'arm', 'leg',
-  'wing', 'wheel', 'tread', 'antenna', 'ear', 'tail', 'grate', 'jaw', 'prop',
+  'wing', 'wheel', 'tread', 'propeller', 'antenna', 'ear', 'tail', 'grate', 'jaw', 'prop',
 ]);
 
 export type ActionVerb =
@@ -249,6 +251,7 @@ export interface BlueprintSnapshot {
   readonly projectiles: Map<string, CompiledProjectile>;
   readonly sounds: Map<string, CompiledSound>;
   readonly worlds: Map<string, CompiledWorld>;
+  readonly scenes: Map<string, CompiledScene>;
 }
 
 export class BlueprintStore {
@@ -257,6 +260,7 @@ export class BlueprintStore {
   projectiles = new Map<string, CompiledProjectile>();
   sounds = new Map<string, CompiledSound>();
   worlds = new Map<string, CompiledWorld>();
+  scenes = new Map<string, CompiledScene>();
 
   snapshot(): BlueprintSnapshot {
     return {
@@ -265,6 +269,7 @@ export class BlueprintStore {
       projectiles: new Map(this.projectiles),
       sounds: new Map(this.sounds),
       worlds: new Map(this.worlds),
+      scenes: new Map(this.scenes),
     };
   }
 
@@ -274,6 +279,7 @@ export class BlueprintStore {
     this.projectiles = snap.projectiles;
     this.sounds = snap.sounds;
     this.worlds = snap.worlds;
+    this.scenes = snap.scenes;
   }
 }
 

@@ -29,6 +29,7 @@ import {
   compileWorldNodes,
   installBeingDsl,
   installFormDsl,
+  installSceneDsl,
   installWorldDsl,
 } from '../ir/index.ts';
 import type {
@@ -199,8 +200,14 @@ export type WorldEvent =
     }
   | {
       readonly kind: 'blueprint-updated';
-      readonly blueprintKind: 'being' | 'ability' | 'projectile' | 'sound' | 'world';
+      readonly blueprintKind: 'being' | 'ability' | 'projectile' | 'sound' | 'world' | 'scene';
       readonly id: string;
+    }
+  | {
+      readonly kind: 'scene-control';
+      readonly action: 'play' | 'stop';
+      readonly sceneId: string | null;
+      readonly startTime: number;
     };
 
 function wrapAngle(a: number): number {
@@ -273,6 +280,12 @@ export class GameWorld {
           this.activeWorld = compiled;
         }
         this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'world', id: compiled.id });
+      },
+    });
+    installSceneDsl(this.runtime, {
+      registerScene: (compiled) => {
+        this.blueprints.scenes.set(compiled.id, compiled);
+        this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'scene', id: compiled.id });
       },
     });
     this.installWorldBuiltins();
@@ -2012,6 +2025,7 @@ export class GameWorld {
         [makeKey('projectiles'), toKeys(this.blueprints.projectiles)],
         [makeKey('sounds'), toKeys(this.blueprints.sounds)],
         [makeKey('worlds'), toKeys(this.blueprints.worlds)],
+        [makeKey('scenes'), toKeys(this.blueprints.scenes)],
       ]);
     });
 
@@ -2133,6 +2147,36 @@ export class GameWorld {
       this.blueprints.worlds.set(next.id, next);
       this.pendingEvents.push({ kind: 'blueprint-updated', blueprintKind: 'world', id: next.id });
       return makeInt(added.blocks.length);
+    });
+
+    reg('play-scene', '(world/play-scene :scene/id) or (world/play-scene :scene/id t) — Starts a registered cutscene.', (args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/play-scene', span);
+      if (args.length < 1 || args.length > 2 || args[0].tag !== 'key') {
+        throw new SclError({ code: 'err/type', message: 'world/play-scene expects (:scene/id [start-sec])', span });
+      }
+      const id = fullName(args[0]);
+      if (!this.blueprints.scenes.has(id)) {
+        throw new SclError({ code: 'err/domain', message: `Unknown cutscene blueprint :${id}`, span });
+      }
+      const startTime = args.length === 2 ? Math.max(0, asNum(args[1], 'world/play-scene start-sec', span)) : 0;
+      this.pendingEvents.push({ kind: 'scene-control', action: 'play', sceneId: id, startTime });
+      return args[0];
+    });
+
+    reg('stop-scene', '(world/stop-scene) — Stops the active cutscene and returns to gameplay.', (_args, ctx, span) => {
+      ctx.requireCapability('spawn', 'world/stop-scene', span);
+      this.pendingEvents.push({ kind: 'scene-control', action: 'stop', sceneId: null, startTime: 0 });
+      return NIL;
+    });
+
+    reg('scenes', '(world/scenes) — Lists registered cutscene keywords.', (_args, ctx, span) => {
+      ctx.requireCapability('read', 'world/scenes', span);
+      return makeVec(
+        [...this.blueprints.scenes.keys()].sort().map((k) => {
+          const [ns, name] = k.includes('/') ? k.split('/') : [null, k];
+          return makeKey(name as string, ns as string | null);
+        }),
+      );
     });
 
     void this.rng;
