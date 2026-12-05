@@ -121,8 +121,8 @@ test('evaluateCutscene is strictly deterministic across random seeks and verifie
   const popped = evaluateCutscene(scene, 60.0);
   assert.ok(popped.actors.find((a) => a.id === 'tick')!.hideJoints.includes('timer'));
 
-  // Shot 17 live card ping at +1.15s (= 62.25s)
-  const cardPing = evaluateCutscene(scene, 62.45);
+  // Shot 17 live card ping at +1.15s (= 62.65s)
+  const cardPing = evaluateCutscene(scene, 62.85);
   assert.equal(cardPing.pings.length, 1);
   assert.equal(cardPing.pings[0].targetProp, 'card-macro');
 
@@ -305,13 +305,13 @@ test('defscene validates unknown actors/props/easings transactionally and expose
 
 test('every balloon has been recorded, and its line fits while it is up', async () => {
   const { loadScene } = await import('../tools/tick-scene-load.mjs');
-  const { MAX_TEMPO, clipOf, roomFor } = await import('../tools/tick-voices.mjs');
+  const { clipOf, moodOf, roomFor } = await import('../tools/tick-voices.mjs');
   const scene = loadScene();
   const lines = JSON.parse(readFileSync(new URL('../voice/lines.json', import.meta.url), 'utf8'));
   for (const b of scene.bubbles) {
     const clip = clipOf(b);
     const line = lines[basename(clip)];
     assert.ok(line && existsSync(clip), `"${b.text}" has no recording: pnpm voice:tick`);
-    assert.ok(line.seconds / MAX_TEMPO <= roomFor(b, scene.bubbles) + 0.01, `"${b.text}" takes ${line.seconds}s to say: give it longer`);
+    assert.ok(line.seconds / moodOf(b).pace[1] <= roomFor(b, scene.bubbles) + 0.01, `"${b.text}" takes ${line.seconds}s to say: give it longer`);
   }
 });

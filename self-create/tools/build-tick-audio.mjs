@@ -16,16 +16,18 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { SELF_DIR, loadScene } from './tick-scene-load.mjs';
 import { FFMPEG, SR, perform, tighten } from './tick-voice-audio.mjs';
-import { CAST, MAX_TEMPO, clipOf, roomFor, speakerOf } from './tick-voices.mjs';
+import { STRESS_BEND, clipOf, moodOf, roomFor, speakerOf, voiceOf } from './tick-voices.mjs';
 
 const { evaluateCutscene, footfalls, heartbeatTimes } = await import(join(SELF_DIR, 'src/sim/index.ts'));
 
 const PEAK = 0.82; // leaves room for the AAC encoder's overshoot
 const DRIVE = 1.5; // into the soft limiter, after peak-normalising
 const VOICE_RMS = 0.115; // of a spoken line, against the music and effects peaking at 1
-const KIND_LEVEL = { say: 1, shout: 1.22, think: 0.86 };
-const RINDLE_LEVEL = 1.3; // over its own choir
 const DUCK = 0.58; // how much of the music and effects goes while someone speaks
+const OASIS_DUCK = 0.74; // and while Rindle does: the world hushes round her
+const OASIS_LEAD = 0.35; // s the hush comes before her
+const OASIS_TRAIL = 0.5; // s it lingers after
+const OASIS_EASE = 0.22; // s to fall quiet and to come back
 const DUCK_IN = 0.03; // s
 const DUCK_OUT = 0.28; // s
 
@@ -378,7 +380,9 @@ const PITCH = { tick: 1, frog: 0.72, kettle: 0.6 };
 for (const b of scene.bubbles) {
   const pitch = PITCH[b.who] ?? 1.3;
   const pan = clamp((b.at[0] - 0.5) * 1.2, -0.7, 0.7);
-  if (b.kind === 'think') {
+  // Rindle arrives on a soft chime instead.
+  if (b.accent) put(bell(1318.5, 1.4), b.from - 0.06, { gain: 0.07, pan, send: 0.2, far: 0.5 });
+  else if (b.kind === 'think') {
     for (const [k, at] of [[0.8, 0], [1.0, 0.07], [1.25, 0.14]]) put(popUp(pitch * k), b.from + at, { gain: 0.07, pan, send: 0.3 });
   } else {
     put(popUp(pitch), b.from, { gain: b.kind === 'shout' ? 0.16 : 0.11, pan });
@@ -390,6 +394,7 @@ for (const b of scene.bubbles) {
 
 /** Speech goes on a bus of its own, over everything, and the rest makes way for it. */
 const speech = stereo();
+const hush = new Float32Array(N); // 1 where Rindle has the floor
 const unrecorded = [];
 let hurried = 0;
 for (const b of scene.bubbles) {
@@ -399,10 +404,13 @@ for (const b of scene.bubbles) {
     continue;
   }
   const who = speakerOf(b);
-  const take = tighten(file);
-  const tempo = clamp(take.length / SR / roomFor(b, scene.bubbles), 1, MAX_TEMPO);
+  const m = moodOf(b);
+  const take = tighten(file, m.pause);
+  const tempo = clamp(take.length / SR / roomFor(b, scene.bubbles), m.pace[0], m.pace[1]);
   if (tempo > 1.15) hurried++;
-  const said = filter(perform(take, CAST[who].pitch, tempo), 'high', 90);
+  // Tick's voice climbs as the day wears on him.
+  const strain = who === 'tick' && m.stressed ? STRESS_BEND * evaluateCutscene(scene, b.from + 0.05).hud.stress : 0;
+  const said = filter(perform(take, voiceOf(b).pitch + m.bend + strain, tempo, m.fx), 'high', 90);
   let sum = 0;
   let count = 0;
   for (const v of said) {
@@ -410,24 +418,26 @@ for (const b of scene.bubbles) {
     sum += v * v;
     count++;
   }
-  const level = (VOICE_RMS * KIND_LEVEL[b.kind] * (who === 'rindle' ? RINDLE_LEVEL : 1)) / Math.sqrt(sum / Math.max(1, count));
-  const pan = clamp((b.at[0] - 0.5) * 0.7, -0.35, 0.35);
+  const level = (VOICE_RMS * m.level) / Math.sqrt(sum / Math.max(1, count));
+  // Racing thoughts come at him from all sides; Rindle holds the middle.
+  const spread = b.mood === 'racing' ? 1.8 : m.fx === 'oasis' ? 0.2 : 0.7;
+  const pan = clamp((b.at[0] - 0.5) * spread, -0.65, 0.65);
   const angle = ((pan + 1) * Math.PI) / 4;
   const gains = [Math.cos(angle) * Math.SQRT2 * level, Math.sin(angle) * Math.SQRT2 * level];
-  // A thought echoes in the head; Rindle speaks from somewhere larger.
-  const echoes = b.kind === 'think' ? [[0, 1], [0.095, 0.3], [0.19, 0.12]] : [[0, 1]];
-  const near = b.kind === 'think' ? 0.22 : 0.06;
-  const far = who === 'rindle' ? 0.3 : 0;
-  for (const [late, g] of echoes) {
+  for (const [late, g] of [[0, 1], ...m.echo]) {
     const i0 = Math.round((b.from + late) * SR);
     for (let i = 0; i < said.length && i0 + i < N; i++) {
       for (let ch = 0; ch < 2; ch++) {
         const v = said[i] * gains[ch] * g;
         speech[ch][i0 + i] += v;
-        room[ch][i0 + i] += v * near;
-        hall[ch][i0 + i] += v * far;
+        room[ch][i0 + i] += v * m.room;
+        hall[ch][i0 + i] += v * m.far;
       }
     }
+  }
+  if (m.fx === 'oasis') {
+    const from = Math.max(0, Math.round((b.from - OASIS_LEAD) * SR));
+    hush.fill(1, from, Math.min(N, Math.round((b.from + said.length / SR + OASIS_TRAIL) * SR)));
   }
 }
 if (unrecorded.length) console.warn(`no recording for: ${unrecorded.join(' | ')}\n  (pnpm voice:tick)`);
@@ -626,12 +636,17 @@ const rise = 1 - Math.exp(-1 / (DUCK_IN * SR));
 const fall = 1 - Math.exp(-1 / (DUCK_OUT * SR));
 let talking = 0;
 let heard = 0; // the speech's own envelope
+let calm = 0;
+const ease = 1 - Math.exp(-1 / (OASIS_EASE * SR));
 for (let i = 0; i < N; i++) {
   const j = Math.min(N - 1, i + ahead);
   heard = Math.max(Math.abs(speech[0][j]) + Math.abs(speech[1][j]), heard * 0.9995);
   const want = clamp(heard / (VOICE_RMS * 2), 0, 1);
   talking += (want - talking) * (want > talking ? rise : fall);
-  for (let ch = 0; ch < 2; ch++) out[ch][i] = (out[ch][i] / peak) * (1 - DUCK * talking) + speech[ch][i];
+  calm += (hush[i] - calm) * ease;
+  // Under Rindle the hush holds between her words too.
+  const dip = (DUCK + (OASIS_DUCK - DUCK) * calm) * Math.max(talking, calm * 0.85);
+  for (let ch = 0; ch < 2; ch++) out[ch][i] = (out[ch][i] / peak) * (1 - dip) + speech[ch][i];
 }
 const fadeIn = 0.05 * SR;
 const fadeOut = 0.9 * SR;
