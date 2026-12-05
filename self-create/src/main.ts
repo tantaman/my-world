@@ -2585,7 +2585,7 @@ function leaveCutsceneMode(): void {
   cutsceneOverlay.clear();
   cutsceneCanvasEl.hidden = true;
   cutsceneUiEl.hidden = true;
-  stageWrapEl.classList.remove('cutscene-mode');
+  stageWrapEl.classList.remove('cutscene-mode', 'cutscene-clean');
   if (editorTarget === 'scene') {
     editorTarget = 'p1';
   }
@@ -2625,6 +2625,7 @@ function enterCutsceneMode(
   overlayEl.innerHTML = '';
 
   stageWrapEl.classList.add('cutscene-mode');
+  stageWrapEl.classList.toggle('cutscene-clean', cutsceneClean);
   cutsceneCanvasEl.hidden = false;
   cutsceneUiEl.hidden = cutsceneClean;
 
@@ -2673,6 +2674,7 @@ function exposeCutsceneApi(): void {
       enter: (id?: string, opts?: { startTime?: number; autoplay?: boolean }) => void;
       exit: () => void;
       listScenes: () => string[];
+      listShots: () => { id: string; title: string; from: number; to: number }[];
       getState: () => {
         active: boolean;
         sceneId: string;
@@ -2721,6 +2723,8 @@ function exposeCutsceneApi(): void {
     },
     exit: () => exitCutsceneMode(),
     listScenes: () => SCENE_PRESETS.map((s) => s.id),
+    listShots: () =>
+      (world.blueprints.scenes.get(selectedScene.id)?.shots ?? []).map((s) => ({ id: s.id, title: s.title, from: s.from, to: s.to })),
     getState: () => {
       const sc = world.blueprints.scenes.get(selectedScene.id);
       const ev = sc ? evaluateCutscene(sc, cutsceneTime) : null;

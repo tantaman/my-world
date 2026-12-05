@@ -33,6 +33,23 @@ export const TICK_CAST_SCL = `
    :layers [{:osc :sine :freq [293.66 293.66] :curve :linear :env {:a 0.003 :d 0.20 :s 0.0} :gain 0.52}
             {:osc :triangle :freq [1174.6 880] :curve :exp :env {:a 0.001 :d 0.045 :s 0.0} :gain 0.18}]})
 
+(defsound :sound/tick-scribble
+  {:duration 0.42
+   :layers [{:osc :noise :filter {:type :bandpass :freq [3200 2100]} :env {:a 0.02 :d 0.36 :s 0.0} :gain 0.40}]})
+
+;; The buzz of an answer that has stopped being true.
+(defsound :sound/tick-stale
+  {:duration 0.34
+   :layers [{:osc :square :freq [196 174] :curve :linear :filter {:type :lowpass :freq [1500 700]}
+             :env {:a 0.004 :d 0.28 :s 0.0} :gain 0.40}
+            {:osc :saw :freq [208 186] :curve :linear :filter {:type :lowpass :freq [1100 600]}
+             :env {:a 0.004 :d 0.28 :s 0.0} :gain 0.26}]})
+
+(defsound :sound/tick-snap
+  {:duration 0.14
+   :layers [{:osc :noise :filter {:type :highpass :freq [1800 4200]} :env {:a 0.001 :d 0.07 :s 0.0} :gain 0.7}
+            {:osc :triangle :freq [880 110] :curve :exp :env {:a 0.001 :d 0.1 :s 0.0} :gain 0.5}]})
+
 (defsound :sound/tick-pin
   {:duration 0.11
    :layers [{:osc :sine :freq [520 1280] :curve :exp :env {:a 0.002 :d 0.08 :s 0.0} :gain 0.55}]})

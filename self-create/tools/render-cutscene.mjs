@@ -44,6 +44,8 @@ function parseArgs(argv) {
     height: 1080,
     fps: 24,
     stillsDir: null,
+    at: null,
+    sheetPath: null,
     mp4Path: null,
     audioPath: join(SELF_DIR, 'public', 'audio', 'tick-soundtrack.m4a'),
     captions: true,
@@ -59,6 +61,8 @@ function parseArgs(argv) {
     else if (a === '--height') opts.height = Number(argv[++i]);
     else if (a === '--fps') opts.fps = Number(argv[++i]);
     else if (a === '--stills') opts.stillsDir = resolve(argv[++i]);
+    else if (a === '--at') opts.at = argv[++i].split(',').map(Number);
+    else if (a === '--sheet') opts.sheetPath = resolve(argv[++i]);
     else if (a === '--mp4') opts.mp4Path = resolve(argv[++i]);
     else if (a === '--audio') opts.audioPath = resolve(argv[++i]);
     else if (a === '--no-audio') opts.audioPath = null;
@@ -91,23 +95,35 @@ function startStaticServer(rootDir) {
   });
 }
 
-// Representative keyframe timestamps for all 13 Tick shots (in seconds)
-const DEFAULT_STILL_SAMPLES = [
-  { name: 'shot_01_the_drag', t: 1.65 },
-  { name: 'shot_02_timer_ding', t: 4.35 },
-  { name: 'shot_03_orders_sprint', t: 9.25 },
-  { name: 'shot_04_stock_sprint_pre', t: 11.75 },
-  { name: 'shot_04_stock_sprint_post', t: 12.65 },
-  { name: 'shot_05_join_frenzy', t: 15.10 },
-  { name: 'shot_06_conflict_closeup', t: 18.00 },
-  { name: 'shot_07_curb_meltdown', t: 21.60 },
-  { name: 'shot_08_clouds_part', t: 26.80 },
-  { name: 'shot_09_rindle_descends', t: 30.25 },
-  { name: 'shot_10_timer_pops_off', t: 34.45 },
-  { name: 'shot_11_live_card_closeup', t: 38.45 },
-  { name: 'shot_12_calm_payoff', t: 43.85 },
-  { name: 'shot_13_end_card', t: 49.20 },
-];
+const STILL_AT = 0.62; // how far through its shot the default still is taken
+
+/** One still per shot, or one at each of `--at`'s times. */
+function stillSamples(shots, at) {
+  if (at) return at.map((t) => ({ name: `at_${t.toFixed(2).padStart(6, '0')}`, t }));
+  return shots.map((s) => ({
+    name: `shot_${s.id}_${s.title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+    t: s.from + (s.to - s.from) * STILL_AT,
+  }));
+}
+
+/** The stills tiled three across into one picture, for looking over a whole cut at once. */
+async function contactSheet(files, outPath) {
+  const cols = 3;
+  const rows = Math.ceil(files.length / cols);
+  const inputs = files.flatMap((f) => ['-i', f]);
+  const scaled = files.map((_, i) => `[${i}:v]scale=640:360,setsar=1[v${i}]`).join(';');
+  const layout = files.map((_, i) => `${(i % cols) * 640}_${Math.floor(i / cols) * 360}`).join('|');
+  const graph =
+    files.length === 1
+      ? scaled.replace('[v0]', '[out]')
+      : `${scaled};${files.map((_, i) => `[v${i}]`).join('')}xstack=inputs=${files.length}:layout=${layout}:fill=black[out]`;
+  const ff = spawn(FFMPEG, ['-y', ...inputs, '-filter_complex', graph, '-map', '[out]', '-frames:v', '1', '-q:v', '3', outPath], {
+    stdio: 'ignore',
+  });
+  const rc = await new Promise((r) => ff.on('close', r));
+  if (rc !== 0) throw new Error(`ffmpeg could not make the contact sheet (${rows} rows)`);
+  console.log(`sheet -> ${outPath}`);
+}
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
@@ -164,6 +180,7 @@ async function main() {
 
     const meta = await page.evaluate(() => ({
       state: window.__SCL_CUTSCENE__.getState(),
+      shots: window.__SCL_CUTSCENE__.listShots(),
       backend: window.__SCL_RENDERER__?.backendLabel?.() ?? 'unknown',
     }));
     console.log(
@@ -185,13 +202,17 @@ async function main() {
     if (opts.stillsDir) {
       mkdirSync(opts.stillsDir, { recursive: true });
       const t0 = Date.now();
-      for (const s of DEFAULT_STILL_SAMPLES) {
+      const samples = stillSamples(meta.shots, opts.at);
+      const written = [];
+      for (const s of samples) {
         const buf = await captureFrameBuffer(s.t, 'image/jpeg', 0.93);
         const out = join(opts.stillsDir, `${s.name}.jpg`);
         writeFileSync(out, buf);
+        written.push(out);
         console.log(`  still -> ${s.name}.jpg (t=${s.t.toFixed(2)}s, ${(buf.length / 1024).toFixed(0)} KB)`);
       }
-      console.log(`Captured ${DEFAULT_STILL_SAMPLES.length} stills in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      console.log(`Captured ${samples.length} stills in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+      if (opts.sheetPath) await contactSheet(written, opts.sheetPath);
     }
 
     if (opts.mp4Path) {
