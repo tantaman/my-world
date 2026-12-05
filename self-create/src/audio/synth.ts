@@ -8,6 +8,7 @@ export class ProceduralAudio {
   private noiseBuffer: AudioBuffer | null = null;
   private trackEl: HTMLAudioElement | null = null;
   private trackUrl: string | null = null;
+  private trackBlobUrl: string | null = null;
   private trackLoaded = false;
   muted = false;
 
@@ -111,6 +112,20 @@ export class ProceduralAudio {
       if (this.trackEl === el) this.trackLoaded = false;
     });
     this.trackEl = el;
+    // Then fetched whole and played from memory. A host that ignores range
+    // requests (Cloudflare's static assets do) leaves a streamed track unable to
+    // seek, so pausing or scrubbing would send it back to the start. It streams
+    // until then, so that a click made early still starts this element.
+    void fetch(url)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((blob) => {
+        if (!blob || this.trackEl !== el) return;
+        this.trackBlobUrl = URL.createObjectURL(blob);
+        el.src = this.trackBlobUrl;
+      })
+      .catch(() => {
+        // No copy in memory: it goes on streaming.
+      });
   }
 
   /** Returns true when an external mastered audio track is loaded and actively handling cutscene sound. */
@@ -155,6 +170,10 @@ export class ProceduralAudio {
       this.trackEl.pause();
       this.trackEl.src = '';
       this.trackEl = null;
+    }
+    if (this.trackBlobUrl) {
+      URL.revokeObjectURL(this.trackBlobUrl);
+      this.trackBlobUrl = null;
     }
     this.trackUrl = null;
     this.trackLoaded = false;

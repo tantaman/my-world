@@ -1370,13 +1370,53 @@
     }
     /* The caption canvas sits exactly over the 16:9 viewport: absolute in the
        flex-centred stage with auto insets, so it centres as the viewport does. */
-    #stage-wrap.cutscene-mode #cutscene-overlay {
+    #stage-wrap.cutscene-mode #cutscene-overlay,
+    #stage-wrap.cutscene-mode #cs-start-btn {
       inset: auto;
       width: var(--cs-film-width);
       height: auto;
       aspect-ratio: 16 / 9;
       max-width: 100%;
       max-height: 100%;
+    }
+    #cs-start-btn {
+      appearance: none;
+      position: absolute;
+      z-index: 17;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      padding: 0;
+      border: 0;
+      background: rgba(23, 20, 17, 0.42);
+      cursor: pointer;
+    }
+    #cs-start-btn[hidden] { display: none; }
+    .cs-start-icon {
+      display: grid;
+      place-items: center;
+      width: 96px;
+      height: 96px;
+      padding-left: 7px; /* the triangle looks centred a little right of centre */
+      box-sizing: border-box;
+      border-radius: 999px;
+      background: #ff4d00;
+      border: 3px solid #fcfaf5;
+      color: #fffaf5;
+      font-size: 36px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      transition: transform 0.12s ease;
+    }
+    #cs-start-btn:hover .cs-start-icon,
+    #cs-start-btn:focus-visible .cs-start-icon { transform: scale(1.08); }
+    .cs-start-label {
+      background: rgba(23, 20, 17, 0.88);
+      color: #f2eee7;
+      border-radius: 999px;
+      padding: 8px 16px;
+      font: 700 15px/1 ui-sans-serif, system-ui, sans-serif;
     }
     #cutscene-ui {
       position: absolute;
@@ -1537,6 +1577,11 @@
     <div id="stage-wrap">
       <div id="viewport"></div>
       <canvas id="cutscene-overlay" hidden></canvas>
+      <!-- Over the film until it's started: browsers only allow sound after a click or key. -->
+      <button id="cs-start-btn" type="button" hidden>
+        <span class="cs-start-icon">▶</span>
+        <span class="cs-start-label">Play with sound</span>
+      </button>
       <div id="overlays"></div>
 
       <!-- ── Scripted Cutscene Cinema Transport UI ── -->
