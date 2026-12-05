@@ -6,43 +6,30 @@
  * shot needs only `pnpm render:tick:audio`, not a second timeline kept by hand.
  * The music is the one part written here, section by section.
  *
- * Everything is synthesised; ffmpeg only packs the result into AAC.
+ * The voices are the recordings in voice/ (tools/voice-tick.mjs), laid where
+ * their balloons are. Everything else is synthesised.
  *
  *   node tools/build-tick-audio.mjs [--wav out/tick.wav] [--out public/audio/tick-soundtrack.m4a]
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { SELF_DIR, loadScene } from './tick-scene-load.mjs';
+import { FFMPEG, SR, perform, tighten } from './tick-voice-audio.mjs';
+import { CAST, MAX_TEMPO, clipOf, roomFor, speakerOf } from './tick-voices.mjs';
 
-const SELF_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const src = (p) => join(SELF_DIR, 'src', p);
-const { GameWorld, evaluateCutscene, footfalls, heartbeatTimes } = await import(src('sim/index.ts'));
-const { ROSTER, SHARED_AUDIO_SCL } = await import(src('roster.ts'));
-const { TICK_SCENE_PRESET } = await import(src('scenes/index.ts'));
-const { formatDiagnostic } = await import(src('lang/index.ts'));
+const { evaluateCutscene, footfalls, heartbeatTimes } = await import(join(SELF_DIR, 'src/sim/index.ts'));
 
-const SR = 48000;
 const PEAK = 0.82; // leaves room for the AAC encoder's overshoot
 const DRIVE = 1.5; // into the soft limiter, after peak-normalising
+const VOICE_RMS = 0.115; // of a spoken line, against the music and effects peaking at 1
+const KIND_LEVEL = { say: 1, shout: 1.22, think: 0.86 };
+const RINDLE_LEVEL = 1.3; // over its own choir
+const DUCK = 0.58; // how much of the music and effects goes while someone speaks
+const DUCK_IN = 0.03; // s
+const DUCK_OUT = 0.28; // s
 
 // ── The scene ──────────────────────────────────────────────────────────────
-
-function loadScene() {
-  const world = new GameWorld({ seed: 1 });
-  const run = (source, name) => {
-    const r = world.evalScript(source, name);
-    if (!r.ok) throw new Error(formatDiagnostic(r.error));
-  };
-  run(SHARED_AUDIO_SCL, 'shared-audio.scl');
-  for (const id of ['being/sprocket-frog', 'being/magma-kettle', 'being/toaster-knight']) {
-    run(ROSTER.find((r) => r.id === id).source, id);
-  }
-  run(TICK_SCENE_PRESET.castSource, 'tick-cast.scl');
-  run(TICK_SCENE_PRESET.worldSource, 'tick-world.scl');
-  run(TICK_SCENE_PRESET.sceneSource, 'tick-scene.scl');
-  return world.blueprints.scenes.get('scene/tick-rindle');
-}
 
 const scene = loadScene();
 const N = Math.round(scene.duration * SR);
@@ -386,18 +373,64 @@ for (const op of ledger) {
   }
 }
 
-// Who's talking sets the pitch of their balloon.
+// Who's talking sets the pitch of their balloon. The voices say it; this just marks the spring.
 const PITCH = { tick: 1, frog: 0.72, kettle: 0.6 };
 for (const b of scene.bubbles) {
   const pitch = PITCH[b.who] ?? 1.3;
   const pan = clamp((b.at[0] - 0.5) * 1.2, -0.7, 0.7);
   if (b.kind === 'think') {
-    for (const [k, at] of [[0.8, 0], [1.0, 0.07], [1.25, 0.14]]) put(popUp(pitch * k), b.from + at, { gain: 0.13, pan, send: 0.3 });
+    for (const [k, at] of [[0.8, 0], [1.0, 0.07], [1.25, 0.14]]) put(popUp(pitch * k), b.from + at, { gain: 0.07, pan, send: 0.3 });
   } else {
-    put(popUp(pitch), b.from, { gain: b.kind === 'shout' ? 0.34 : 0.24, pan });
-    if (b.kind === 'shout') put(filter(noise(0.07, (t) => Math.exp(-t * 60)), 'band', 2400, 0.8), b.from, { gain: 0.35, pan });
+    put(popUp(pitch), b.from, { gain: b.kind === 'shout' ? 0.16 : 0.11, pan });
+    if (b.kind === 'shout') put(filter(noise(0.07, (t) => Math.exp(-t * 60)), 'band', 2400, 0.8), b.from, { gain: 0.16, pan });
   }
 }
+
+// ── The voices ─────────────────────────────────────────────────────────────
+
+/** Speech goes on a bus of its own, over everything, and the rest makes way for it. */
+const speech = stereo();
+const unrecorded = [];
+let hurried = 0;
+for (const b of scene.bubbles) {
+  const file = clipOf(b);
+  if (!existsSync(file)) {
+    unrecorded.push(b.text);
+    continue;
+  }
+  const who = speakerOf(b);
+  const take = tighten(file);
+  const tempo = clamp(take.length / SR / roomFor(b, scene.bubbles), 1, MAX_TEMPO);
+  if (tempo > 1.15) hurried++;
+  const said = filter(perform(take, CAST[who].pitch, tempo), 'high', 90);
+  let sum = 0;
+  let count = 0;
+  for (const v of said) {
+    if (Math.abs(v) < 0.01) continue;
+    sum += v * v;
+    count++;
+  }
+  const level = (VOICE_RMS * KIND_LEVEL[b.kind] * (who === 'rindle' ? RINDLE_LEVEL : 1)) / Math.sqrt(sum / Math.max(1, count));
+  const pan = clamp((b.at[0] - 0.5) * 0.7, -0.35, 0.35);
+  const angle = ((pan + 1) * Math.PI) / 4;
+  const gains = [Math.cos(angle) * Math.SQRT2 * level, Math.sin(angle) * Math.SQRT2 * level];
+  // A thought echoes in the head; Rindle speaks from somewhere larger.
+  const echoes = b.kind === 'think' ? [[0, 1], [0.095, 0.3], [0.19, 0.12]] : [[0, 1]];
+  const near = b.kind === 'think' ? 0.22 : 0.06;
+  const far = who === 'rindle' ? 0.3 : 0;
+  for (const [late, g] of echoes) {
+    const i0 = Math.round((b.from + late) * SR);
+    for (let i = 0; i < said.length && i0 + i < N; i++) {
+      for (let ch = 0; ch < 2; ch++) {
+        const v = said[i] * gains[ch] * g;
+        speech[ch][i0 + i] += v;
+        room[ch][i0 + i] += v * near;
+        hall[ch][i0 + i] += v * far;
+      }
+    }
+  }
+}
+if (unrecorded.length) console.warn(`no recording for: ${unrecorded.join(' | ')}\n  (pnpm voice:tick)`);
 
 // ── Feet and heart ─────────────────────────────────────────────────────────
 
@@ -587,13 +620,26 @@ for (let ch = 0; ch < 2; ch++) {
   out[ch] = filter(out[ch], 'high', 32);
   for (const v of out[ch]) peak = Math.max(peak, Math.abs(v));
 }
+// Level the music and effects, dip them under the talking (starting a moment early), and lay the talking on top.
+const ahead = Math.round(0.04 * SR);
+const rise = 1 - Math.exp(-1 / (DUCK_IN * SR));
+const fall = 1 - Math.exp(-1 / (DUCK_OUT * SR));
+let talking = 0;
+let heard = 0; // the speech's own envelope
+for (let i = 0; i < N; i++) {
+  const j = Math.min(N - 1, i + ahead);
+  heard = Math.max(Math.abs(speech[0][j]) + Math.abs(speech[1][j]), heard * 0.9995);
+  const want = clamp(heard / (VOICE_RMS * 2), 0, 1);
+  talking += (want - talking) * (want > talking ? rise : fall);
+  for (let ch = 0; ch < 2; ch++) out[ch][i] = (out[ch][i] / peak) * (1 - DUCK * talking) + speech[ch][i];
+}
 const fadeIn = 0.05 * SR;
 const fadeOut = 0.9 * SR;
 const pcm = Buffer.alloc(44 + N * 4);
 for (let i = 0; i < N; i++) {
   const fade = Math.min(1, i / fadeIn, (N - 1 - i) / fadeOut);
   for (let ch = 0; ch < 2; ch++) {
-    const v = (Math.tanh((out[ch][i] / peak) * DRIVE) / Math.tanh(DRIVE)) * PEAK * fade;
+    const v = (Math.tanh(out[ch][i] * DRIVE) / Math.tanh(DRIVE)) * PEAK * fade;
     pcm.writeInt16LE(Math.round(clamp(v, -1, 1) * 32767), 44 + i * 4 + ch * 2);
   }
 }
@@ -620,10 +666,9 @@ mkdirSync(dirname(wavPath), { recursive: true });
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(wavPath, pcm);
 
-const ffmpeg = existsSync('/opt/homebrew/bin/ffmpeg') ? '/opt/homebrew/bin/ffmpeg' : 'ffmpeg';
-const enc = spawnSync(ffmpeg, ['-y', '-i', wavPath, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outPath], { encoding: 'utf8' });
+const enc = spawnSync(FFMPEG, ['-y', '-i', wavPath, '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', outPath], { encoding: 'utf8' });
 if (enc.status !== 0) throw new Error(enc.stderr ?? String(enc.error));
-console.log(`${scene.duration}s, ${steps} footsteps -> ${outPath}`);
+console.log(`${scene.duration}s, ${steps} footsteps, ${scene.bubbles.length - unrecorded.length} lines spoken (${hurried} hurried over 15%) -> ${outPath}`);
 
 // Loudness through the film, to check the shape of it without ears.
 const rows = [];

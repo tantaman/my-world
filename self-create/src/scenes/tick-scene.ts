@@ -203,6 +203,8 @@ export const TICK_SCENE_SCL = `
 (defn think [from to who x y text] (balloon :think from to who x y text))
 (defn shout [from to who x y text] (balloon :shout from to who x y text))
 (defn rindle [from to who x y text] (merge (balloon :say from to who x y text) {:accent true}))
+;; How a balloon is performed: numbers spelt out, and [directions] to the voice.
+(defn aloud [voice b] (merge b {:voice voice}))
 
 ;; ── The notes ledger ─────────────────────────────────────────────────────
 
@@ -294,42 +296,77 @@ export const TICK_SCENE_SCL = `
    ;; [from to who x y text]: x and y place the balloon in the frame; its tail
    ;; finds the speaker. Tick does the talking; no narrator.
    :bubbles
-   [(say   0.50  3.90 :tick   0.40 0.15 "Good morning! Let's check on those orders!")
-    (say   4.45  6.75 :tick   0.44 0.15 "Order #418 is OPEN. Got it!")
-    (think 8.15  9.45 :tick   0.34 0.18 "Stock: 12 left. Easy!")
-    (merge (shout 9.78 10.60 :frog 0.25 0.20 "CANCELLED!") {:size 0.9})
-    (shout 10.62 12.00 :tick  0.40 0.21 "Oh no! The order changed!")
-    (shout 12.30 13.55 :tick  0.76 0.80 "Already?!")
-    (say   13.75 15.55 :tick  0.40 0.15 "I gotta go check again!")
-    (shout 16.15 17.35 :kettle 0.50 0.19 "SOLD OUT!")
-    (say   17.55 19.30 :tick  0.36 0.17 "But I JUST wrote that down!")
-    (think 19.75 20.80 :tick  0.34 0.17 "Billing says PAID...")
-    (shout 20.86 21.80 :tick  0.40 0.19 "NOW what?!")
-    (say   21.88 23.68 :tick  0.40 0.84 "Run! Check! Write it down!")
-    (say   23.85 25.35 :tick  0.38 0.82 "Wait, which one is new?!")
-    (shout 25.45 26.76 :tick  0.40 0.82 "AGAIN?!")
-    (think 27.00 29.70 :tick  0.36 0.16 "Which two things go together?!")
-    (say   29.84 30.94 :tick  0.36 0.16 "There! All stitched.")
-    (shout 31.00 32.95 :tick  0.40 0.17 "NOOO! It changed AGAIN!")
-    (think 33.20 34.75 :tick  0.24 0.15 "Okay... who's number one?")
-    (say   34.95 36.45 :tick  0.24 0.15 "#431! No wait... #407!")
-    (shout 36.65 38.15 :tick  0.25 0.17 "STOP MOVING!")
-    (shout 38.50 40.75 :tick  0.50 0.84 "OPEN?! REFUNDED?! Which is it?!")
+   [(aloud "[cheerfully] Good morning! Let's check on those orders!"
+      (say   0.50  3.90 :tick   0.40 0.15 "Good morning! Let's check on those orders!"))
+    (aloud "[cheerfully] Order four eighteen is open. Got it!"
+      (say   4.45  6.75 :tick   0.44 0.15 "Order #418 is OPEN. Got it!"))
+    (aloud "[happily] Stock: twelve left. Easy!"
+      (think 8.15  9.45 :tick   0.34 0.18 "Stock: 12 left. Easy!"))
+    (aloud "[mischievously] Cancelled!"
+      (merge (shout 9.68 10.60 :frog 0.25 0.20 "CANCELLED!") {:size 0.9}))
+    (aloud "[panicked] Oh no! The order changed!"
+      (shout 10.62 12.00 :tick  0.40 0.21 "Oh no! The order changed!"))
+    (aloud "[panicked] Already?!"
+      (shout 12.30 13.55 :tick  0.76 0.80 "Already?!"))
+    (aloud "[anxious] I gotta go check again!"
+      (say   13.75 15.55 :tick  0.40 0.15 "I gotta go check again!"))
+    (aloud "[shouting] Sold out!"
+      (shout 16.15 17.35 :kettle 0.50 0.19 "SOLD OUT!"))
+    (aloud "[frustrated] But I JUST wrote that down!"
+      (say   17.50 19.35 :tick  0.36 0.17 "But I JUST wrote that down!"))
+    (aloud "[uncertain] Billing says paid..."
+      (think 19.45 20.90 :tick  0.34 0.17 "Billing says PAID..."))
+    (aloud "[exasperated] NOW what?!"
+      (shout 20.93 21.98 :tick  0.40 0.19 "NOW what?!"))
+    (aloud "[out of breath] Run! Check! Write it down!"
+      (say   22.08 23.80 :tick  0.40 0.84 "Run! Check! Write it down!"))
+    (aloud "[out of breath] Wait, which one is new?!"
+      (say   23.90 25.35 :tick  0.38 0.82 "Wait, which one is new?!"))
+    (aloud "[desperate] Again?!"
+      (shout 25.45 26.76 :tick  0.40 0.82 "AGAIN?!"))
+    (aloud "[confused] Which two things go together?!"
+      (think 27.00 29.70 :tick  0.36 0.16 "Which two things go together?!"))
+    (aloud "[relieved] There! All stitched."
+      (say   29.80 30.98 :tick  0.36 0.16 "There! All stitched."))
+    (aloud "[horrified] Nooo! It changed AGAIN!"
+      (shout 31.06 33.05 :tick  0.40 0.17 "NOOO! It changed AGAIN!"))
+    (aloud "[nervous] Okay... who's number one?"
+      (think 33.20 34.85 :tick  0.24 0.15 "Okay... who's number one?"))
+    (aloud "[panicked] Four thirty-one! No wait, four oh seven!"
+      (say   35.00 36.85 :tick  0.24 0.15 "#431! No wait... #407!"))
+    (aloud "[shouting] STOP MOVING!"
+      (shout 36.93 38.18 :tick  0.25 0.17 "STOP MOVING!"))
+    (aloud "[panicked] Open?! Refunded?! Which is it?!"
+      (shout 38.50 40.75 :tick  0.50 0.84 "OPEN?! REFUNDED?! Which is it?!"))
     ;; Overload: thoughts arriving faster than they can be finished.
-    (merge (think 41.00 43.30 :tick 0.22 0.22 "Check orders!") {:size 0.96})
-    (merge (think 41.85 44.10 :tick 0.52 0.14 "Check stock!") {:size 0.96})
-    (merge (think 42.65 44.55 :tick 0.17 0.66 "Re-sort!") {:size 0.96})
-    (merge (think 43.40 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96})
-    (merge (shout 44.60 45.97 :tick 0.37 0.18 "TOO MANY NOTES!!!") {:size 1.2})
-    (think 46.70 48.40 :tick  0.58 0.25 "I can't keep up...")
-    (think 48.65 50.35 :tick  0.58 0.25 "There's gotta be a better way.")
-    (think 51.20 53.20 :tick  0.24 0.72 "...huh? What's that light?")
-    (rindle 54.75 57.70 :rindle-tile 0.76 0.30 "Hi there! I'm Rindle.")
-    (rindle 58.00 59.55 :card-hover 0.76 0.74 "Just write ONE live SQL query.")
-    (shout 59.70 61.05 :tick  0.24 0.18 "NO MORE POLLING?!")
-    (merge (rindle 61.40 64.75 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]})
-    (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date...")
-    (say   68.45 70.90 :tick  0.31 0.28 "Ahhh. Let the world move!")]
+    (aloud "[frantic] Check orders!"
+      (merge (think 41.00 43.30 :tick 0.22 0.22 "Check orders!") {:size 0.96}))
+    (aloud "[frantic] Check stock!"
+      (merge (think 41.85 44.10 :tick 0.52 0.14 "Check stock!") {:size 0.96}))
+    (aloud "[frantic] Re-sort!"
+      (merge (think 42.65 44.55 :tick 0.17 0.66 "Re-sort!") {:size 0.96}))
+    (aloud "[frantic] Which one?!"
+      (merge (think 43.40 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96}))
+    (aloud "[screaming] TOO MANY NOTES!"
+      (merge (shout 44.60 45.97 :tick 0.37 0.18 "TOO MANY NOTES!!!") {:size 1.2}))
+    (aloud "[exhausted] I can't keep up..."
+      (think 46.70 48.40 :tick  0.58 0.25 "I can't keep up..."))
+    (aloud "[sighs] There's gotta be a better way."
+      (think 48.65 50.35 :tick  0.58 0.25 "There's gotta be a better way."))
+    (aloud "[curious] Huh? What's that light?"
+      (think 51.20 53.20 :tick  0.24 0.72 "...huh? What's that light?"))
+    (aloud "[warmly] Hi there! I'm Rindle."
+      (rindle 54.75 57.70 :rindle-tile 0.76 0.30 "Hi there! I'm Rindle."))
+    (aloud "[calmly] Just write ONE live sequel query."
+      (rindle 57.85 59.95 :card-hover 0.76 0.74 "Just write ONE live SQL query."))
+    (aloud "[amazed] No more polling?!"
+      (shout 60.02 61.08 :tick  0.24 0.18 "NO MORE POLLING?!"))
+    (aloud "[warmly] When something changes, I'll wake you."
+      (merge (rindle 61.40 64.75 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
+    (aloud "[relaxed] Joined, ranked, AND up to date..."
+      (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date..."))
+    (aloud "[relieved] Ahhh. Let the world move!"
+      (say   68.45 70.90 :tick  0.31 0.28 "Ahhh. Let the world move!"))]
 
    ;; ── Cast ─────────────────────────────────────────────────────────────
    :cast

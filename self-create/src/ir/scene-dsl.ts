@@ -245,6 +245,7 @@ export interface CompiledBubble {
   readonly who: string | null; // cast member or prop the tail points at; null for a voice from nowhere
   readonly kind: BubbleKind;
   readonly text: string; // "\n" forces a line break; otherwise it's wrapped to fit
+  readonly voice: string; // how it's said aloud, for the soundtrack: spelt out, with [directions]
   readonly at: Vec2Tuple; // centre of the balloon, as fractions of the frame
   readonly aim: Vec3Tuple; // from the speaker's feet (or a prop's origin) to where the tail points
   readonly size: number; // 1 = the usual lettering
@@ -715,6 +716,7 @@ function compileBubbles(
       who: speaker,
       kind,
       text: optStr(m, 'text', ''),
+      voice: optStr(m, 'voice', optStr(m, 'text', '')),
       at: atVal.tag === 'nil' ? [0.4, 0.16] : asVec2(atVal, `${bWho} :at`, span),
       aim: optVec3(m, 'aim', [0, aimHeight, 0], bWho, span),
       size: Math.max(0.3, Math.min(3, optNum(m, 'size', 1, bWho, span))),
