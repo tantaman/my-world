@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename } from 'node:path';
 import { formatDiagnostic } from '../src/lang/index.ts';
 import { GameWorld, collectAudioCuesInRange, evaluateCutscene, footfalls, heartbeatTimes, meshSdfParts } from '../src/sim/index.ts';
 import type { CompiledRigPart } from '../src/ir/index.ts';
@@ -299,4 +301,17 @@ test('defscene validates unknown actors/props/easings transactionally and expose
   assert.ok(evs.some((e) => e.kind === 'scene-control' && e.action === 'play' && e.sceneId === 'scene/tick-rindle'));
 
   assert.equal(findScenePreset('tick')?.id, 'scene/tick-rindle');
+});
+
+test('every balloon has been recorded, and its line fits while it is up', async () => {
+  const { loadScene } = await import('../tools/tick-scene-load.mjs');
+  const { MAX_TEMPO, clipOf, roomFor } = await import('../tools/tick-voices.mjs');
+  const scene = loadScene();
+  const lines = JSON.parse(readFileSync(new URL('../voice/lines.json', import.meta.url), 'utf8'));
+  for (const b of scene.bubbles) {
+    const clip = clipOf(b);
+    const line = lines[basename(clip)];
+    assert.ok(line && existsSync(clip), `"${b.text}" has no recording: pnpm voice:tick`);
+    assert.ok(line.seconds / MAX_TEMPO <= roomFor(b, scene.bubbles) + 0.01, `"${b.text}" takes ${line.seconds}s to say: give it longer`);
+  }
 });

@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm run typecheck && node --test \"test/*.test.ts\" \"test/*.test.js\"",
     "render:tick:stills": "pnpm run build && node tools/render-cutscene.mjs --scene tick --stills out/stills --width 1280 --height 720",
+    "voice:tick": "node tools/voice-tick.mjs",
     "render:tick:audio": "node tools/build-tick-audio.mjs",
     "render:tick": "pnpm run build && node tools/render-cutscene.mjs --scene tick --mp4 out/rindle_tick_3d_1080p.mp4"
   },
