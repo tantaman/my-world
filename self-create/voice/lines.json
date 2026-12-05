@@ -1,177 +1,177 @@
 {
-  "tick-df04197c1abe.mp3": {
+  "tick-413baa0d22f5.mp3": {
     "speaker": "tick",
     "said": "[cheerfully] Good morning! Let's check on those orders!",
-    "seconds": 2
+    "seconds": 2.19
   },
-  "tick-caf84689a0ed.mp3": {
+  "tick-8552347a9980.mp3": {
     "speaker": "tick",
     "said": "[cheerfully] Order four eighteen is open. Got it!",
-    "seconds": 1.96
+    "seconds": 1.92
   },
-  "tick-c729d51f8349.mp3": {
+  "tick-820854205c03.mp3": {
     "speaker": "tick",
     "said": "[happily] [quickly] Stock: twelve left. Easy!",
-    "seconds": 1.53
+    "seconds": 1.92
   },
-  "frog-c5901180911b.mp3": {
+  "frog-95bca812f00c.mp3": {
     "speaker": "frog",
     "said": "[mischievously] Cancelled!",
-    "seconds": 0.89
+    "seconds": 0.74
   },
-  "tick-b2b1c618f78b.mp3": {
+  "tick-73e6529e3be9.mp3": {
     "speaker": "tick",
     "said": "[panicked] Oh no! The order changed!",
-    "seconds": 1.85
+    "seconds": 2.1
   },
-  "tick-37b46224fdec.mp3": {
+  "tick-cc0f81026c02.mp3": {
     "speaker": "tick",
     "said": "[shocked] Already?!",
-    "seconds": 0.98
+    "seconds": 0.8
   },
-  "tick-1c38d0cced2f.mp3": {
+  "tick-e61d5a6b0c4a.mp3": {
     "speaker": "tick",
     "said": "[nervously] I gotta go check again!",
-    "seconds": 1.66
+    "seconds": 2
   },
-  "kettle-32c31f1dc2b7.mp3": {
+  "kettle-00d2a920e2cf.mp3": {
     "speaker": "kettle",
     "said": "[shouting] Sold out!",
-    "seconds": 1.09
+    "seconds": 0.91
   },
-  "tick-97beb0f8dee7.mp3": {
+  "tick-f7b6cc37ec30.mp3": {
     "speaker": "tick",
     "said": "[frustrated] But I JUST wrote that down!",
-    "seconds": 2.17
+    "seconds": 1.75
   },
-  "tick-a4c57e47bf3b.mp3": {
+  "tick-cf5b7ac2ea5a.mp3": {
     "speaker": "tick",
     "said": "[whispers] [uncertain] Billing says paid...",
-    "seconds": 1.76
+    "seconds": 1.21
   },
-  "tick-847c65cb105c.mp3": {
+  "tick-5cfacf62b505.mp3": {
     "speaker": "tick",
     "said": "[exasperated] NOW what?!",
-    "seconds": 1.33
-  },
-  "tick-48de94b790e8.mp3": {
-    "speaker": "tick",
-    "said": "[out of breath] [rushed] Run! Check! Write it down!",
-    "seconds": 2.06
-  },
-  "tick-0c5bc70ae631.mp3": {
-    "speaker": "tick",
-    "said": "[rushed] Wait, which one is new?!",
-    "seconds": 1.13
-  },
-  "tick-527b31f46a7b.mp3": {
-    "speaker": "tick",
-    "said": "[desperate] AGAIN?!",
-    "seconds": 1.07
-  },
-  "tick-3b742fad441f.mp3": {
-    "speaker": "tick",
-    "said": "[whispers] [confused] Which two things go together?!",
-    "seconds": 2.08
-  },
-  "tick-33ae0df79ea1.mp3": {
-    "speaker": "tick",
-    "said": "[relieved] [quickly] There! All stitched.",
-    "seconds": 1.33
-  },
-  "tick-b58596283c90.mp3": {
-    "speaker": "tick",
-    "said": "[screaming] NOOO! It changed AGAIN!",
-    "seconds": 2.9
-  },
-  "tick-484b8e338bdf.mp3": {
-    "speaker": "tick",
-    "said": "[nervous] Okay, who's number one?",
-    "seconds": 2.5
-  },
-  "tick-548bee808cf5.mp3": {
-    "speaker": "tick",
-    "said": "[panicked] [rushed] Four thirty-one! No wait, four oh seven!",
-    "seconds": 1.91
-  },
-  "tick-6cfe6de327c2.mp3": {
-    "speaker": "tick",
-    "said": "[shouting] STOP MOVING!",
-    "seconds": 1.63
-  },
-  "tick-b67bc7a83c39.mp3": {
-    "speaker": "tick",
-    "said": "[crying] [desperate] Open?! Refunded?! WHICH IS IT?!",
-    "seconds": 2.78
-  },
-  "tick-bfc29f4a24a8.mp3": {
-    "speaker": "tick",
-    "said": "[frantic] [rushed] Check orders!",
-    "seconds": 0.69
-  },
-  "tick-0c04991b9687.mp3": {
-    "speaker": "tick",
-    "said": "[whispers] [frantic] Check stock!",
-    "seconds": 1.02
-  },
-  "tick-cccf8edc3b3e.mp3": {
-    "speaker": "tick",
-    "said": "[whispers] [frantic] Re-sort!",
-    "seconds": 0.92
-  },
-  "tick-9bf1cc60d564.mp3": {
-    "speaker": "tick",
-    "said": "[whispers] [frantic] Which one?!",
-    "seconds": 1.27
-  },
-  "tick-1c55cd929938.mp3": {
-    "speaker": "tick",
-    "said": "[panicked] [rushed] TOO MANY NOTES!",
     "seconds": 1.03
   },
-  "tick-9bf2972c6043.mp3": {
+  "tick-f7ba63ac846c.mp3": {
     "speaker": "tick",
-    "said": "[exhausted] I can't keep up...",
-    "seconds": 2.4
+    "said": "[out of breath] [rushed] Run! Check! Write it down!",
+    "seconds": 1.9
   },
-  "tick-826d2a1f2efd.mp3": {
+  "tick-7b8260cd9b5e.mp3": {
     "speaker": "tick",
-    "said": "[quietly] [defeated] There's gotta be a better way.",
-    "seconds": 1.5
+    "said": "[rushed] Wait, which one is new?!",
+    "seconds": 1.43
   },
-  "tick-2649f27fbffb.mp3": {
+  "tick-fe8bfee513ba.mp3": {
     "speaker": "tick",
-    "said": "[curious] Huh? What's that light?",
-    "seconds": 1.31
+    "said": "[desperate] AGAIN?!",
+    "seconds": 0.7
   },
-  "rindle-9dfeffaba88b.mp3": {
-    "speaker": "rindle",
-    "said": "[calm] [warmly] Hi there... I'm Rindle.",
-    "seconds": 1.27
-  },
-  "rindle-4a13386ae5b6.mp3": {
-    "speaker": "rindle",
-    "said": "[calm] Just write one live sequel query.",
-    "seconds": 2.71
-  },
-  "tick-8d0ca6a0207c.mp3": {
+  "tick-30bcfac705f7.mp3": {
     "speaker": "tick",
-    "said": "[excited] No more polling?!",
-    "seconds": 1.57
+    "said": "[whispers] [confused] Which two things go together?!",
+    "seconds": 1.49
   },
-  "rindle-cd988ace4172.mp3": {
-    "speaker": "rindle",
-    "said": "[calm] [gently] When something changes... I'll wake you.",
-    "seconds": 2.37
-  },
-  "tick-04b6ebbdfb09.mp3": {
+  "tick-d553fd15590d.mp3": {
     "speaker": "tick",
-    "said": "[relaxed] Joined, ranked, and up to date...",
+    "said": "[relieved] [quickly] There! All stitched.",
+    "seconds": 1.28
+  },
+  "tick-cce112f19dc1.mp3": {
+    "speaker": "tick",
+    "said": "[screaming] NOOO! It changed AGAIN!",
+    "seconds": 2.06
+  },
+  "tick-e179e577b743.mp3": {
+    "speaker": "tick",
+    "said": "[nervous] Okay, who's number one?",
+    "seconds": 1.82
+  },
+  "tick-1d8700451074.mp3": {
+    "speaker": "tick",
+    "said": "[panicked] [rushed] Four thirty-one! No wait, four oh seven!",
     "seconds": 2.17
   },
-  "tick-72fe6de2d286.mp3": {
+  "tick-14fe3c7aab69.mp3": {
+    "speaker": "tick",
+    "said": "[shouting] STOP MOVING!",
+    "seconds": 0.92
+  },
+  "tick-22bfcdefe3ef.mp3": {
+    "speaker": "tick",
+    "said": "[desperate] [rushed] Open?! Refunded?! WHICH IS IT?!",
+    "seconds": 2.46
+  },
+  "tick-f007e0cd32f6.mp3": {
+    "speaker": "tick",
+    "said": "[frantic] [rushed] Check orders!",
+    "seconds": 0.9
+  },
+  "tick-17d51666e180.mp3": {
+    "speaker": "tick",
+    "said": "[whispers] [frantic] Check stock!",
+    "seconds": 0.95
+  },
+  "tick-165e33251006.mp3": {
+    "speaker": "tick",
+    "said": "[whispers] [frantic] Re-sort!",
+    "seconds": 1.11
+  },
+  "tick-a8ab741794f7.mp3": {
+    "speaker": "tick",
+    "said": "[whispers] [frantic] Which one?!",
+    "seconds": 1
+  },
+  "tick-b713e066c22a.mp3": {
+    "speaker": "tick",
+    "said": "[panicked] [rushed] TOO MANY NOTES!",
+    "seconds": 1.13
+  },
+  "tick-36a11818ac65.mp3": {
+    "speaker": "tick",
+    "said": "[exhausted] I can't keep up...",
+    "seconds": 1.28
+  },
+  "tick-7263f864014d.mp3": {
+    "speaker": "tick",
+    "said": "[quietly] [defeated] There's gotta be a better way.",
+    "seconds": 1.35
+  },
+  "tick-2ae85e381f1c.mp3": {
+    "speaker": "tick",
+    "said": "[curious] Huh? What's that light?",
+    "seconds": 1.52
+  },
+  "rindle-8171805ab30c.mp3": {
+    "speaker": "rindle",
+    "said": "[calm] [warmly] Hi there... I'm Rindle.",
+    "seconds": 1.2
+  },
+  "rindle-44e180660f34.mp3": {
+    "speaker": "rindle",
+    "said": "[calm] Just write one live sequel query.",
+    "seconds": 2.67
+  },
+  "tick-8f348e50cbaf.mp3": {
+    "speaker": "tick",
+    "said": "[excited] No more polling?!",
+    "seconds": 1.28
+  },
+  "rindle-64ca6f9d0299.mp3": {
+    "speaker": "rindle",
+    "said": "[calm] [gently] When your result changes... I'll wake you.",
+    "seconds": 2.75
+  },
+  "tick-8e76ee43f98a.mp3": {
+    "speaker": "tick",
+    "said": "[relaxed] Joined, ranked, and up to date...",
+    "seconds": 1.91
+  },
+  "tick-192705cecfc9.mp3": {
     "speaker": "tick",
     "said": "[sighs] [relaxed] Ahhh. Let the world move.",
-    "seconds": 2.5
+    "seconds": 2.33
   }
 }

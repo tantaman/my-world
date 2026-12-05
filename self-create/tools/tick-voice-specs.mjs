@@ -13,6 +13,7 @@ export const SPECS = {
   'tick-frantic': {
     name: 'Tick (frantic)',
     from: 'tick',
+    pitch: -1.2, // semitones: the remix came out high, and the moods push it higher
     description:
       'The same character, now in a full panic: higher pitched, tense and strained, breathless and very fast, voice cracking and wobbling, on the edge of tears and shouting.',
     text: "Run! Check! Write it down! Wait, which one is new? Again?! No no no, it changed again! Stop moving! Open? Refunded? Which is it?! Too many notes! I can't keep up!",
@@ -21,7 +22,7 @@ export const SPECS = {
     name: 'Rindle',
     description:
       'A serene and kindly guide spirit in an animated short, a calm oasis. Mature woman with a warm, low, velvety, rounded voice. Unhurried and perfectly steady, even pitch, soft but clear, deeply reassuring, with a gentle smile. Neutral American accent. Close, intimate microphone, perfect audio quality.',
-    text: "Hi there. I'm Rindle. Just write one live query, and take a breath. When something changes, I'll wake you. There is nothing to chase, and nothing to check. Everything is current.",
+    text: "Hi there. I'm Rindle. Just write one live query, and take a breath. When your result changes, I'll wake you. There is nothing to chase, and nothing to check. Everything is current.",
     guidance: 4,
   },
   frog: {

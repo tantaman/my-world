@@ -60,7 +60,7 @@ export const MOODS = {
   wonder: mood({ bend: -0.4, level: 0.82, fx: 'inner', echo: HEAD, room: 0.25, far: 0.18, stressed: false }),
   // After
   elated: mood({ stability: 0, bend: 0.5, level: 1.18, fx: 'shout', room: 0.12, stressed: false }),
-  serene: mood({ stability: 1, bend: -1, pace: [0.96, 1.1], pause: 0.36, level: 0.92, fx: 'serene', room: 0.12, far: 0.1, stressed: false }),
+  serene: mood({ stability: 1, bend: -1.8, pace: [0.96, 1.1], pause: 0.36, level: 0.92, fx: 'serene', room: 0.12, far: 0.1, stressed: false }),
   // Rindle: steady, unhurried, from somewhere larger. Never sped up.
   oasis: mood({ stability: 1, pace: [0.95, 1], pause: 0.45, level: 1.18, fx: 'oasis', room: 0.1, far: 0.32, stressed: false }),
   // The neighbours

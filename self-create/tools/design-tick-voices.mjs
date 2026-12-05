@@ -78,7 +78,7 @@ if (args[0] === '--save') {
     const preview = read(join(DIR, `${role}.json`), null)?.previews[Number(n) - 1];
     if (!spec || !preview) throw new Error(`no candidate "${pair}"`);
     const voice = await api('/v1/text-to-voice', { voice_name: spec.name, voice_description: spec.description.slice(0, 1000), generated_voice_id: preview.id });
-    cast[role] = { voice: voice.voice_id, name: spec.name, preview: preview.id };
+    cast[role] = { voice: voice.voice_id, name: spec.name, preview: preview.id, ...(spec.pitch && { pitch: spec.pitch }) };
     writeFileSync(CAST_FILE, `${JSON.stringify(cast, null, 2)}\n`);
     console.log(`saved ${pair} as ${voice.voice_id}`);
   }
