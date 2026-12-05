@@ -1033,7 +1033,7 @@ export function compileScene(
     if (ecVal.tag === 'map') {
       endCard = {
         headline: optStr(ecVal, 'headline', 'Stop polling. Stop stitching.'),
-        subtitle: optStr(ecVal, 'subtitle', 'Live SQL. Wakes your agent on the change.'),
+        subtitle: optStr(ecVal, 'subtitle', 'Live SQL. Wakes your agent when its result changes.'),
         badge: optStr(ecVal, 'badge', 'rindle.sh'),
         paperColor: optVec3(ecVal, 'paper', [242 / 255, 238 / 255, 231 / 255], `${sWho} :end-card`, span),
         panelColor: optVec3(ecVal, 'panel', [252 / 255, 250 / 255, 245 / 255], `${sWho} :end-card`, span),
