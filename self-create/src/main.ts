@@ -1,3 +1,6 @@
+import '@fontsource/comic-neue/700.css';
+import '@fontsource/bangers/400.css';
+import { BUBBLE_FONTS } from './render/cutscene-bubbles.ts';
 import { formatDiagnostic, prStr } from './lang/index.ts';
 import type { Span } from './lang/index.ts';
 import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT, collectAudioCuesInRange, evaluateCutscene } from './sim/index.ts';
@@ -4281,6 +4284,9 @@ async function boot(): Promise<void> {
     arenaMode = '1p-2p';
   }
   updateGamepadBadges();
+
+  // The balloons are lettered on a canvas, which doesn't wait for a font by itself.
+  await Promise.all(BUBBLE_FONTS.map((f) => document.fonts.load(f))).catch(() => {});
 
   if (paramScene) {
     const startSec =

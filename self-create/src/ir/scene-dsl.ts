@@ -236,6 +236,21 @@ export interface CompiledSceneCaption {
   readonly dot: boolean;
 }
 
+export type BubbleKind = 'say' | 'think' | 'shout';
+
+/** Something a character says or thinks, as a comic-book balloon. Timed on the scene's own clock. */
+export interface CompiledBubble {
+  readonly from: number;
+  readonly to: number;
+  readonly who: string | null; // cast member or prop the tail points at; null for a voice from nowhere
+  readonly kind: BubbleKind;
+  readonly text: string; // "\n" forces a line break; otherwise it's wrapped to fit
+  readonly at: Vec2Tuple; // centre of the balloon, as fractions of the frame
+  readonly aim: Vec3Tuple; // from the speaker's feet (or a prop's origin) to where the tail points
+  readonly size: number; // 1 = the usual lettering
+  readonly accent: boolean; // outlined in Rindle's orange
+}
+
 export type LedgerOp =
   | { readonly op: 'note'; readonly at: number; readonly key: string; readonly label: string; readonly value: string }
   | { readonly op: 'stale'; readonly at: number; readonly key: string }
@@ -275,6 +290,7 @@ export interface CompiledScene {
   readonly shots: readonly CompiledShot[];
   readonly cues: readonly CompiledAudioCue[];
   readonly captions: readonly CompiledSceneCaption[];
+  readonly bubbles: readonly CompiledBubble[];
   readonly hud: CompiledHud | null;
 }
 
@@ -650,6 +666,64 @@ function compileSceneCaptions(raw: Val, who: string, span?: Span): CompiledScene
   return out.sort((a, b) => a.from - b.from);
 }
 
+const BUBBLE_KINDS: readonly BubbleKind[] = ['say', 'think', 'shout'];
+const SPEAKER_AIM = 1.3; // units above an actor's feet: about the mouth
+
+function compileBubbles(
+  raw: Val,
+  who: string,
+  cast: ReadonlyMap<string, unknown>,
+  props: ReadonlyMap<string, unknown>,
+  span?: Span,
+): CompiledBubble[] {
+  if (raw.tag !== 'vec' && raw.tag !== 'list') return [];
+  const out = raw.items.map((item, i): CompiledBubble => {
+    const bWho = `${who}[${i}]`;
+    const m = asMapVal(item, bWho, span);
+    const from = asNum(mapGet(m, makeKey('from'), NIL), `${bWho} :from`, span);
+    const to = asNum(mapGet(m, makeKey('to'), NIL), `${bWho} :to`, span);
+    if (to <= from) {
+      throw new SclError({ code: 'err/domain', phase: 'validate', message: `${bWho}: :to must be > :from`, span });
+    }
+    const speakerVal = mapGet(m, makeKey('who'), NIL);
+    const speaker = speakerVal.tag === 'nil' ? null : asKeyOrStr(speakerVal, `${bWho} :who`, span);
+    if (speaker !== null && !cast.has(speaker) && !props.has(speaker)) {
+      throw new SclError({
+        code: 'err/unknown-key',
+        phase: 'validate',
+        message: `${bWho}: :who :${speaker} is neither in the cast nor a prop`,
+        expected: [...cast.keys()].map((k) => `:${k}`),
+        span,
+      });
+    }
+    const kv = mapGet(m, makeKey('kind'), NIL);
+    const kind = (kv.tag === 'nil' ? 'say' : asKeyOrStr(kv, `${bWho} :kind`, span)) as BubbleKind;
+    if (!BUBBLE_KINDS.includes(kind)) {
+      throw new SclError({
+        code: 'err/unknown-key',
+        phase: 'validate',
+        message: `${bWho}: unknown bubble :kind :${kind}`,
+        expected: BUBBLE_KINDS.map((k) => `:${k}`),
+        span,
+      });
+    }
+    const aimHeight = speaker !== null && cast.has(speaker) ? SPEAKER_AIM : 0;
+    const atVal = mapGet(m, makeKey('at'), NIL);
+    return {
+      from,
+      to,
+      who: speaker,
+      kind,
+      text: optStr(m, 'text', ''),
+      at: atVal.tag === 'nil' ? [0.4, 0.16] : asVec2(atVal, `${bWho} :at`, span),
+      aim: optVec3(m, 'aim', [0, aimHeight, 0], bWho, span),
+      size: Math.max(0.3, Math.min(3, optNum(m, 'size', 1, bWho, span))),
+      accent: optBool(m, 'accent', false),
+    };
+  });
+  return out.sort((a, b) => a.from - b.from);
+}
+
 function compileLedgerOp(raw: Val, who: string, span?: Span): LedgerOp {
   const m = asMapVal(raw, who, span);
   const at = asNum(mapGet(m, makeKey('at'), NIL), `${who} :at`, span);
@@ -1002,6 +1076,7 @@ export function compileScene(
     shots,
     cues,
     captions: compileSceneCaptions(mapGet(m, makeKey('captions'), NIL), `${who} :captions`, span),
+    bubbles: compileBubbles(mapGet(m, makeKey('bubbles'), NIL), `${who} :bubbles`, cast, props, span),
     hud: compileHud(mapGet(m, makeKey('hud'), NIL), `${who} :hud`, span),
   };
 }

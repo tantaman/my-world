@@ -1115,7 +1115,7 @@ export class ArenaRenderer {
     frame: EvaluatedSceneFrame,
     pixelW: number,
     pixelH: number,
-  ): ProjectedPing[] {
+  ): { pings: ProjectedPing[]; speakers: ({ x: number; y: number } | null)[] } {
     const cam = frame.camera;
     const atm = frame.atmosphere;
 
@@ -1203,7 +1203,23 @@ export class ArenaRenderer {
         });
       }
     }
-    return pings;
+    // And where each balloon's speaker is, for its tail
+    const speakers = frame.bubbles.map(({ bubble }) => {
+      const actor = frame.actors.find((a) => a.id === bubble.who);
+      let at: Vector3 | null = null;
+      if (actor) {
+        if (actor.visible) {
+          const [ax, ay, az] = bubble.aim;
+          at = new Vector3(actor.pos[0] + ax, actor.pos[1] + actor.bobOffsetY + ay * actor.scale, actor.pos[2] + az);
+        }
+      } else if (bubble.who) at = this.cutsceneStage.getPropWorldPoint(bubble.who, bubble.aim);
+      if (!at) return null;
+      // Behind the camera it would project back to front.
+      if (at.clone().applyMatrix4(this.camera.matrixWorldInverse).z > 0) return null;
+      at.project(this.camera);
+      return { x: (at.x * 0.5 + 0.5) * pixelW, y: (-at.y * 0.5 + 0.5) * pixelH };
+    });
+    return { pings, speakers };
   }
 
   /**
@@ -1243,7 +1259,7 @@ export class ArenaRenderer {
         this.prevTailCanvas.height = ph;
         const tCtx = this.prevTailCanvas.getContext('2d')!;
         const tailFrame = evaluateCutscene(scene, Math.max(frame.prevShot.from, frame.prevShot.to - 0.002));
-        const tailPings = tailFrame.endCard ? [] : this.renderSingleCutscenePass(world, scene, tailFrame, pw, ph);
+        const tailPings = tailFrame.endCard ? [] : this.renderSingleCutscenePass(world, scene, tailFrame, pw, ph).pings;
         tCtx.clearRect(0, 0, pw, ph);
         if (!tailFrame.endCard) {
           tCtx.drawImage(src, 0, 0, pw, ph);
@@ -1260,8 +1276,9 @@ export class ArenaRenderer {
       prevTail = this.prevTailCanvas;
     }
 
-    const pings = frame.endCard ? [] : this.renderSingleCutscenePass(world, scene, frame, pw, ph);
-    overlay.render(frame, pings, {
+    const pass = frame.endCard ? null : this.renderSingleCutscenePass(world, scene, frame, pw, ph);
+    overlay.render(frame, pass?.pings ?? [], {
+      speakers: pass?.speakers,
       showCaptions: opts.showCaptions !== false,
       prevTail,
     });

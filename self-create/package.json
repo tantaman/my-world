@@ -16,6 +16,8 @@
     "render:tick": "pnpm run build && node tools/render-cutscene.mjs --scene tick --mp4 out/rindle_tick_3d_1080p.mp4"
   },
   "dependencies": {
+    "@fontsource/bangers": "^5.3.0",
+    "@fontsource/comic-neue": "^5.3.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

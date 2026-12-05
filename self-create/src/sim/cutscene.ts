@@ -10,6 +10,8 @@ import type {
 import { evaluateHud } from './hud.ts';
 import type { EvaluatedHud } from './hud.ts';
 import { runPose } from './motion.ts';
+import { evaluateBubbles } from './bubbles.ts';
+import type { EvaluatedBubble } from './bubbles.ts';
 import { applyEasing, clamp01, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track } from './tracks.ts';
 
 export { applyEasing, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track };
@@ -155,6 +157,7 @@ export interface EvaluatedSceneFrame {
   readonly pings: readonly EvaluatedPing[];
   readonly shockLines: EvaluatedShockLines | null;
   readonly caption: EvaluatedCaption | null;
+  readonly bubbles: readonly EvaluatedBubble[];
   readonly endCard: CompiledEndCard | null;
   readonly hud: EvaluatedHud | null;
 }
@@ -434,6 +437,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
     pings,
     shockLines,
     caption,
+    bubbles: evaluateBubbles(scene, time),
     endCard: shot.endCard,
     hud,
   };

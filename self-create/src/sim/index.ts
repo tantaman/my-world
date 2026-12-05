@@ -19,6 +19,8 @@ export {
 export { evaluateHud, heartbeatTimes } from './hud.ts';
 export type { EvaluatedHud, EvaluatedLedgerRow } from './hud.ts';
 export { footfalls, runPose } from './motion.ts';
+export { evaluateBubbles } from './bubbles.ts';
+export type { EvaluatedBubble } from './bubbles.ts';
 export type {
   EvaluatedActor,
   EvaluatedAtmosphere,
