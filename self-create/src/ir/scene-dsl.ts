@@ -31,7 +31,8 @@ export type EasingName =
   | 'ease-in-out-cubic'
   | 'ease-in-out-sine'
   | 'ease-out-back'
-  | 'bounce';
+  | 'bounce'
+  | 'spline';
 
 const VALID_EASINGS: ReadonlySet<string> = new Set<EasingName>([
   'linear',
@@ -45,6 +46,7 @@ const VALID_EASINGS: ReadonlySet<string> = new Set<EasingName>([
   'ease-in-out-sine',
   'ease-out-back',
   'bounce',
+  'spline',
 ]);
 
 export interface Keyframe<T> {
@@ -93,6 +95,10 @@ export interface CompiledCameraTrack {
   readonly shakeAmp: Track<number>;
   readonly shakeFreq: number;
   readonly outlineDist: Track<number> | null;
+  /** Actor the camera travels with: `pos` and `look` are then offsets from where it is. */
+  readonly follow: string | null;
+  readonly followLag: number; // seconds the camera trails its actor
+  readonly handheld: Track<number>; // world units of slow operator wobble
 }
 
 export interface CompiledAtmosphereTrack {
@@ -135,6 +141,10 @@ export interface CompiledActorTrack {
   readonly joints: ReadonlyMap<string, Track<Vec3Tuple>>; // degrees XYZ
   readonly faceOffset: Vec3Tuple | null;
   readonly faceScale: Vec2Tuple | null;
+  /** Legs, facing and lean come from how `at` moves; `yaw` is where it looks when still. */
+  readonly run: boolean;
+  readonly stride: number; // world units per full gait cycle
+  readonly faceBias: number; // 0 faces the way it runs, 1 keeps to `yaw`
 }
 
 export interface CompiledPropTrack {
@@ -208,6 +218,7 @@ export interface CompiledShot {
   readonly props: readonly CompiledPropTrack[];
   readonly fx: readonly CompiledShotFx[];
   readonly endCard: CompiledEndCard | null;
+  readonly hud: boolean; // whether the scene's HUD shows over this shot
 }
 
 export interface CompiledAudioCue {
@@ -215,6 +226,36 @@ export interface CompiledAudioCue {
   readonly soundId: string;
   readonly pitch: number;
   readonly gain: number;
+}
+
+/** A caption timed on the scene's own clock, so it can run across several cuts. */
+export interface CompiledSceneCaption {
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+  readonly dot: boolean;
+}
+
+export type LedgerOp =
+  | { readonly op: 'note'; readonly at: number; readonly key: string; readonly label: string; readonly value: string }
+  | { readonly op: 'stale'; readonly at: number; readonly key: string }
+  | { readonly op: 'conflict'; readonly at: number; readonly keys: readonly string[] }
+  | { readonly op: 'live'; readonly at: number }
+  | {
+      readonly op: 'set';
+      readonly at: number;
+      readonly key: string;
+      readonly label: string;
+      readonly value: string;
+      readonly score: number;
+    };
+
+/** The day's running tally, drawn over the shots that ask for it. All tracks are in scene seconds. */
+export interface CompiledHud {
+  readonly clock: Track<number>; // minutes after midnight
+  readonly polls: Track<number>;
+  readonly stress: Track<number>; // 0 calm .. 1 overwhelmed
+  readonly ledger: readonly LedgerOp[]; // sorted by `at`
 }
 
 export interface CompiledScene {
@@ -233,6 +274,8 @@ export interface CompiledScene {
   readonly props: ReadonlyMap<string, CompiledPropDef>;
   readonly shots: readonly CompiledShot[];
   readonly cues: readonly CompiledAudioCue[];
+  readonly captions: readonly CompiledSceneCaption[];
+  readonly hud: CompiledHud | null;
 }
 
 export interface SceneDslHooks {
@@ -498,7 +541,11 @@ function compileCamera(raw: Val, who: string, span?: Span): CompiledCameraTrack 
   const outlineDist = mapHas(m, makeKey('outline-dist'))
     ? optNumTrack(m, 'outline-dist', 8, who, span)
     : null;
+  const followV = mapGet(m, makeKey('follow'), NIL);
   return {
+    follow: followV.tag === 'key' || followV.tag === 'str' ? asKeyOrStr(followV, `${who} :follow`, span) : null,
+    followLag: Math.max(0, Math.min(2, optNum(m, 'follow-lag', 0.12, who, span))),
+    handheld: optNumTrack(m, 'handheld', 0, who, span),
     pos: optVec3Track(m, 'pos', [0, 3, 10], who, span),
     look: optVec3Track(m, 'look', [0, 1.2, 0], who, span),
     fov: optNumTrack(m, 'fov', 36, who, span),
@@ -586,6 +633,60 @@ function compileShotFx(raw: Val, who: string, span?: Span): CompiledShotFx[] {
     }
   }
   return out;
+}
+
+function compileSceneCaptions(raw: Val, who: string, span?: Span): CompiledSceneCaption[] {
+  if (raw.tag !== 'vec' && raw.tag !== 'list') return [];
+  const out = raw.items.map((item, i) => {
+    const cWho = `${who}[${i}]`;
+    const m = asMapVal(item, cWho, span);
+    const from = asNum(mapGet(m, makeKey('from'), NIL), `${cWho} :from`, span);
+    const to = asNum(mapGet(m, makeKey('to'), NIL), `${cWho} :to`, span);
+    if (to <= from) {
+      throw new SclError({ code: 'err/domain', phase: 'validate', message: `${cWho}: :to must be > :from`, span });
+    }
+    return { from, to, text: optStr(m, 'text', ''), dot: optBool(m, 'dot', false) };
+  });
+  return out.sort((a, b) => a.from - b.from);
+}
+
+function compileLedgerOp(raw: Val, who: string, span?: Span): LedgerOp {
+  const m = asMapVal(raw, who, span);
+  const at = asNum(mapGet(m, makeKey('at'), NIL), `${who} :at`, span);
+  const op = asKeyOrStr(mapGet(m, makeKey('op'), NIL), `${who} :op`, span);
+  const key = () => asKeyOrStr(mapGet(m, makeKey('key'), NIL), `${who} :key`, span);
+  if (op === 'live') return { op, at };
+  if (op === 'stale') return { op, at, key: key() };
+  if (op === 'note') return { op, at, key: key(), label: optStr(m, 'label', ''), value: optStr(m, 'value', '') };
+  if (op === 'set') {
+    return { op, at, key: key(), label: optStr(m, 'label', ''), value: optStr(m, 'value', ''), score: optNum(m, 'score', 0, who, span) };
+  }
+  if (op === 'conflict') {
+    const ks = mapGet(m, makeKey('keys'), NIL);
+    const keys = ks.tag === 'vec' || ks.tag === 'list' ? ks.items.map((k) => asKeyOrStr(k, `${who} :keys`, span)) : [];
+    return { op, at, keys };
+  }
+  throw new SclError({
+    code: 'err/unknown-key',
+    phase: 'validate',
+    message: `${who}: unknown ledger :op :${op}`,
+    expected: [':note', ':stale', ':conflict', ':live', ':set'],
+    span,
+  });
+}
+
+function compileHud(raw: Val, who: string, span?: Span): CompiledHud | null {
+  if (raw.tag !== 'map') return null;
+  const lv = mapGet(raw, makeKey('ledger'), NIL);
+  const ledger = lv.tag === 'vec' || lv.tag === 'list' ? lv.items.map((v, i) => compileLedgerOp(v, `${who} :ledger[${i}]`, span)) : [];
+  // A stable sort, so ops at the same instant keep the order they were written in.
+  ledger.sort((a, b) => a.at - b.at);
+  return {
+    clock: optNumTrack(raw, 'clock', 540, who, span),
+    polls: optNumTrack(raw, 'polls', 0, who, span),
+    stress: optNumTrack(raw, 'stress', 0, who, span),
+    ledger,
+  };
 }
 
 export function compileScene(
@@ -785,6 +886,9 @@ export function compileScene(
           joints,
           faceOffset,
           faceScale,
+          run: optBool(am, 'run', false),
+          stride: Math.max(0.2, optNum(am, 'stride', 1.6, aWho, span)),
+          faceBias: Math.max(0, Math.min(1, optNum(am, 'face-bias', 0, aWho, span))),
         });
       }
     }
@@ -835,6 +939,15 @@ export function compileScene(
     }
 
     const fx = compileShotFx(mapGet(sm, makeKey('fx'), NIL), `${sWho} :fx`, span);
+    if (camera.follow && !actors.some((a) => a.id === camera.follow)) {
+      throw new SclError({
+        code: 'err/unknown-key',
+        phase: 'validate',
+        message: `${sWho} :camera :follow :${camera.follow} is not an actor in this shot`,
+        expected: actors.map((a) => `:${a.id}`),
+        span,
+      });
+    }
 
     let endCard: CompiledEndCard | null = null;
     const ecVal = mapGet(sm, makeKey('end-card'), NIL);
@@ -865,6 +978,7 @@ export function compileScene(
       props: shotProps,
       fx,
       endCard,
+      hud: optBool(sm, 'hud', true),
     });
   }
 
@@ -887,6 +1001,8 @@ export function compileScene(
     props,
     shots,
     cues,
+    captions: compileSceneCaptions(mapGet(m, makeKey('captions'), NIL), `${who} :captions`, span),
+    hud: compileHud(mapGet(m, makeKey('hud'), NIL), `${who} :hud`, span),
   };
 }
 

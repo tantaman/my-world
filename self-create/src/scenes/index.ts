@@ -17,8 +17,8 @@ export interface ScenePreset {
 export const TICK_SCENE_PRESET: ScenePreset = {
   id: 'scene/tick-rindle',
   name: 'Tick — Rindle Short',
-  label: 'Tick (52s)',
-  duration: 52.0,
+  label: 'Tick (76s)',
+  duration: 76.0,
   swatch: '#ff4d00',
   worldId: 'world/tick-market-plaza',
   castSource: TICK_CAST_SCL,

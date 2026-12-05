@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatDiagnostic } from '../src/lang/index.ts';
-import { GameWorld, collectAudioCuesInRange, evaluateCutscene, meshSdfParts } from '../src/sim/index.ts';
+import { GameWorld, collectAudioCuesInRange, evaluateCutscene, footfalls, heartbeatTimes, meshSdfParts } from '../src/sim/index.ts';
 import type { CompiledRigPart } from '../src/ir/index.ts';
 import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
 import { TICK_SCENE_PRESET, findScenePreset } from '../src/scenes/index.ts';
 import { tokenizeScl } from '../src/ui/scl-highlight.ts';
 
-test('Tick cast, world set, and 52s defscene tokenize without drift, compile, and mesh cleanly', () => {
+test('Tick cast, world set, and 76s defscene tokenize without drift, compile, and mesh cleanly', () => {
   for (const [label, src] of [
     ['cast', TICK_SCENE_PRESET.castSource],
     ['world', TICK_SCENE_PRESET.worldSource],
@@ -37,9 +37,9 @@ test('Tick cast, world set, and 52s defscene tokenize without drift, compile, an
 
   const scene = world.blueprints.scenes.get('scene/tick-rindle');
   assert.ok(scene, 'expected :scene/tick-rindle to register');
-  assert.equal(scene.duration, 52.0);
+  assert.equal(scene.duration, 76.0);
   assert.equal(scene.fps, 24);
-  assert.equal(scene.shots.length, 13);
+  assert.equal(scene.shots.length, 24);
   assert.equal(scene.worldId, 'world/tick-market-plaza');
   assert.ok(world.blueprints.worlds.has('world/tick-market-plaza'));
 
@@ -61,7 +61,7 @@ test('Tick cast, world set, and 52s defscene tokenize without drift, compile, an
     }
   }
 
-  // Every shot boundary is contiguous from 0.00 to 52.00
+  // Every shot boundary is contiguous from 0.00 to 76.00
   assert.equal(scene.shots[0].from, 0);
   for (let i = 1; i < scene.shots.length; i++) {
     assert.ok(
@@ -69,7 +69,7 @@ test('Tick cast, world set, and 52s defscene tokenize without drift, compile, an
       `gap between shot ${scene.shots[i - 1].id} and ${scene.shots[i].id}`,
     );
   }
-  assert.equal(scene.shots[scene.shots.length - 1].to, 52.0);
+  assert.equal(scene.shots[scene.shots.length - 1].to, 76.0);
 
   // Every audio cue references a registered defsound
   for (const cue of scene.cues) {
@@ -84,61 +84,150 @@ test('evaluateCutscene is strictly deterministic across random seeks and verifie
   assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
   const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
 
-  const sampleTimes = [0, 0.2, 2.0, 4.05, 5.28, 8.8, 12.25, 15.1, 18.0, 22.0, 24.7, 26.5, 28.2, 29.9, 34.2, 38.2, 43.6, 47.0, 49.5, 51.9];
+  const sampleTimes = [0, 0.2, 2.0, 5.0, 9.9, 12.25, 15.1, 20.0, 22.0, 24.0, 26.5, 31.0, 36.0, 43.6, 49.5, 51.0, 53.5, 60.0, 62.4, 68.0, 75.9];
   for (const t of sampleTimes) {
     const a = evaluateCutscene(scene, t);
+    evaluateCutscene(scene, (t * 7.3) % scene.duration); // seek elsewhere in between
     const b = evaluateCutscene(scene, t);
     assert.equal(a.shot.id, b.shot.id);
     assert.deepEqual(a.camera, b.camera);
     assert.deepEqual(a.atmosphere, b.atmosphere);
-    assert.equal(a.actors.length, b.actors.length);
+    assert.deepEqual(a.actors, b.actors);
+    assert.deepEqual(a.hud, b.hud);
     assert.equal(a.props.length, b.props.length);
   }
 
   // Opening fade-in and closing fade-out
   assert.equal(evaluateCutscene(scene, 0).fadeAlpha, 1);
   assert.equal(evaluateCutscene(scene, 1.0).fadeAlpha, 0);
-  assert.ok(evaluateCutscene(scene, 51.95).fadeAlpha > 0.9);
+  assert.ok(evaluateCutscene(scene, 75.95).fadeAlpha > 0.9);
 
-  // Shot 08 crossfade starts below 1 and ramps to 1
-  const s8Start = evaluateCutscene(scene, 24.65);
-  assert.equal(s8Start.shot.id, '08');
-  assert.ok(s8Start.xfadeAlpha > 0 && s8Start.xfadeAlpha < 1);
-  assert.equal(evaluateCutscene(scene, 25.5).xfadeAlpha, 1);
+  // The clouds part (shot 14) out of a crossfade
+  const s14Start = evaluateCutscene(scene, 50.45);
+  assert.equal(s14Start.shot.id, '14');
+  assert.ok(s14Start.xfadeAlpha > 0 && s14Start.xfadeAlpha < 1);
+  assert.equal(evaluateCutscene(scene, 51.5).xfadeAlpha, 1);
 
-  // Shot 09 golden bloom decay + ping at +1.70s (= 29.85s)
-  const s9Flash = evaluateCutscene(scene, 28.20);
-  assert.ok(s9Flash.flashes.length > 0 && s9Flash.flashes[0].alpha > 0.4);
-  const s9Ping = evaluateCutscene(scene, 30.10);
-  assert.equal(s9Ping.pings.length, 1);
-  assert.equal(s9Ping.pings[0].targetProp, 'rindle-tile');
+  // Shot 15 golden bloom decay + ping at +1.70s (= 55.10s)
+  const bloom = evaluateCutscene(scene, 53.45);
+  assert.ok(bloom.flashes.length > 0 && bloom.flashes[0].alpha > 0.4);
+  const tilePing = evaluateCutscene(scene, 55.35);
+  assert.equal(tilePing.pings.length, 1);
+  assert.equal(tilePing.pings[0].targetProp, 'rindle-tile');
 
-  // Shot 10 hides Tick's head timer (:timer)
-  const s10 = evaluateCutscene(scene, 34.0);
-  const tick10 = s10.actors.find((a) => a.id === 'tick')!;
-  assert.ok(tick10.hideJoints.includes('timer'));
+  // Shot 16 hides Tick's head timer (:timer): it has popped off
+  const popped = evaluateCutscene(scene, 60.0);
+  assert.ok(popped.actors.find((a) => a.id === 'tick')!.hideJoints.includes('timer'));
 
-  // Shot 11 live card ping at +1.15s (= 38.10s)
-  const s11Ping = evaluateCutscene(scene, 38.30);
-  assert.equal(s11Ping.pings.length, 1);
-  assert.equal(s11Ping.pings[0].targetProp, 'card-macro');
+  // Shot 17 live card ping at +1.15s (= 62.25s)
+  const cardPing = evaluateCutscene(scene, 62.45);
+  assert.equal(cardPing.pings.length, 1);
+  assert.equal(cardPing.pings[0].targetProp, 'card-macro');
 
-  // Shot 13 renders the Rindle vector end card
-  const s13 = evaluateCutscene(scene, 49.0);
-  assert.equal(s13.shot.id, '13');
-  assert.ok(s13.endCard !== null);
-  assert.equal(s13.endCard.headline, 'Stop polling. Stop stitching.');
-  assert.equal(s13.endCard.badge, 'rindle.sh');
+  // Shot 19 renders the Rindle vector end card
+  const end = evaluateCutscene(scene, 75.0);
+  assert.equal(end.shot.id, '19');
+  assert.ok(end.endCard !== null);
+  assert.equal(end.endCard.headline, 'Stop polling. Stop stitching.');
+  assert.equal(end.endCard.badge, 'rindle.sh');
 
   // Audio cue stepping fires every cue exactly once across contiguous slices
   let fired = 0;
   let prev = 0;
-  for (let i = 1; i <= 520; i++) {
+  for (let i = 1; i <= 760; i++) {
     const next = i * 0.1;
     fired += collectAudioCuesInRange(scene, prev, next, i === 1).length;
     prev = next;
   }
   assert.equal(fired, scene.cues.length);
+});
+
+test("Tick's day: the notes pile up and go bad, and the live query answers it", () => {
+  const world = new GameWorld({ seed: 3 });
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.worldSource).ok, true);
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
+  const hudAt = (t: number) => evaluateCutscene(scene, t).hud!;
+
+  // The morning starts empty and calm
+  assert.equal(hudAt(1).rows.length, 0);
+  assert.equal(hudAt(1).stress, 0);
+  assert.equal(hudAt(1).pulse, 0);
+
+  // The first answer goes stale while Tick is off writing down the second
+  assert.equal(hudAt(10).stale, 0);
+  const turned = hudAt(10.6);
+  assert.equal(turned.stale, 1);
+  assert.ok(turned.rows.find((r) => r.label.startsWith('ORDER'))!.staleFor !== null);
+
+  // It only gets worse until the collapse
+  let notes = 0;
+  let polls = 0;
+  for (let t = 0; t < 46; t += 0.5) {
+    const h = hudAt(t);
+    assert.ok(h.notes >= notes && h.polls >= polls, `tally went backwards at ${t}`);
+    notes = h.notes;
+    polls = h.polls;
+  }
+  const worst = hudAt(45.9);
+  assert.ok(worst.notes > 30 && worst.polls > 4000 && worst.stress > 0.95);
+  assert.ok(worst.rows.some((r) => r.conflictFor !== null));
+
+  // Act 3: one live query, no polls, rows kept in order as their values move
+  const early = hudAt(65.5);
+  const late = hudAt(70.9);
+  assert.equal(late.mode, 'live');
+  assert.equal(late.rows.length, 4);
+  assert.equal(late.stale, 0);
+  for (const h of [early, late]) {
+    const values = [...h.rows].sort((a, b) => a.rank - b.rank).map((r) => Number(r.value.slice(1)));
+    assert.deepEqual(values, [...values].sort((a, b) => b - a));
+  }
+  assert.notDeepEqual(early.rows.map((r) => r.label), late.rows.map((r) => r.label));
+
+  // The heart races only while things are bad
+  const beats = heartbeatTimes(scene);
+  assert.ok(beats.length > 20);
+  assert.ok(beats.every((t) => t > 9.9 && t < 46));
+
+  // Tick really runs: footfalls in the chase, and a caption that rides over the montage cuts
+  const chase = scene.shots.find((s) => s.id === '05')!;
+  assert.ok(footfalls(chase.actors.find((a) => a.id === 'tick')!, chase.to - chase.from).length >= 6);
+  assert.equal(evaluateCutscene(scene, 22.4).caption!.text, evaluateCutscene(scene, 26.4).caption!.text);
+});
+
+test('a running actor faces where it goes, a follow camera keeps with it, and a spline passes through its keys', () => {
+  const world = new GameWorld({ seed: 5 });
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
+  const r = world.evalScript(`
+    (defscene :scene/jog
+      {:duration 4
+       :cast {:tick {:being :being/tick}}
+       :shots [(shot :01 {:from 0 :to 4
+                          :camera {:follow :tick :follow-lag 0.0 :pos [0 2 6] :look [0 1 0]}
+                          :actors {:tick {:at [(kf 0 [0 0 0]) (kf 2 [8 0 0] :spline) (kf 4 [8 0 8] :spline)]
+                                          :run true :yaw 0}}})]})
+  `);
+  assert.equal(r.ok, true, r.ok ? '' : formatDiagnostic(r.error));
+  const scene = world.blueprints.scenes.get('scene/jog')!;
+  const at = (t: number) => evaluateCutscene(scene, t);
+
+  const corner = at(2).actors[0];
+  assert.ok(Math.abs(corner.pos[0] - 8) < 1e-6 && Math.abs(corner.pos[2]) < 1e-6);
+  assert.ok(Math.abs(at(0.6).actors[0].yawRad - Math.PI / 2) < 0.4, 'heading east');
+  assert.ok(Math.abs(at(3.4).actors[0].yawRad) < 0.4, 'heading south');
+
+  for (const t of [0.5, 1.5, 3.0]) {
+    const f = at(t);
+    assert.ok(Math.abs(f.camera.pos[0] - f.actors[0].pos[0]) < 0.1);
+    assert.ok(Math.abs(f.camera.pos[2] - f.actors[0].pos[2] - 6) < 0.1);
+  }
+
+  const bad = world.evalScript(`
+    (defscene :scene/lost {:shots [(shot :01 {:from 0 :to 1 :camera {:follow :nobody}})]})
+  `);
+  assert.equal(bad.ok, false);
 });
 
 test('defscene validates unknown actors/props/easings transactionally and exposes world/play-scene builtins', () => {

@@ -1,6 +1,7 @@
 import type { CompiledEndCard, Vec3Tuple } from '../ir/index.ts';
 import type { EvaluatedCaption, EvaluatedFlash, EvaluatedSceneFrame, EvaluatedShockLines } from '../sim/index.ts';
 import { applyEasing } from '../sim/index.ts';
+import { drawHud, drawStressEdge } from './cutscene-hud.ts';
 
 export interface ProjectedPing {
   readonly cx: number;
@@ -139,12 +140,18 @@ export class CutsceneOverlay {
       ctx.restore();
     }
 
-    // 6. Floating Rindle editorial caption pill
+    // 6. The day closing in: stress edge, then the clock and notes over it
+    if (frame.hud && !frame.endCard) {
+      drawStressEdge(ctx, w, h, frame.hud);
+      drawHud(ctx, w, h, frame.hud);
+    }
+
+    // 7. Floating Rindle editorial caption pill
     if (opts.showCaptions !== false && frame.caption) {
       this.drawCaptionPill(ctx, w, h, s, frame.caption);
     }
 
-    // 7. Opening / closing global fade to #171411 ink
+    // 8. Opening / closing global fade to #171411 ink
     if (!opts.skipGlobalFade && frame.fadeAlpha > 0.002) {
       ctx.fillStyle = rgbStr(frame.fadeColor, clamp01(frame.fadeAlpha));
       ctx.fillRect(0, 0, w, h);
@@ -250,7 +257,7 @@ export class CutsceneOverlay {
   ): void {
     ctx.save();
     ctx.globalAlpha = clamp01(cap.opacity);
-    const fontSize = Math.round(34 * s);
+    const fontSize = Math.round(42 * s);
     ctx.font = `600 ${fontSize}px "Avenir Next", -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif`;
     const metrics = ctx.measureText(cap.text);
     const tw = metrics.width;
@@ -261,7 +268,7 @@ export class CutsceneOverlay {
     const pw = tw + padX * 2 + dotSpace;
     const ph = th + padY * 2;
     const px = (w - pw) * 0.5;
-    const py = h * (978 / 1080) - ph * 0.5 + cap.slidePx * s;
+    const py = h * (968 / 1080) - ph * 0.5 + cap.slidePx * s;
 
     // Soft editorial shadow
     ctx.save();

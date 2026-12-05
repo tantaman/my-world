@@ -4,138 +4,15 @@ import type {
   CompiledScene,
   CompiledShot,
   DynamicParamValue,
-  EasingName,
-  Track,
   Vec2Tuple,
   Vec3Tuple,
 } from '../ir/scene-dsl.ts';
+import { evaluateHud } from './hud.ts';
+import type { EvaluatedHud } from './hud.ts';
+import { runPose } from './motion.ts';
+import { applyEasing, clamp01, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track } from './tracks.ts';
 
-function clamp01(x: number): number {
-  return x <= 0 ? 0 : x >= 1 ? 1 : x;
-}
-
-export function applyEasing(u: number, ease: EasingName): number {
-  const x = clamp01(u);
-  switch (ease) {
-    case 'linear':
-      return x;
-    case 'step':
-      return x >= 1 ? 1 : 0;
-    case 'ease-in-quad':
-      return x * x;
-    case 'ease-out-quad':
-      return 1 - (1 - x) * (1 - x);
-    case 'ease-in-out-quad':
-      return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-    case 'ease-in-cubic':
-      return x * x * x;
-    case 'ease-out-cubic':
-      return 1 - Math.pow(1 - x, 3);
-    case 'ease-in-out-cubic':
-      return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
-    case 'ease-in-out-sine':
-      return -(Math.cos(Math.PI * x) - 1) * 0.5;
-    case 'ease-out-back': {
-      const c1 = 1.70158;
-      const c3 = c1 + 1;
-      return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
-    }
-    case 'bounce': {
-      const n1 = 7.5625;
-      const d1 = 2.75;
-      if (x < 1 / d1) return n1 * x * x;
-      if (x < 2 / d1) {
-        const t = x - 1.5 / d1;
-        return n1 * t * t + 0.75;
-      }
-      if (x < 2.5 / d1) {
-        const t = x - 2.25 / d1;
-        return n1 * t * t + 0.9375;
-      }
-      const t = x - 2.625 / d1;
-      return n1 * t * t + 0.984375;
-    }
-  }
-}
-
-export function sampleNumTrack(track: Track<number>, localT: number): number {
-  if (track.kind === 'const') return track.value;
-  const keys = track.keys;
-  if (keys.length === 0) return 0;
-  if (localT <= keys[0].t) return keys[0].value;
-  const last = keys[keys.length - 1];
-  if (localT >= last.t) return last.value;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const a = keys[i];
-    const b = keys[i + 1];
-    if (localT >= a.t && localT <= b.t) {
-      const span = b.t - a.t;
-      if (span <= 1e-6) return b.value;
-      const u = applyEasing((localT - a.t) / span, b.ease);
-      return a.value + (b.value - a.value) * u;
-    }
-  }
-  return last.value;
-}
-
-export function sampleVec2Track(track: Track<Vec2Tuple>, localT: number): Vec2Tuple {
-  if (track.kind === 'const') return track.value;
-  const keys = track.keys;
-  if (keys.length === 0) return [0, 0];
-  if (localT <= keys[0].t) return keys[0].value;
-  const last = keys[keys.length - 1];
-  if (localT >= last.t) return last.value;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const a = keys[i];
-    const b = keys[i + 1];
-    if (localT >= a.t && localT <= b.t) {
-      const span = b.t - a.t;
-      if (span <= 1e-6) return b.value;
-      const u = applyEasing((localT - a.t) / span, b.ease);
-      return [
-        a.value[0] + (b.value[0] - a.value[0]) * u,
-        a.value[1] + (b.value[1] - a.value[1]) * u,
-      ];
-    }
-  }
-  return last.value;
-}
-
-export function sampleVec3Track(track: Track<Vec3Tuple>, localT: number): Vec3Tuple {
-  if (track.kind === 'const') return track.value;
-  const keys = track.keys;
-  if (keys.length === 0) return [0, 0, 0];
-  if (localT <= keys[0].t) return keys[0].value;
-  const last = keys[keys.length - 1];
-  if (localT >= last.t) return last.value;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const a = keys[i];
-    const b = keys[i + 1];
-    if (localT >= a.t && localT <= b.t) {
-      const span = b.t - a.t;
-      if (span <= 1e-6) return b.value;
-      const u = applyEasing((localT - a.t) / span, b.ease);
-      return [
-        a.value[0] + (b.value[0] - a.value[0]) * u,
-        a.value[1] + (b.value[1] - a.value[1]) * u,
-        a.value[2] + (b.value[2] - a.value[2]) * u,
-      ];
-    }
-  }
-  return last.value;
-}
-
-export function sampleStrTrack(track: Track<string>, localT: number): string {
-  if (track.kind === 'const') return track.value;
-  const keys = track.keys;
-  if (keys.length === 0) return '';
-  let cur = keys[0].value;
-  for (let i = 0; i < keys.length; i++) {
-    if (localT >= keys[i].t) cur = keys[i].value;
-    else break;
-  }
-  return cur;
-}
+export { applyEasing, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track };
 
 export type EvaluatedParam = number | Vec3Tuple | string | boolean;
 
@@ -279,9 +156,49 @@ export interface EvaluatedSceneFrame {
   readonly shockLines: EvaluatedShockLines | null;
   readonly caption: EvaluatedCaption | null;
   readonly endCard: CompiledEndCard | null;
+  readonly hud: EvaluatedHud | null;
 }
 
 const DEG2RAD = Math.PI / 180;
+
+const STRESS_HANDHELD = 0.045; // units of wobble the camera picks up at full stress
+
+/** Slow, uneven wobble of a camera held by someone hurrying to keep up. */
+function handheldNoise(time: number, seed: number): number {
+  return (
+    Math.sin(time * 7.3 + seed) * 0.55 + Math.sin(time * 12.9 + seed * 2.7) * 0.3 + Math.sin(time * 21.7 + seed * 5.1) * 0.15
+  );
+}
+
+function evaluateCamera(shot: CompiledShot, shotLocal: number, time: number, stress: number): EvaluatedCamera {
+  const cam = shot.camera;
+  const shakeAmp = sampleNumTrack(cam.shakeAmp, shotLocal);
+  const f = cam.shakeFreq;
+  let pos = sampleVec3Track(cam.pos, shotLocal);
+  let look = sampleVec3Track(cam.look, shotLocal);
+  const followed = cam.follow ? shot.actors.find((a) => a.id === cam.follow) : undefined;
+  if (followed) {
+    // The body trails further behind than the eye, as an operator does.
+    const body = sampleVec3Track(followed.at, Math.max(0, shotLocal - cam.followLag));
+    const eye = sampleVec3Track(followed.at, Math.max(0, shotLocal - cam.followLag * 0.5));
+    pos = [pos[0] + body[0], pos[1] + body[1], pos[2] + body[2]];
+    look = [look[0] + eye[0], look[1] + eye[1], look[2] + eye[2]];
+  }
+  const held = shot.endCard ? 0 : sampleNumTrack(cam.handheld, shotLocal) + stress * stress * STRESS_HANDHELD;
+  if (held > 0) {
+    pos = [pos[0] + handheldNoise(time, 0.4) * held, pos[1] + handheldNoise(time, 1.9) * held * 0.8, pos[2]];
+    look = [look[0] + handheldNoise(time, 3.3) * held * 1.3, look[1] + handheldNoise(time, 4.8) * held, look[2]];
+  }
+  return {
+    pos,
+    look,
+    fov: sampleNumTrack(cam.fov, shotLocal),
+    rollDeg: sampleNumTrack(cam.roll, shotLocal) + (held > 0 ? handheldNoise(time, 6.2) * held * 9 : 0),
+    shakeX: shakeAmp > 0 ? Math.sin(shotLocal * f * 1.13) * shakeAmp : 0,
+    shakeY: shakeAmp > 0 ? Math.cos(shotLocal * f * 1.47) * shakeAmp * 0.72 : 0,
+    outlineDist: cam.outlineDist ? sampleNumTrack(cam.outlineDist, shotLocal) : null,
+  };
+}
 
 export function findShotAtTime(scene: CompiledScene, time: number): { index: number; shot: CompiledShot } {
   const t = Math.max(0, Math.min(scene.duration, time));
@@ -292,6 +209,36 @@ export function findShotAtTime(scene: CompiledScene, time: number): { index: num
     }
   }
   return { index: scene.shots.length - 1, shot: scene.shots[scene.shots.length - 1] };
+}
+
+/** The caption pill: one timed on the scene's clock if there is one, or the shot's own. */
+function evaluateCaption(
+  scene: CompiledScene,
+  shot: CompiledShot,
+  time: number,
+  shotLocal: number,
+  shotDuration: number,
+): EvaluatedCaption | null {
+  let text: string;
+  let dot: boolean;
+  let since: number;
+  let left: number;
+  const spanning = scene.captions.find((c) => time >= c.from && time < c.to);
+  if (spanning) {
+    ({ text, dot } = spanning);
+    since = time - spanning.from;
+    left = spanning.to - time;
+  } else if (shot.caption) {
+    ({ text, dot } = shot.caption);
+    since = shotLocal - shot.caption.inTime;
+    left = shotDuration - shotLocal - shot.caption.outTime;
+  } else {
+    return null;
+  }
+  const eIn = applyEasing(clamp01(since / 0.22), 'ease-out-cubic');
+  const eOut = applyEasing(clamp01(left / 0.2), 'ease-out-cubic');
+  const opacity = eIn * eOut;
+  return opacity > 0.005 ? { text, dot, opacity, slidePx: (1 - eIn) * 12 } : null;
 }
 
 /** Pure, strictly deterministic evaluator for a `CompiledScene` at any timestamp `time`. */
@@ -316,20 +263,8 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
     fadeAlpha = applyEasing((time - (scene.duration - scene.fadeOut)) / scene.fadeOut, 'ease-in-out-sine');
   }
 
-  // Camera
-  const camShakeAmp = sampleNumTrack(shot.camera.shakeAmp, shotLocal);
-  const f = shot.camera.shakeFreq;
-  const shakeX = camShakeAmp > 0 ? Math.sin(shotLocal * f * 1.13) * camShakeAmp : 0;
-  const shakeY = camShakeAmp > 0 ? Math.cos(shotLocal * f * 1.47) * camShakeAmp * 0.72 : 0;
-  const camera: EvaluatedCamera = {
-    pos: sampleVec3Track(shot.camera.pos, shotLocal),
-    look: sampleVec3Track(shot.camera.look, shotLocal),
-    fov: sampleNumTrack(shot.camera.fov, shotLocal),
-    rollDeg: sampleNumTrack(shot.camera.roll, shotLocal),
-    shakeX,
-    shakeY,
-    outlineDist: shot.camera.outlineDist ? sampleNumTrack(shot.camera.outlineDist, shotLocal) : null,
-  };
+  const hud = scene.hud ? evaluateHud(scene, time, shot, prevShot, shotLocal) : null;
+  const camera = evaluateCamera(shot, shotLocal, time, hud?.stress ?? 0);
 
   // Atmosphere
   const atm = shot.atmosphere;
@@ -353,19 +288,24 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
   // Actors
   const actors: EvaluatedActor[] = shot.actors.map((at) => {
     const member = scene.cast.get(at.id)!;
-    const gaitSpeed = sampleNumTrack(at.gaitSpeed, shotLocal);
-    const gaitPhase = at.gaitPhase + shotLocal * gaitSpeed * Math.PI * 2;
-    const gaitAmp = sampleNumTrack(at.gaitAmp, shotLocal);
+    const run = at.run ? runPose(at, shotLocal) : null;
+    const gaitSpeed = run ? (run.weight > 0.02 ? run.speed / at.stride : 0) : sampleNumTrack(at.gaitSpeed, shotLocal);
+    const gaitPhase = run ? run.phase : at.gaitPhase + shotLocal * gaitSpeed * Math.PI * 2;
+    const gaitAmp = run ? run.amp : sampleNumTrack(at.gaitAmp, shotLocal);
     const bobAmp = sampleNumTrack(at.bobAmp, shotLocal);
-    const bobOffsetY =
-      bobAmp > 0
+    const bobOffsetY = run
+      ? run.bob
+      : bobAmp > 0
         ? gaitSpeed > 0.05
           ? Math.abs(Math.sin(gaitPhase)) * bobAmp
           : Math.sin(shotLocal * at.bobFreq) * bobAmp
         : 0;
     const waddleAmp = sampleNumTrack(at.waddleAmp, shotLocal);
-    const waddleRollRad =
-      waddleAmp > 0 ? Math.sin(gaitSpeed > 0.05 ? gaitPhase : shotLocal * at.bobFreq) * waddleAmp * DEG2RAD : 0;
+    const waddleRollRad = run
+      ? run.waddleDeg * DEG2RAD
+      : waddleAmp > 0
+        ? Math.sin(gaitSpeed > 0.05 ? gaitPhase : shotLocal * at.bobFreq) * waddleAmp * DEG2RAD
+        : 0;
     const vib = sampleNumTrack(at.vibrate, shotLocal);
     const vibrateOffset: Vec3Tuple =
       vib > 0
@@ -388,8 +328,8 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
       beingId: member.beingId,
       visible: at.visible,
       pos: sampleVec3Track(at.at, shotLocal),
-      yawRad: sampleNumTrack(at.yaw, shotLocal) * DEG2RAD,
-      rotRad: [rotDeg[0] * DEG2RAD, rotDeg[1] * DEG2RAD, rotDeg[2] * DEG2RAD],
+      yawRad: run ? run.yawRad : sampleNumTrack(at.yaw, shotLocal) * DEG2RAD,
+      rotRad: [(rotDeg[0] + (run?.pitchDeg ?? 0)) * DEG2RAD, rotDeg[1] * DEG2RAD, rotDeg[2] * DEG2RAD],
       scale: sampleNumTrack(at.scale, shotLocal),
       pose: at.pose,
       gaitSpeed,
@@ -471,24 +411,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
     }
   }
 
-  // Editorial floating caption pill (exact envelope matching tick-video stitch_i2v.py)
-  let caption: EvaluatedCaption | null = null;
-  if (shot.caption) {
-    const rem = shotDuration - shotLocal;
-    const opIn = clamp01((shotLocal - shot.caption.inTime) / 0.22);
-    const opOut = clamp01((rem - shot.caption.outTime) / 0.20);
-    const eIn = applyEasing(opIn, 'ease-out-cubic');
-    const eOut = applyEasing(opOut, 'ease-out-cubic');
-    const opacity = eIn * eOut;
-    if (opacity > 0.005) {
-      caption = {
-        text: shot.caption.text,
-        dot: shot.caption.dot,
-        opacity,
-        slidePx: (1 - eIn) * 12,
-      };
-    }
-  }
+  const caption = evaluateCaption(scene, shot, time, shotLocal, shotDuration);
 
   return {
     sceneId: scene.id,
@@ -512,6 +435,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
     shockLines,
     caption,
     endCard: shot.endCard,
+    hud,
   };
 }
 

@@ -16,6 +16,9 @@ export {
   sampleVec2Track,
   sampleVec3Track,
 } from './cutscene.ts';
+export { evaluateHud, heartbeatTimes } from './hud.ts';
+export type { EvaluatedHud, EvaluatedLedgerRow } from './hud.ts';
+export { footfalls, runPose } from './motion.ts';
 export type {
   EvaluatedActor,
   EvaluatedAtmosphere,

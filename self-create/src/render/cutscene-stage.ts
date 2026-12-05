@@ -434,6 +434,62 @@ function paintActorFace(
     ctx.strokeStyle = ink;
     roundedRectPath(ctx, gx, gy, gw, gh, 22);
     ctx.stroke();
+  } else if (expression === 'eager') {
+    // The start of the day: wide bright eyes, lifted brows, a hopeful grin.
+    drawWhiteEye(exL, eyeY, eyeRx, eyeRy, lookX * 26, -lookY * 20, 30, 0, 0);
+    drawWhiteEye(exR, eyeY, eyeRx, eyeRy, lookX * 26, -lookY * 20, 30, 0, 0);
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 11;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(exL, eyeY - eyeRy + 14, 40, Math.PI * 1.25, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(exR, eyeY - eyeRy + 14, 40, Math.PI * 1.25, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.fillStyle = '#241c24';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5 - 52, h * 0.75);
+    ctx.quadraticCurveTo(w * 0.5, h * 0.77, w * 0.5 + 52, h * 0.75);
+    ctx.quadraticCurveTo(w * 0.5, h * 0.94, w * 0.5 - 52, h * 0.75);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 9;
+    ctx.stroke();
+  } else if (expression === 'dizzy') {
+    // Overwhelmed: spirals for eyes, turning opposite ways, and a wobbling mouth.
+    for (const [i, cx] of [exL, exR].entries()) {
+      ctx.beginPath();
+      ctx.ellipse(cx, eyeY, 66, 72, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbfbfd';
+      ctx.fill();
+      ctx.lineWidth = 11;
+      ctx.strokeStyle = ink;
+      ctx.stroke();
+      const turn = time * (i === 0 ? 11 : -13);
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let k = 0; k <= 70; k++) {
+        const a = turn + k * 0.27;
+        const r = 3 + k * 0.72;
+        const x = cx + Math.cos(a) * r;
+        const y = eyeY + Math.sin(a) * r;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    for (let k = 0; k <= 32; k++) {
+      const x = w * 0.5 - 70 + k * (140 / 32);
+      const y = h * 0.84 + Math.sin(k * 0.82 + time * 17) * 12;
+      if (k === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
   } else if (expression === 'conflict') {
     const cross = Math.abs(lookX) < 0.08 ? 16 : 0;
     drawWhiteEye(exL, eyeY, eyeRx * 1.02, eyeRy * 1.05, lookX * 34 + cross, -lookY * 22, 16, 0.06, -0.2);
@@ -872,7 +928,8 @@ function makeStickerTexture(text: string): CanvasTexture {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '900 84px "Avenir Next", ui-rounded, system-ui, sans-serif';
-  ctx.fillText(text, w * 0.5, h * 0.53);
+  const room = w - 76; // longer words are squeezed to sit inside the border
+  ctx.fillText(text, w * 0.5, h * 0.53, room);
   const tex = new CanvasTexture(c);
   tex.colorSpace = SRGBColorSpace;
   tex.anisotropy = 4;
@@ -3175,6 +3232,165 @@ export class CutsceneStage {
       return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
     }
 
+    // 27. The notes Tick has saved, carried in a leaning stack that grows all day
+    if (kind === 'note-stack') {
+      const max = Math.round(baseNum('max', 44));
+      const colors = [hexRgb('#f7eed8'), hexRgb('#f5e28c'), hexRgb('#fbf8ef'), hexRgb('#f4c9bd')];
+      const slab = new BoxGeometry(0.46, 0.034, 0.34);
+      const sheets: Group[] = [];
+      for (let i = 0; i < max; i++) {
+        const g = new Group();
+        this.addCelMesh(g, slab, colors[(i * 7) % colors.length], ownedGeos, { isBox: true, outline: 0.4, castShadow: i % 3 === 0 });
+        group.add(g);
+        sheets.push(g);
+      }
+      slab.dispose();
+      return {
+        id,
+        kind,
+        def,
+        group,
+        dotAnchor: null,
+        update: (prop, shotLocal) => {
+          const count = pNum(prop.params, 'count', 6);
+          const sway = pNum(prop.params, 'sway', 0.06);
+          for (let i = 0; i < sheets.length; i++) {
+            const g = sheets[i];
+            const in_ = Math.max(0, Math.min(1, count - i));
+            g.visible = in_ > 0.01;
+            if (!g.visible) continue;
+            const up = i / max;
+            const lean = Math.sin(shotLocal * 7.4 + i * 0.12) * sway * up * (0.4 + up * 2);
+            // The newest sheet drops onto the pile.
+            g.position.set(
+              Math.sin(i * 91.7) * 0.045 + lean,
+              i * 0.037 + (1 - in_) * 0.5,
+              Math.cos(i * 53.3) * 0.035 + lean * 0.4,
+            );
+            g.rotation.set(0, Math.sin(i * 37.1) * 0.32, -lean * 0.7);
+          }
+        },
+        dispose,
+      };
+    }
+
+    // 28. Notes torn loose and circling: the day's paperwork as weather
+    if (kind === 'note-storm') {
+      const count = Math.round(baseNum('count', 120));
+      const sheetGeo = new PlaneGeometry(0.3, 0.4, 3, 1);
+      const pa = sheetGeo.getAttribute('position');
+      for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getX(i) * 9) * 0.04);
+      pa.needsUpdate = true;
+      ownedGeos.push(sheetGeo);
+      const mats = [
+        new MeshBasicNodeMaterial({ map: this.sharedReceiptTex, side: DoubleSide, toneMapped: false }),
+        new MeshBasicNodeMaterial({ color: new Color(0xf5e28c), side: DoubleSide, toneMapped: false }),
+        new MeshBasicNodeMaterial({ color: new Color(0xf2b4a6), side: DoubleSide, toneMapped: false }),
+      ];
+      ownedMats.push(...mats);
+      const hash = (i: number, k: number) => {
+        const v = Math.sin(i * 127.1 + k * 311.7) * 43758.5453;
+        return v - Math.floor(v);
+      };
+      const sheets = Array.from({ length: count }, (_, i) => {
+        const m = new Mesh(sheetGeo, mats[i % 7 === 3 ? 2 : i % 3 === 1 ? 1 : 0]);
+        group.add(m);
+        return { m, a: hash(i, 1) * Math.PI * 2, r: hash(i, 2), y: hash(i, 3), v: 0.6 + hash(i, 4) * 0.8, tilt: hash(i, 5) * 6 };
+      });
+      return {
+        id,
+        kind,
+        def,
+        group,
+        dotAnchor: null,
+        update: (prop, shotLocal) => {
+          const radius = pNum(prop.params, 'radius', 2.6);
+          const inner = pNum(prop.params, 'inner', 1.15); // keeps the middle clear, so Tick reads
+          const height = pNum(prop.params, 'height', 3.6);
+          const spin = pNum(prop.params, 'spin', 2.2); // radians/s, integrated by the track given as `turn`
+          const turn = pNum(prop.params, 'turn', spin * shotLocal);
+          const amount = pNum(prop.params, 'amount', 1);
+          const shown = Math.round(count * Math.max(0, Math.min(1, amount)));
+          for (let i = 0; i < sheets.length; i++) {
+            const p = sheets[i];
+            p.m.visible = i < shown;
+            if (!p.m.visible) continue;
+            const a = p.a + turn * p.v;
+            const r = inner + p.r * radius;
+            const y = ((p.y * height + shotLocal * 0.5 * p.v) % height + height) % height;
+            p.m.position.set(Math.cos(a) * r, y + Math.sin(shotLocal * 3 * p.v + p.tilt) * 0.12, Math.sin(a) * r * 0.8);
+            p.m.rotation.set(shotLocal * 3.2 * p.v + p.tilt, -a, shotLocal * 2.1 + p.tilt);
+          }
+        },
+        dispose,
+      };
+    }
+
+    // 29. One card of a hand-kept ranking: its place, what it is, what it's worth
+    if (kind === 'rank-card') {
+      const cw = 768;
+      const ch = 160;
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d')!;
+      const tex = new CanvasTexture(canvas);
+      tex.colorSpace = SRGBColorSpace;
+      tex.anisotropy = 4;
+      ownedTexs.push(tex);
+      const w = baseNum('w', 2.2);
+      const geo = new PlaneGeometry(w, (w * ch) / cw);
+      ownedGeos.push(geo);
+      const mat = new MeshBasicNodeMaterial({ map: tex, side: DoubleSide, toneMapped: false });
+      ownedMats.push(mat);
+      group.add(new Mesh(geo, mat));
+      const pin = new SphereGeometry(0.06, 10, 8);
+      this.addCelMesh(group, pin, hexRgb('#3685f0'), ownedGeos, { pos: [-w * 0.47, (w * ch) / cw * 0.38, 0.05], outline: 0.6 });
+      pin.dispose();
+      let lastSig = '';
+      return {
+        id,
+        kind,
+        def,
+        group,
+        dotAnchor: null,
+        update: (prop) => {
+          const rank = pStr(prop.params, 'rank', '?');
+          const name = pStr(prop.params, 'name', '#418');
+          const value = pStr(prop.params, 'value', '$0');
+          const state = pStr(prop.params, 'state', 'ok'); // 'ok' | 'wrong'
+          const sig = `${rank}|${name}|${value}|${state}`;
+          if (sig === lastSig) return;
+          lastSig = sig;
+          const wrong = state === 'wrong';
+          ctx.fillStyle = wrong ? '#f6cfc6' : '#fbf5e6';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.strokeStyle = wrong ? '#9e1b20' : '#33271a';
+          ctx.lineWidth = 14;
+          ctx.strokeRect(7, 7, cw - 14, ch - 14);
+          ctx.fillStyle = wrong ? '#c9262b' : '#33271a';
+          ctx.beginPath();
+          ctx.arc(98, ch * 0.5, 52, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fffaf0';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.font = '900 70px "Avenir Next", ui-rounded, system-ui, sans-serif';
+          ctx.fillText(rank, 98, ch * 0.52);
+          ctx.fillStyle = '#241910';
+          ctx.textAlign = 'left';
+          ctx.font = '900 76px "Avenir Next", ui-rounded, system-ui, sans-serif';
+          ctx.fillText(name, 185, ch * 0.52);
+          ctx.textAlign = 'right';
+          ctx.fillStyle = wrong ? '#9e1b20' : '#241910';
+          ctx.font = '800 72px "Menlo", ui-monospace, monospace';
+          ctx.fillText(value, cw - 44, ch * 0.52);
+          tex.needsUpdate = true;
+        },
+        dispose,
+      };
+    }
+
     return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
   }
 
@@ -3291,7 +3507,7 @@ export class CutsceneStage {
       const ly = Math.round(act.look[1] * 25) / 25;
       const bl = Math.round(act.blink * 20) / 20;
       const tBucket =
-        act.expression === 'panic' || act.expression === 'frenzy' || act.expression === 'awe' || act.expression === 'joy' || act.expression === 'teal-panic'
+        act.expression === 'panic' || act.expression === 'frenzy' || act.expression === 'awe' || act.expression === 'joy' || act.expression === 'teal-panic' || act.expression === 'dizzy'
           ? Math.floor(shotLocal * 24)
           : 0;
       const key = `${act.expression}|${lx}|${ly}|${bl}|${tBucket}`;

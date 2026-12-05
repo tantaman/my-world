@@ -1,11 +1,15 @@
 /**
- * Complete 52.00-second animated short ("Tick — Rindle Marketing Short") authored
- * declaratively as the first scripted cutscene in self-create's pure SCL `defscene` DSL!
+ * "Tick", a 76-second short for Rindle, written as a `defscene`.
  *
- * Faithful to media/tick-video/SCRIPT.md & stills/shot_01..12.jpg + Shot 13 vector End Card:
- *   - Act 1 — The Polling Loop     (0.00 – 24.55s, Shots 01–07)
- *   - Act 2 — Rindle Descends      (24.55 – 36.95s, Shots 08–10)
- *   - Act 3 — Calm Payoff & Card   (36.95 – 52.00s, Shots 11–13)
+ * Act 1 is one day in the life of an agent that polls (0 – 50.4s): it checks,
+ * writes the answer down, finds it stale the moment it turns round, runs back,
+ * and ends up stitching and re-ranking a pile of notes that never agree. The
+ * cuts, the clock, the heartbeat and the red edge all tighten until it stops.
+ * Act 2 (50.4 – 61.1s) Rindle comes down. Act 3 (61.1 – 76s) answers each of
+ * those pains with the same list, now changing in place while Tick sits still.
+ *
+ * Positions: +x is east, along the shops; the camera mostly looks north (-z),
+ * so a yaw of 0 faces it, 90 faces east and -90 west.
  */
 export const TICK_SCENE_SCL = `
 (ns rindle.tick.movie)
@@ -88,15 +92,137 @@ export const TICK_SCENE_SCL = `
    :fog-strength 0.32
    :shadow-opacity 0.22})
 
+;; Early light, still hopeful.
+(def atm-morning
+  (merge atm-sunlit
+    {:sky-top (rgb "#8fc0e8") :sky-bottom (rgb "#ffe3c2") :sun-glow 0.45 :key-dir [-0.7 0.55 0.46]
+     :light-tint (rgb "#fff0da") :shade-tint (rgb "#cfc5d6") :fog-color (rgb "#f3dcc4") :fog-strength 0.36}))
+
+;; The middle of the afternoon: the colour has gone out of it.
+(def atm-grind
+  (merge atm-overcast
+    {:sky-top (rgb "#5b7189") :sky-bottom (rgb "#9fadb9") :light-tint (rgb "#d6dbe4") :shade-tint (rgb "#a2abc0")
+     :fog-color (rgb "#8796a8") :ambient-lift 0.02}))
+
+;; Overload.
+(def atm-storm
+  (merge atm-overcast-tight
+    {:sky-top (rgb "#333b52") :sky-bottom (rgb "#8a6c70") :light-tint (rgb "#e6d3d0") :shade-tint (rgb "#8d84a2")
+     :fog-color (rgb "#5d5468") :fog-near 10.0 :fog-far 34.0 :fog-strength 0.8 :ambient-lift -0.01}))
+
+;; Evening, spent.
+(def atm-dusk
+  (merge atm-overcast
+    {:sky-top (rgb "#3d4a6b") :sky-bottom (rgb "#c4968a") :light-tint (rgb "#d8c2c4") :shade-tint (rgb "#8a86a8")
+     :fog-color (rgb "#8a7a8e") :ambient-lift 0.0 :shadow-opacity 0.28}))
+
 (def warm-flash (rgb "#fff3d6"))
+(def alarm-flash (rgb "#ff7a5c"))
 (def orange-dot (rgb "#ff4d00"))
 
-;; ── Complete 52.00s Cutscene Definition ──────────────────────────────────
+;; ── How Tick moves ───────────────────────────────────────────────────────
+
+;; The pencil arm going over the same line, from one second to another.
+(defn scribble [from to]
+  (vec (map (fn [i] (kf (+ from (* i 0.085)) (if (even? i) [-58 40 -12] [-46 22 -30])))
+            (range (int (/ (- to from) 0.085))))))
+
+;; The kitchen timer on its spring, thrown side to side.
+(defn wag [from to period amp pitch]
+  (vec (map (fn [i] (kf (+ from (* i period)) [pitch 0 (if (even? i) (- amp) amp)]))
+            (range (inc (int (/ (- to from) period)))))))
+
+(def dial-at {:actor :tick :joint :timer :offset [0 0.50 0.088]})
+
+;; What Tick has about them while on their feet: timer, pencil, clipboard, the
+;; curls of receipt out of their head, and the stack of notes as it grows.
+(defn kit [dur ring notes-from notes-to]
+  {:timer-dial-tick {:attach dial-at :params {:hand [(kf 0.0 0) (kf dur (* dur 240))] :ringing ring}}
+   :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.60 0.14] :rot [82 0 36]} :scale 0.85}
+   :clipboard-tick  {:attach {:actor :tick :joint :arm-left :offset [0.12 -0.60 0.22] :rot [18 -32 -12]} :scale 0.96}
+   :curl-left       {:attach {:actor :tick :offset [-0.20 1.72 0.10] :rot [0 0 18]} :scale 0.8
+                     :params {:speed 12.0 :amp 0.08 :lift 0.16 :dir -1}}
+   :curl-right      {:attach {:actor :tick :offset [0.16 1.72 0.14] :rot [0 0 -14]} :scale 0.74
+                     :params {:speed 11.0 :amp 0.07 :lift 0.14 :dir 1}}
+   :notes-tick      {:attach {:actor :tick :offset [0.86 0.62 0.30]} :scale 0.92
+                     :params {:count [(kf 0.0 notes-from) (kf dur notes-to)] :sway 0.07}}})
+
+;; ── The shop boards ──────────────────────────────────────────────────────
+
+;; A split-flap's bottom row over a shot: what it opens on, then each
+;; [time new-value] it flips to.
+(defn flips [init changes]
+  (if (empty? changes)
+    {:row2a init :row2b init :flip 0.0}
+    {:row2a (vec (concat [(kf 0.0 init)]
+                         (map-indexed (fn [i c] (kf (first c) (if (= i 0) init (second (nth changes (dec i))))))
+                                      changes)))
+     :row2b (vec (concat [(kf 0.0 (second (first changes)))]
+                         (map (fn [c] (kf (first c) (second c))) changes)))
+     :flip  (vec (concat [(kf 0.0 0.0)]
+                         (mapcat (fn [c] [(kf (first c) 0.0 :step) (kf (+ (first c) 0.24) 1.0 :ease-in-out-quad)])
+                                 changes)))}))
+
+(defn board [pos yaw row1 init changes]
+  {:at pos :rot [0 yaw 0] :params (merge {:row1 row1 :sticker 0.0} (flips init changes))})
+
+(defn orders-board [yaw init changes] (board [-0.9 0.22 -3.0] yaw "ORDER #418" init changes))
+(defn stock-board [yaw init changes] (board [7.4 0.22 -3.0] yaw "SKU-9" init changes))
+(defn billing-board [yaw init changes] (board [15.0 0.22 -3.0] yaw "BILL #418" init changes))
+
+;; A new answer every so often, for as long as the shot lasts.
+(defn churn [values period dur]
+  (vec (map (fn [i] [(+ 0.12 (* i period)) (nth values (mod (inc i) (count values)))])
+            (range (int (/ (- dur 0.4) period))))))
+
+;; ── The hand-kept ranking (shot 10) ──────────────────────────────────────
+
+(def rank-y [2.62 2.08 1.54 1.00])
+
+;; A card's path down the board: [time place] pairs, popping forward as it's
+;; carried from one place to the next.
+(defn card-path [x moves]
+  (vec (concat
+         [(kf 0.0 [x (nth rank-y (second (first moves))) -2.18])]
+         (mapcat (fn [i]
+                   (let [prev (second (nth moves i))
+                         m (nth moves (inc i))
+                         t (first m)
+                         y0 (nth rank-y prev)
+                         y1 (nth rank-y (second m))]
+                     [(kf t [x y0 -2.18])
+                      (kf (+ t 0.14) [(+ x 0.16) (* 0.5 (+ y0 y1)) (+ -1.72 (* 0.05 (second m)))] :ease-out-quad)
+                      (kf (+ t 0.30) [x y1 -2.18] :ease-in-out-quad)]))
+                 (range (dec (count moves)))))))
+
+;; ── The notes ledger ─────────────────────────────────────────────────────
+
+(defn note [at key label value] {:at at :op :note :key key :label label :value value})
+(defn stale [at key] {:at at :op :stale :key key})
+(defn clash [at a b] {:at at :op :conflict :keys [a b]})
+(defn row [at key label value score] {:at at :op :set :key key :label label :value value :score score})
+
+(def ord-label "ORDER #418")
+(def stk-label "SKU-9 STOCK")
+(def bil-label "BILL #418")
+
+;; Overload: notes faster than anyone can read, each undoing the last.
+(def flood
+  (vec (mapcat (fn [i]
+                 (let [t (+ 40.9 (* i 0.21))
+                       k (nth [:ord :stk :bil] (mod i 3))
+                       label (nth [ord-label stk-label bil-label] (mod i 3))
+                       value (nth ["OPEN" "9 LEFT" "REFUNDED" "CANCELLED" "0 LEFT" "PAID" "SHIPPED" "SOLD OUT" "DISPUTED"] (mod i 9))]
+                   [(stale t k) (note (+ t 0.07) k label value)
+                    (clash (+ t 0.14) k (nth [:stk :bil :ord] (mod i 3)))]))
+               (range 23))))
+
+;; ── Complete 76.00s Cutscene Definition ──────────────────────────────────
 
 (defscene :scene/tick-rindle
   {:name        "Tick — Rindle Short"
    :world       :world/tick-market-plaza
-   :duration    52.0
+   :duration    76.0
    :fps         24
    :aspect      [16 9]
    :audio-track "./audio/tick-soundtrack.m4a"
@@ -105,7 +231,62 @@ export const TICK_SCENE_SCL = `
    :fade-color  (rgb "#171411")
    :vignette    0.11
 
-   ;; ── Cast (Tick + Teal Timer-Bots + Core Roster Cameos!) ──────────────
+   ;; ── The day's tally, drawn over the shots that ask for it ─────────────
+   :hud
+   {:clock  [(kf 0.0 540) (kf 4.0 541) (kf 6.8 543) (kf 12.0 558) (kf 17.4 615) (kf 21.6 680) (kf 26.8 905)
+             (kf 29.8 955) (kf 33.0 995) (kf 40.8 1062) (kf 46.0 1130) (kf 64.9 540 :step) (kf 76.0 556)]
+    :polls  [(kf 0.0 0) (kf 4.9 0) (kf 5.0 1 :step) (kf 8.8 1) (kf 8.9 2 :step) (kf 12.0 9) (kf 17.4 46)
+             (kf 21.6 138) (kf 26.8 611) (kf 33.0 1204) (kf 40.8 2290) (kf 46.0 4871 :ease-in-quad)]
+    :stress [(kf 0.0 0.0) (kf 9.9 0.0) (kf 10.4 0.24) (kf 13.6 0.30) (kf 16.2 0.34) (kf 16.5 0.46) (kf 21.6 0.56)
+             (kf 26.8 0.76) (kf 29.8 0.64) (kf 33.0 0.60) (kf 38.2 0.78) (kf 38.3 0.55) (kf 40.8 0.66)
+             (kf 45.8 1.0 :ease-in-quad) (kf 46.0 0.0 :step)]
+    :ledger
+    (vec (concat
+      [(note 5.0 :ord ord-label "OPEN")
+       (note 8.9 :stk stk-label "12 LEFT")
+       (stale 10.15 :ord)
+       (note 15.1 :ord ord-label "CANCELLED")
+       (stale 16.35 :stk)
+       (note 18.5 :stk stk-label "SOLD OUT")
+       (note 20.1 :bil bil-label "PAID")
+       (stale 20.95 :stk)
+       (stale 21.3 :ord)
+       (note 21.95 :ord ord-label "REOPENED")
+       (stale 22.45 :bil)
+       (note 22.9 :bil bil-label "REFUNDED")
+       (note 23.3 :stk stk-label "3 LEFT")
+       (stale 23.85 :ord)
+       (note 24.15 :ord ord-label "PENDING")
+       (stale 24.8 :stk)
+       (note 25.15 :stk stk-label "0 LEFT")
+       (stale 25.55 :bil)
+       (note 25.85 :bil bil-label "PAID")
+       (stale 26.3 :ord)
+       (note 26.55 :ord ord-label "SHIPPED")
+       (clash 27.7 :ord :bil)
+       (stale 28.7 :stk)
+       (note 28.95 :stk stk-label "9 LEFT")
+       (stale 30.75 :ord)
+       (note 31.35 :ord ord-label "CANCELLED")
+       (clash 32.1 :ord :bil)]
+      flood
+      ;; Act 3: one query, and its rows move by themselves.
+      [{:at 64.9 :op :live}
+       (row 64.9 :a "Order #418" "$90"  90)
+       (row 64.9 :b "Order #422" "$75"  75)
+       (row 64.9 :c "Order #431" "$60"  60)
+       (row 64.9 :d "Order #407" "$40"  40)
+       (row 66.2 :c "Order #431" "$120" 120)
+       (row 67.5 :d "Order #407" "$150" 150)
+       (row 68.8 :a "Order #418" "$15"  15)
+       (row 70.0 :b "Order #422" "$180" 180)]))}
+
+   ;; A caption that runs across the cuts of the montage.
+   :captions
+   [{:from 21.7 :to 26.75 :text "Run back. Check again. Write it down. Again."}
+    {:from 68.5 :to 70.8 :text "The world keeps moving. Your agent stays calm." :dot true}]
+
+   ;; ── Cast ─────────────────────────────────────────────────────────────
    :cast
    {:tick    {:being :being/tick           :scale 1.00}
     :frog    {:being :being/sprocket-frog  :scale 0.88}
@@ -114,7 +295,7 @@ export const TICK_SCENE_SCL = `
     :teal-1  {:being :being/teal-bot       :scale 0.86}
     :teal-2  {:being :being/teal-bot       :scale 0.88}}
 
-   ;; ── Dynamic Storyboard Props ─────────────────────────────────────────
+   ;; ── Props ────────────────────────────────────────────────────────────
    :props
    {:timer-dial-tick   {:kind :timer-dial :params {:r 0.21}}
     :timer-dial-teal1  {:kind :timer-dial :params {:r 0.19}}
@@ -125,16 +306,53 @@ export const TICK_SCENE_SCL = `
     :pencil-tick       {:kind :pencil}
     :pencil-ground     {:kind :pencil}
     :pencil-head       {:kind :pencil}
+    :notes-tick        {:kind :note-stack :params {:max 44}}
+    :notes-ground      {:kind :note-stack :params {:max 34}}
+    :notes-ground-2    {:kind :note-stack :params {:max 28}}
+    :storm             {:kind :note-storm :params {:count 130}}
 
     ;; Paper ribbons (dragging tail, whipping sprint tails, top slot curls, ERR slip)
     :ribbon-drag       {:kind :ribbon :params {:mode "drag" :length 5.8 :width 0.32}}
-    :ribbon-whip-1     {:kind :ribbon :params {:mode "whip" :length 4.4 :width 0.34}}
-    :ribbon-whip-2     {:kind :ribbon :params {:mode "whip" :length 4.8 :width 0.28}}
+    :ribbon-whip-1     {:kind :ribbon :params {:mode "whip" :length 3.4 :width 0.30}}
     :ribbon-teal-1     {:kind :ribbon :params {:mode "whip" :length 2.8 :width 0.22}}
     :ribbon-teal-2     {:kind :ribbon :params {:mode "whip" :length 3.1 :width 0.24}}
     :curl-left         {:kind :ribbon :params {:mode "curl" :length 0.78 :width 0.24 :dir -1}}
     :curl-right        {:kind :ribbon :params {:mode "curl" :length 0.76 :width 0.24 :dir 1}}
     :curl-err          {:kind :ribbon :params {:mode "err"  :length 0.62 :width 0.32}}
+
+    :board-billing     {:kind :split-flap :params {:header "BILLING" :w 1.66 :h 2.02}}
+    :sfx-bang          {:kind :comic-text :params {:text "!"      :fill "#ffe44d" :accent "#ff801a" :stroke "#8c1616" :w 0.80 :h 0.82}}
+    :sfx-stale-1       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
+    :sfx-stale-2       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
+    :sfx-stale-3       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
+    :dust              {:kind :steam-puff :params {:count 6 :color (rgb "#f3ead8") :shade (rgb "#d4c6aa")}}
+
+    ;; The pinboard of joins (shot 09)
+    :cork              {:kind :box :params {:size [5.0 2.9 0.14] :color (rgb "#b98552")}}
+    :cork-post         {:kind :box :params {:size [0.16 1.2 0.16] :color (rgb "#7a5434")}}
+    :cork-post-2       {:kind :box :params {:size [0.16 1.2 0.16] :color (rgb "#7a5434")}}
+    :pin-ord-a         {:kind :receipt :params {:title "ORDERS"  :line1 "#418:" :line2 "SHIPPED"   :w 0.92 :h 1.18 :pin-y 0.46}}
+    :pin-ord-b         {:kind :receipt :params {:title "ORDERS"  :line1 "#418:" :line2 "CANCELLED" :w 0.92 :h 1.18 :pin-y 0.46}}
+    :pin-stk           {:kind :receipt :params {:title "STOCK"   :line1 "SKU-9" :line2 "9 LEFT"    :w 0.92 :h 1.18 :pin-y 0.46}}
+    :pin-bil           {:kind :receipt :params {:title "BILLING" :line1 "#418:" :line2 "PAID"      :w 0.92 :h 1.18 :pin-y 0.46 :folded true}}
+    :pin-old-1         {:kind :receipt :params {:title "ORDERS"  :line1 "#418:" :line2 "OPEN"      :w 0.66 :h 0.84 :pin-y 0.30}}
+    :pin-old-2         {:kind :receipt :params {:title "STOCK"   :line1 "SKU-9" :line2 "SOLD OUT"  :w 0.66 :h 0.84 :pin-y 0.30}}
+    :pin-old-3         {:kind :receipt :params {:title "BILLING" :line1 "#418:" :line2 "REFUNDED"  :w 0.66 :h 0.84 :pin-y 0.30}}
+    :join-ord-stk      {:kind :yarn :params {:from [9.55 2.50 -2.28] :to [11.05 2.50 -2.28] :r 0.030 :sag 0.22}}
+    :join-stk-bil      {:kind :yarn :params {:from [11.05 2.50 -2.28] :to [12.5 2.42 -2.28] :r 0.030 :sag 0.20}}
+    :join-new          {:kind :yarn :params {:from [10.15 1.28 -2.18] :to [12.5 2.42 -2.26] :r 0.030 :sag 0.12 :knot true}}
+    :join-web-1        {:kind :yarn :params {:from [9.55 2.50 -2.24] :to [11.7 1.10 -2.24] :r 0.024 :sag 0.16}}
+    :join-web-2        {:kind :yarn :params {:from [10.4 1.05 -2.22] :to [12.9 1.30 -2.22] :r 0.024 :sag 0.24}}
+    :join-web-3        {:kind :yarn :params {:from [9.0 1.35 -2.20] :to [11.05 2.50 -2.20] :r 0.024 :sag 0.10}}
+    :join-web-4        {:kind :yarn :params {:from [10.15 1.28 -2.16] :to [12.9 1.30 -2.16] :r 0.024 :sag 0.30}}
+
+    ;; The hand-kept ranking (shot 10)
+    :rank-backing      {:kind :box :params {:size [2.75 2.75 0.14] :color (rgb "#b98552")}}
+    :rank-title        {:kind :sticker :params {:text "TOP ORDERS" :w 2.1 :h 0.52}}
+    :rank-a            {:kind :rank-card :params {:w 2.35}}
+    :rank-b            {:kind :rank-card :params {:w 2.35}}
+    :rank-c            {:kind :rank-card :params {:w 2.35}}
+    :rank-d            {:kind :rank-card :params {:w 2.35}}
 
     ;; Comic SFX callouts & motion guides
     :sfx-ding-l        {:kind :comic-text :params {:text "DING!"  :fill "#fff0a6" :accent "#e6b84c" :stroke "#3d2a12" :w 1.22 :h 0.54}}
@@ -204,295 +422,540 @@ export const TICK_SCENE_SCL = `
     :lamp-halo-1       {:kind :lamp-halo :params {:r 1.8 :h 2.6 :opacity 0.56}}
     :lamp-halo-2       {:kind :lamp-halo :params {:r 1.8 :h 2.6 :opacity 0.46}}}
 
-   ;; ── Procedural Fallback Audio Cues (used when audio-track isn't playing) ─
+   ;; ── Procedural fallback cues (used when the audio track isn't playing; the
+   ;;    mastered track is built from these and the scene by tools/build-tick-audio.mjs) ─
    :cues
-   [{:at 0.22 :sound :sound/tick-clock   :pitch 1.0  :gain 0.4}
-    {:at 0.70 :sound :sound/tick-clock   :pitch 0.92 :gain 0.35}
-    {:at 1.18 :sound :sound/tick-clock   :pitch 1.0  :gain 0.4}
-    {:at 1.66 :sound :sound/tick-clock   :pitch 0.92 :gain 0.35}
-    {:at 2.14 :sound :sound/tick-clock   :pitch 1.0  :gain 0.4}
-    {:at 2.62 :sound :sound/tick-clock   :pitch 0.92 :gain 0.35}
-    {:at 3.10 :sound :sound/tick-clock   :pitch 1.0  :gain 0.4}
-    {:at 4.08 :sound :sound/tick-ding    :pitch 1.0  :gain 0.85}
-    {:at 5.25 :sound :sound/tick-ding    :pitch 1.03 :gain 0.85}
-    {:at 8.65 :sound :sound/tick-flap    :pitch 1.0  :gain 0.8}
-    {:at 12.15 :sound :sound/kettle-whistle :pitch 1.0 :gain 0.65}
-    {:at 14.10 :sound :sound/tick-pin    :pitch 1.0  :gain 0.6}
-    {:at 14.40 :sound :sound/tick-yarn   :pitch 1.0  :gain 0.6}
-    {:at 15.45 :sound :sound/tick-yarn   :pitch 1.24 :gain 0.6}
-    {:at 16.70 :sound :sound/tick-stop   :pitch 1.0  :gain 0.9}
-    {:at 19.68 :sound :sound/tick-whoosh :pitch 1.0  :gain 0.75}
-    {:at 21.85 :sound :sound/tick-sigh   :pitch 1.0  :gain 0.65}
-    {:at 23.05 :sound :sound/tick-err    :pitch 1.0  :gain 0.7}
-    {:at 24.70 :sound :sound/tick-choir  :pitch 0.88 :gain 0.7}
-    {:at 28.08 :sound :sound/tick-choir  :pitch 1.0  :gain 0.8}
-    {:at 29.85 :sound :sound/tick-ping   :pitch 1.19 :gain 0.85}
-    {:at 33.15 :sound :sound/tick-boing  :pitch 1.0  :gain 0.85}
-    {:at 34.45 :sound :sound/tick-chord  :pitch 1.0  :gain 0.6}
-    {:at 38.10 :sound :sound/tick-ping   :pitch 1.0  :gain 0.9}
-    {:at 39.65 :sound :sound/tick-ping   :pitch 1.0  :gain 0.65}
-    {:at 43.55 :sound :sound/tick-ping   :pitch 1.0  :gain 0.75}
-    {:at 46.88 :sound :sound/tick-chord  :pitch 0.75 :gain 0.7}
-    {:at 47.53 :sound :sound/tick-ping   :pitch 1.19 :gain 0.9}]
+   [{:at 5.0 :sound :sound/tick-scribble}
+    {:at 8.9 :sound :sound/tick-scribble}
+    {:at 9.9 :sound :sound/tick-flap}
+    {:at 10.15 :sound :sound/tick-stale}
+    {:at 10.45 :sound :sound/tick-stop :gain 0.5}
+    {:at 12.02 :sound :sound/tick-ding}
+    {:at 12.8 :sound :sound/tick-ding :pitch 1.04}
+    {:at 15.1 :sound :sound/tick-scribble}
+    {:at 16.1 :sound :sound/tick-flap}
+    {:at 16.2 :sound :sound/kettle-whistle :gain 0.55}
+    {:at 16.35 :sound :sound/tick-stale}
+    {:at 18.5 :sound :sound/tick-scribble}
+    {:at 20.1 :sound :sound/tick-scribble}
+    {:at 20.7 :sound :sound/tick-flap}
+    {:at 20.95 :sound :sound/tick-stale}
+    {:at 21.1 :sound :sound/tick-flap}
+    {:at 21.3 :sound :sound/tick-stale :pitch 1.1}
+    {:at 21.62 :sound :sound/tick-whoosh :gain 0.6}
+    {:at 22.7 :sound :sound/tick-flap}
+    {:at 23.7 :sound :sound/tick-whoosh :gain 0.5}
+    {:at 24.65 :sound :sound/tick-flap}
+    {:at 25.4 :sound :sound/tick-ding :pitch 1.12 :gain 0.6}
+    {:at 26.15 :sound :sound/tick-flap}
+    {:at 26.35 :sound :sound/tick-flap :pitch 1.15}
+    {:at 26.55 :sound :sound/tick-flap :pitch 1.3}
+    {:at 27.0 :sound :sound/tick-pin}
+    {:at 27.3 :sound :sound/tick-yarn}
+    {:at 28.4 :sound :sound/tick-yarn :pitch 1.24}
+    {:at 30.6 :sound :sound/tick-flap}
+    {:at 30.75 :sound :sound/tick-snap}
+    {:at 31.4 :sound :sound/tick-pin}
+    {:at 31.7 :sound :sound/tick-yarn :pitch 1.35}
+    {:at 32.2 :sound :sound/tick-yarn :pitch 1.5}
+    {:at 33.95 :sound :sound/tick-stale}
+    {:at 34.3 :sound :sound/tick-flap :pitch 1.2}
+    {:at 35.05 :sound :sound/tick-stale :pitch 1.08}
+    {:at 35.35 :sound :sound/tick-flap :pitch 1.3}
+    {:at 35.95 :sound :sound/tick-stale :pitch 1.16}
+    {:at 36.2 :sound :sound/tick-flap :pitch 1.4}
+    {:at 36.6 :sound :sound/tick-stale :pitch 1.24}
+    {:at 36.95 :sound :sound/tick-stale :pitch 1.32}
+    {:at 37.3 :sound :sound/tick-snap}
+    {:at 38.2 :sound :sound/tick-stop}
+    {:at 40.8 :sound :sound/tick-whoosh}
+    {:at 42.4 :sound :sound/tick-ding :pitch 1.1}
+    {:at 43.6 :sound :sound/tick-ding :pitch 1.18}
+    {:at 44.4 :sound :sound/tick-ding :pitch 1.26}
+    {:at 45.0 :sound :sound/tick-ding :pitch 1.34}
+    {:at 45.45 :sound :sound/tick-ding :pitch 1.42}
+    {:at 45.98 :sound :sound/tick-stop :gain 1.2}
+    {:at 46.2 :sound :sound/tick-whoosh :gain 0.6}
+    {:at 47.8 :sound :sound/tick-sigh}
+    {:at 49.3 :sound :sound/tick-err}
+    {:at 50.5 :sound :sound/tick-choir :pitch 0.88 :gain 0.7}
+    {:at 53.35 :sound :sound/tick-choir :gain 0.8}
+    {:at 55.1 :sound :sound/tick-ping :pitch 1.19 :gain 0.85}
+    {:at 57.9 :sound :sound/tick-boing :gain 0.85}
+    {:at 59.2 :sound :sound/tick-chord :gain 0.6}
+    {:at 62.25 :sound :sound/tick-ping :gain 0.9}
+    {:at 63.8 :sound :sound/tick-ping :gain 0.65}
+    {:at 66.2 :sound :sound/tick-ping :gain 0.6}
+    {:at 67.5 :sound :sound/tick-ping :pitch 1.12 :gain 0.6}
+    {:at 68.8 :sound :sound/tick-ping :pitch 0.9 :gain 0.6}
+    {:at 70.0 :sound :sound/tick-ping :pitch 1.19 :gain 0.6}
+    {:at 71.12 :sound :sound/tick-chord :pitch 0.75 :gain 0.7}
+    {:at 71.78 :sound :sound/tick-ping :pitch 1.19 :gain 0.9}]
 
    ;; ══════════════════════════════════════════════════════════════════════
-   ;; 13 STORYBOARD SHOTS (52.00s exact @ 24 fps = 1,248 frames)
+   ;; SHOTS
    ;; ══════════════════════════════════════════════════════════════════════
    :shots
-   [;; ── SHOT 01: The Drag (0.00 – 4.00s) ─────────────────────────────────
+   [;; ── SHOT 01: Morning (0.00 – 4.00s) ──────────────────────────────────
     (shot :01
-      {:title "The Drag"
+      {:title "Morning"
        :from 0.00 :to 4.00
-       :caption {:text "Your agent works in a live world." :in 0.55 :out 0.35 :dot false}
+       :caption {:text "Your agent works in a live world." :in 0.55 :out 0.15 :dot false}
        :camera
-       {:pos  [(kf 0.0 [-6.8 2.25 6.45]) (kf 4.0 [-4.4 2.25 6.45] :linear)]
-        :look [(kf 0.0 [2.8 1.98 -1.1]) (kf 4.0 [5.2 1.98 -1.1] :linear)]
-        :fov  44
-        :outline-dist 7.8}
-       :atmosphere atm-overcast
+       {:follow :tick :follow-lag 0.2
+        :pos  [(kf 0.0 [4.6 1.7 5.6]) (kf 4.0 [2.4 1.75 5.0] :ease-in-out-sine)]
+        :look [(kf 0.0 [1.2 1.35 0.0]) (kf 4.0 [0.5 1.45 -0.2] :ease-in-out-sine)]
+        :fov  38
+        :outline-dist 6.2}
+       :atmosphere atm-morning
        :actors
        {:tick
-        {:at [(kf 0.0 [-0.8 0.22 -1.05]) (kf 4.0 [1.7 0.22 -1.05] :linear)]
-         :yaw 18
-         :rot [(kf 0.0 [10 0 0]) (kf 2.0 [13 0 0] :ease-in-out-sine) (kf 4.0 [10 0 0] :ease-in-out-sine)]
-         :gait-speed 0.72
-         :gait-amp 0.56
-         :bob-amp 0.045
-         :waddle-amp 3.5
-         :expression :burnt-out
-         :look [0.22 -0.32]
-         :blink [(kf 0.0 0) (kf 1.65 0) (kf 1.80 1) (kf 1.98 0) (kf 4.0 0)]
+        {:at [(kf 0.0 [-6.2 0.22 -1.5]) (kf 1.7 [-3.1 0.22 -1.4] :spline) (kf 3.4 [0.95 0.22 -1.85] :spline) (kf 4.0 [0.95 0.22 -1.85])]
+         :run true :stride 1.5 :yaw -12 :face-bias 0.4
+         :expression :eager
+         :look [(kf 0.0 [0.1 0.05]) (kf 1.6 [0.5 0.1]) (kf 2.4 [-0.1 0.0]) (kf 3.4 [-0.85 0.05])]
+         :blink [(kf 0.0 0) (kf 2.0 0) (kf 2.12 1) (kf 2.26 0)]
          :hide-joints [:face-default]
-         :joints {:arm-right [16 0 -8]
-                  :arm-left  [20 12 10]
-                  :crank     [(kf 0.0 [0 0 0]) (kf 4.0 [-210 0 0])]
-                  :timer     [8 0 -4]}}}
+         :joints {:arm-left [-34 -10 22]}}}
        :props
-       {:timer-dial-tick {:attach {:actor :tick :joint :timer :offset [0 0.50 0.088]}
-                          :params {:hand [(kf 0 38) (kf 4 72)]}}
-        :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.64 0.14] :rot [78 0 18]}
-                          :scale 0.85}
-        :clipboard-tick  {:attach {:actor :tick :joint :arm-left :offset [0.16 -0.66 0.22] :rot [28 -25 -16]}
-                          :scale 0.96}
-        :ribbon-drag     {:at [(kf 0.0 [-0.95 0.24 -1.42]) (kf 4.0 [1.55 0.24 -1.42] :linear)]
-                          :rot [0 8 0]
-                          :params {:speed 2.6 :amp 0.18 :length 5.8}}
-        :curl-left       {:attach {:actor :tick :offset [-0.20 1.72 0.12] :rot [0 0 10]}
-                          :scale 0.65
-                          :params {:speed 2.2 :amp 0.03 :arch 1.2 :dir -1}}
-        :curl-right      {:attach {:actor :tick :offset [0.14 1.72 0.14] :rot [0 -18 -8]}
-                          :scale 0.58
-                          :params {:speed 2.0 :amp 0.03 :arch 1.15 :dir 1}}
-        :papers-balls    {:at [0.4 0.22 -1.8]}
-        :lamp-halo-1     {:at [4.0 4.25 0.58]}
-        :lamp-halo-2     {:at [12.4 4.25 0.58]}}})
+       (merge (kit 4.0 0.0 1 1)
+         {:board-orders  (orders-board 0 "OPEN" [])
+          :board-stock   (stock-board -12 "12 LEFT" [])
+          :board-billing (billing-board -18 "PAID" [])})})
 
-    ;; ── SHOT 02: Timer DING! DING! (4.00 – 6.95s) ────────────────────────
+    ;; ── SHOT 02: Check It, Write It Down (4.00 – 6.80s) ──────────────────
     (shot :02
-      {:title "Timer DING!"
-       :from 4.00 :to 6.95
-       :caption {:text "Every few seconds: re-check everything." :in 0.22 :out 0.20 :dot false}
+      {:title "First Check"
+       :from 4.00 :to 6.80
+       :caption {:text "Check it. Write it down." :in 0.15 :out 0.20 :dot false}
        :camera
-       {:pos  [(kf 0.0 [-3.25 1.82 2.95]) (kf 0.16 [-3.20 1.84 3.12] :ease-out-back) (kf 2.95 [-3.18 1.82 3.04])]
+       {:pos  [(kf 0.0 [1.9 2.0 4.2]) (kf 2.8 [2.4 1.95 3.7] :ease-in-out-sine)]
+        :look [(kf 0.0 [1.15 1.45 -2.4]) (kf 2.1 [1.3 1.45 -2.4]) (kf 2.8 [2.2 1.45 -2.3] :ease-in-quad)]
+        :fov  38
+        :outline-dist 5.4}
+       :atmosphere atm-morning
+       :actors
+       {:tick
+        {:at [(kf 0.0 [0.95 0.22 -1.85]) (kf 2.05 [0.95 0.22 -1.85]) (kf 2.8 [3.2 0.22 -1.6] :ease-in-quad)]
+         :run true :stride 1.5
+         :yaw [(kf 0.0 -12) (kf 1.2 -12) (kf 1.45 22 :ease-out-back)]
+         :squash [(kf 0.0 1) (kf 1.35 0.92) (kf 1.55 1.1 :ease-out-back) (kf 1.8 1)]
+         :expression :eager
+         :look [(kf 0.0 [-0.9 0.05]) (kf 0.4 [-0.15 -0.7]) (kf 0.75 [-0.9 0.05]) (kf 0.95 [-0.15 -0.7]) (kf 1.45 [0.1 0.05])]
+         :hide-joints [:face-default]
+         :joints {:arm-left  [-42 -14 20]
+                  :arm-right (vec (concat [(kf 0.0 [-40 20 -20])] (scribble 0.25 1.2) [(kf 1.4 [-30 10 -30]) (kf 2.1 [-10 0 -14])]))}}}
+       :props
+       (merge (kit 2.8 0.0 1 2)
+         {:board-orders (orders-board 12 "OPEN" [])
+          :board-stock  (stock-board -12 "12 LEFT" [])})})
+
+    ;; ── SHOT 03: Stale Behind Your Back (6.80 – 12.00s) ──────────────────
+    (shot :03
+      {:title "Stale"
+       :from 6.80 :to 12.00
+       :caption {:text "Stale the second you turn around." :in 3.15 :out 0.08 :dot false}
+       :camera
+       {:follow :tick :follow-lag 0.22
+        :pos  [(kf 0.0 [4.2 2.2 6.4]) (kf 2.0 [4.4 2.35 6.8] :ease-in-out-sine) (kf 3.9 [4.4 2.35 6.8]) (kf 5.2 [3.0 1.9 5.8] :ease-in-out-sine)]
+        ;; Stays on Tick as they write, whips back to the board they just left, and whips home.
+        :look [(kf 0.0 [-0.9 1.2 -0.5]) (kf 1.8 [-1.5 1.15 -0.5] :ease-in-out-sine) (kf 2.55 [-1.5 1.15 -0.5])
+               (kf 2.85 [-10.25 1.32 -1.1] :ease-in-out-cubic) (kf 3.55 [-10.25 1.32 -1.1])
+               (kf 3.82 [-0.6 1.55 -0.2] :ease-in-out-cubic) (kf 5.2 [-1.2 1.25 -0.4] :ease-in-out-sine)]
+        :fov  [(kf 0.0 40) (kf 2.55 38) (kf 2.85 17 :ease-in-out-cubic) (kf 3.55 15.5) (kf 3.82 34 :ease-in-out-cubic) (kf 5.2 40)]
+        :outline-dist 7.0}
+       :atmosphere atm-morning
+       :actors
+       {:tick
+        {:at [(kf 0.0 [3.2 0.22 -1.6]) (kf 0.7 [6.2 0.22 -0.9] :spline) (kf 1.5 [9.4 0.22 -1.3] :spline)
+              (kf 4.25 [9.4 0.22 -1.3]) (kf 4.45 [9.65 0.22 -1.3] :ease-out-quad) (kf 5.2 [6.2 0.22 -1.1] :ease-in-quad)]
+         :run true :stride 1.5
+         :yaw [(kf 0.0 12) (kf 3.7 12) (kf 3.86 -48 :ease-out-back) (kf 3.98 -48) (kf 4.14 22 :ease-out-back) (kf 4.25 22)]
+         :squash [(kf 0.0 1) (kf 3.72 1) (kf 3.88 1.24 :ease-out-back) (kf 4.15 0.9) (kf 4.35 1.0)]
+         :expression [(kf 0.0 :eager) (kf 3.75 :panic) (kf 4.6 :stress)]
+         :look [(kf 0.0 [0.2 0.0]) (kf 1.6 [-0.85 0.05]) (kf 2.0 [-0.15 -0.7]) (kf 2.5 [-0.85 0.05]) (kf 2.75 [-0.15 -0.7]) (kf 3.75 [-0.9 0.1])]
+         :hide-joints [:face-default]
+         :joints {:arm-left  [-42 -14 20]
+                  :arm-right (vec (concat [(kf 0.0 [20 0 -14]) (kf 0.5 [-40 0 -14]) (kf 1.0 [24 0 -14]) (kf 1.5 [-40 24 -20])]
+                                          (scribble 1.8 3.65)
+                                          [(kf 3.9 [-30 -10 -112] :ease-out-back) (kf 4.3 [-26 -6 -96]) (kf 4.55 [30 0 -20]) (kf 4.9 [-50 0 -20]) (kf 5.2 [34 0 -20])]))
+                  :timer     (wag 3.75 5.2 0.14 16 -8)}}
+        :frog
+        {:at [(kf 0.0 [-4.8 0.22 -1.2]) (kf 2.5 [-4.8 0.22 -1.2]) (kf 2.8 [-3.4 0.9 -1.7] :ease-out-quad) (kf 3.1 [-2.35 0.22 -2.0] :ease-in-quad)
+              (kf 3.38 [-2.4 0.62 -1.95] :ease-out-quad) (kf 3.62 [-2.45 0.22 -1.95] :ease-in-quad) (kf 5.2 [-2.5 0.22 -1.95])]
+         :yaw 42
+         :squash [(kf 0.0 0.86) (kf 2.65 1.15) (kf 3.1 0.8) (kf 3.28 1.0)]
+         :joints {:arm-left  [(kf 0.0 [-30 0 20]) (kf 2.9 [-110 -12 52]) (kf 3.15 [-50 -15 24]) (kf 3.6 [-125 0 54] :ease-out-back)]
+                  :arm-right [(kf 0.0 [18 0 -18]) (kf 3.6 [-105 0 -42] :ease-out-back)]}}}
+       :props
+       (merge (kit 5.2 [(kf 0.0 0.0) (kf 3.7 0.0) (kf 3.85 0.9) (kf 5.2 0.6)] 2 4)
+         {:board-orders (board [-0.9 0.22 -2.4] 38 "ORDER #418" "OPEN" [[3.12 "CANCELLED"]])
+          :board-stock  (stock-board 24 "12 LEFT" [])
+          :sfx-bang     {:at [10.3 3.2 -1.1] :rot [0 34 -8]
+                         :scale [(kf 0.0 0.1) (kf 3.78 0.1) (kf 3.96 1.0 :ease-out-back) (kf 4.5 0.85)]
+                         :opacity [(kf 0.0 0) (kf 3.78 1 :step) (kf 4.4 1) (kf 4.55 0)]}
+          :dust         {:at [9.8 0.3 -0.9] :scale 0.8
+                         :opacity [(kf 0.0 0) (kf 4.25 0) (kf 4.45 0.95) (kf 5.2 0)]
+                         :params {:rise 0.4 :spread 0.7 :speed 2.4}}
+          :sweat-tick   {:attach {:actor :tick :offset [0.0 1.5 0.35]}
+                         :opacity [(kf 0.0 0) (kf 3.8 1 :step)]
+                         :params {:dist 0.6 :speed 2.8}}})
+       :fx
+       [{:kind :flash :at 3.36 :duration 0.12 :color alarm-flash :alpha 0.30}]})
+
+    ;; ── SHOT 04: Timer DING (12.00 – 13.60s) ─────────────────────────────
+    (shot :04
+      {:title "Timer DING"
+       :from 12.00 :to 13.60
+       :hud false
+       :caption {:text "Every few seconds: re-check everything." :in 0.05 :out 0.05 :dot false}
+       :camera
+       {:pos  [(kf 0.0 [-3.3 1.84 3.3]) (kf 0.14 [-3.24 1.86 2.8] :ease-out-back) (kf 1.6 [-3.5 1.84 2.35])]
         :look [-4.15 1.78 -1.10]
         :fov  35
-        :shake {:amp [(kf 0.0 0.055) (kf 0.45 0.015) (kf 1.22 0.012) (kf 1.28 0.055) (kf 1.75 0.008) (kf 2.95 0.0)] :freq 54}
+        :shake {:amp [(kf 0.0 0.07) (kf 0.45 0.02) (kf 0.8 0.07) (kf 1.6 0.015)] :freq 54}
         :outline-dist 4.0}
        :atmosphere atm-overcast-tight
        :actors
        {:tick
-        {:at [(kf 0.0 [-4.2 0.22 -1.1]) (kf 0.14 [-4.25 0.26 -1.18] :ease-out-back) (kf 2.30 [-4.2 0.22 -1.1]) (kf 2.95 [-4.2 0.19 -1.1])]
+        {:at [(kf 0.0 [-4.2 0.22 -1.1]) (kf 0.12 [-4.25 0.30 -1.18] :ease-out-back) (kf 1.6 [-4.2 0.22 -1.1])]
          :yaw 20
-         :rot [(kf 0.0 [-10 0 3]) (kf 0.22 [-6 0 -2]) (kf 1.28 [-12 0 4]) (kf 2.40 [6 0 0] :ease-out-cubic)]
-         :squash [(kf 0.0 1.13) (kf 0.22 0.96 :ease-out-back) (kf 1.26 1.12) (kf 1.50 0.98) (kf 2.95 0.92)]
-         :vibrate [(kf 0.0 0.025) (kf 0.5 0.012) (kf 1.25 0.028) (kf 1.9 0.008) (kf 2.4 0.0)]
-         :expression [(kf 0.0 :panic) (kf 2.42 :burnt-out)]
-         :look [(kf 0.0 [0.12 0.12]) (kf 0.6 [-0.14 0.10]) (kf 1.3 [0.18 0.18]) (kf 2.4 [0.0 -0.22])]
-         :blink [(kf 0.0 0) (kf 2.45 0) (kf 2.65 0.65) (kf 2.95 0.45)]
+         :rot [(kf 0.0 [-10 0 3]) (kf 0.22 [-6 0 -2]) (kf 0.8 [-12 0 4]) (kf 1.6 [8 0 0])]
+         :squash [(kf 0.0 1.16) (kf 0.22 0.95 :ease-out-back) (kf 0.8 1.14) (kf 1.05 0.96) (kf 1.6 1.0)]
+         :vibrate [(kf 0.0 0.032) (kf 0.5 0.012) (kf 0.8 0.032) (kf 1.6 0.012)]
+         :expression :panic
+         :look [(kf 0.0 [0.12 0.12]) (kf 0.4 [-0.5 0.10]) (kf 0.8 [0.5 0.18]) (kf 1.2 [-0.6 0.0])]
          :hide-joints [:face-default]
-         :joints {:arm-right [(kf 0.0 [-52 -8 -58]) (kf 1.28 [-62 -10 -68]) (kf 2.6 [-22 0 -16])]
-                  :arm-left  [(kf 0.0 [-56 22 18]) (kf 1.28 [-66 24 22]) (kf 2.6 [-26 14 14])]
-                  :timer     [(kf 0.0 [0 0 -16]) (kf 0.12 [0 0 16]) (kf 0.24 [0 0 -14]) (kf 0.36 [0 0 13])
-                              (kf 1.25 [0 0 -18]) (kf 1.38 [0 0 18]) (kf 1.52 [0 0 -12]) (kf 2.2 [8 0 6])]}}}
+         :joints {:arm-right [(kf 0.0 [-52 -8 -58]) (kf 0.8 [-68 -10 -72]) (kf 1.6 [-30 0 -22])]
+                  :arm-left  [(kf 0.0 [-56 22 18]) (kf 0.8 [-70 24 22]) (kf 1.6 [-40 14 14])]
+                  :timer     (wag 0.0 1.6 0.07 17 -4)}}}
        :props
-       {:timer-dial-tick {:attach {:actor :tick :joint :timer :offset [0 0.50 0.088]}
-                          :params {:hand [(kf 0 32) (kf 1.25 360) (kf 2.2 520)]
-                                   :ringing [(kf 0.0 1.15) (kf 0.65 0.72) (kf 1.25 1.25) (kf 2.0 0.5) (kf 2.35 0.0)]}}
-        :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.62 0.14] :rot [8 0 -22]}
-                          :scale 0.88}
-        :clipboard-tick  {:attach {:actor :tick :joint :arm-left :offset [0.12 -0.58 0.22] :rot [12 -32 -14]}
-                          :scale 0.94}
-        :curl-left       {:attach {:actor :tick :offset [-0.22 1.72 0.14] :rot [0 0 14]}
-                          :scale [(kf 0.0 0.62) (kf 0.35 1.08 :ease-out-back) (kf 2.95 1.12)]
+       {:timer-dial-tick {:attach dial-at
+                          :params {:hand [(kf 0 32) (kf 1.6 720)] :ringing 1.2}}
+        :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.62 0.14] :rot [8 0 -22]} :scale 0.88}
+        :clipboard-tick  {:attach {:actor :tick :joint :arm-left :offset [0.12 -0.58 0.22] :rot [12 -32 -14]} :scale 0.94}
+        :curl-left       {:attach {:actor :tick :offset [-0.22 1.72 0.14] :rot [0 0 14]} :scale 1.08
                           :params {:speed 14.0 :amp 0.08 :lift 0.22 :arch 1.18 :dir -1}}
-        :curl-right      {:attach {:actor :tick :offset [0.18 1.72 0.16] :rot [0 0 -12]}
-                          :scale [(kf 0.0 0.58) (kf 0.42 1.05 :ease-out-back) (kf 2.95 1.08)]
+        :curl-right      {:attach {:actor :tick :offset [0.18 1.72 0.16] :rot [0 0 -12]} :scale 1.05
                           :params {:speed 13.0 :amp 0.07 :lift 0.20 :arch 1.15 :dir 1}}
-        :sfx-ding-l      {:at [(kf 0.0 [-5.22 2.38 -0.92]) (kf 0.18 [-5.28 2.44 -0.92] :ease-out-back) (kf 2.95 [-5.25 2.42 -0.92])]
-                          :rot [0 16 14]
-                          :scale [(kf 0.0 0.4) (kf 0.14 0.96 :ease-out-back) (kf 1.25 0.88) (kf 1.36 1.06 :ease-out-back) (kf 2.35 0.86)]
-                          :opacity [(kf 0.0 1) (kf 2.15 1) (kf 2.48 0)]
+        :sfx-ding-l      {:at [-5.2 2.42 -0.92] :rot [0 16 14]
+                          :scale [(kf 0.0 0.4) (kf 0.14 0.98 :ease-out-back) (kf 0.8 0.86) (kf 0.92 1.1 :ease-out-back) (kf 1.6 0.9)]
                           :params {:bounce 0.10 :freq 22}}
-        :sfx-ding-r      {:at [(kf 0.0 [-3.08 2.42 -0.92]) (kf 0.18 [-3.02 2.46 -0.92] :ease-out-back) (kf 2.95 [-3.05 2.44 -0.92])]
-                          :rot [0 16 -12]
-                          :scale [(kf 0.0 0.4) (kf 0.16 0.96 :ease-out-back) (kf 1.25 0.88) (kf 1.38 1.06 :ease-out-back) (kf 2.35 0.86)]
-                          :opacity [(kf 0.0 1) (kf 2.15 1) (kf 2.48 0)]
+        :sfx-ding-r      {:at [-3.1 2.46 -0.92] :rot [0 16 -12]
+                          :scale [(kf 0.0 0.2) (kf 0.8 0.2) (kf 0.94 1.0 :ease-out-back) (kf 1.6 0.9)]
+                          :opacity [(kf 0.0 0) (kf 0.8 1 :step)]
                           :params {:bounce 0.10 :freq 20}}
-        :sweat-tick      {:at [-4.15 1.65 -0.78]
-                          :opacity [(kf 0.0 1) (kf 2.2 1) (kf 2.55 0)]
-                          :params {:dist 0.72 :speed 2.6}}
-        :steam-timer     {:at [-4.20 2.74 -1.12]
-                          :opacity [(kf 0.0 0) (kf 2.28 0) (kf 2.45 0.95) (kf 2.95 0.8)]
-                          :params {:rise 0.65 :spread 0.24 :speed 1.6}}}
+        :sweat-tick      {:at [-4.15 1.65 -0.78] :params {:dist 0.72 :speed 2.8}}}
        :fx
-       [{:kind :shock-lines :alpha [(kf 0.0 0.92) (kf 2.15 0.84) (kf 2.55 0.0)] :count 32}
-        {:kind :flash :at 0.04 :duration 0.09 :color warm-flash :alpha 0.24}
-        {:kind :flash :at 1.25 :duration 0.09 :color warm-flash :alpha 0.22}]})
+       [{:kind :shock-lines :alpha [(kf 0.0 0.92) (kf 1.6 0.7)] :count 32}
+        {:kind :flash :at 0.0 :duration 0.09 :color warm-flash :alpha 0.26}
+        {:kind :flash :at 0.8 :duration 0.09 :color warm-flash :alpha 0.24}]})
 
-    ;; ── SHOT 03: Orders Sprint + Sprocket Frog Cameo (6.95 – 10.85s) ─────
-    (shot :03
-      {:title "Orders Sprint"
-       :from 6.95 :to 10.85
-       :caption {:text "Stale the second you turn around." :in 0.24 :out 0.22 :dot false}
-       :camera
-       {:pos  [(kf 0.0 [-13.2 2.40 7.6]) (kf 3.90 [-11.8 2.36 7.5] :ease-in-out-sine)]
-        :look [(kf 0.0 [-3.2 1.65 -4.0]) (kf 3.90 [-2.2 1.65 -4.0] :ease-in-out-sine)]
-        :fov  40
-        :outline-dist 11.2}
-       :atmosphere atm-overcast
-       :actors
-       {;; Sprocket Frog (core roster cameo!) cheerfully flips ORDERS board behind Tick's back!
-        :frog
-        {:at [(kf 0.0 [-6.05 0.22 -2.95]) (kf 1.65 [-5.95 0.22 -2.90]) (kf 1.95 [-5.95 0.56 -2.90] :ease-out-quad) (kf 2.25 [-5.95 0.22 -2.90] :ease-in-quad)
-              (kf 2.85 [-5.95 0.52 -2.90] :ease-out-quad) (kf 3.15 [-5.95 0.22 -2.90] :ease-in-quad) (kf 3.90 [-5.95 0.22 -2.90])]
-         :yaw -18
-         :bob-amp 0.06
-         :bob-freq 7.5
-         :squash [(kf 0 1) (kf 1.65 0.86) (kf 1.92 1.14) (kf 2.25 0.88) (kf 2.5 1.0)]
-         :joints {:arm-left  [(kf 0 [-68 -20 35]) (kf 1.55 [-96 -12 52]) (kf 1.75 [-55 -15 24]) (kf 2.4 [-118 0 54] :ease-out-back) (kf 3.9 [-110 0 48])]
-                  :arm-right [(kf 0 [18 0 -18]) (kf 2.2 [-95 0 -42] :ease-out-back) (kf 3.9 [-86 0 -38])]
-                  :neck      [(kf 0 [-6 16 0]) (kf 2.0 [-12 -8 0]) (kf 3.9 [-8 6 0])]}}
-        ;; Panicked Tick waddle-sprints rightward (angled 3/4 toward camera so face reads clearly!)
-        :tick
-        {:at [(kf 0.0 [-1.6 0.22 -0.95]) (kf 3.90 [2.1 0.22 -0.95] :linear)]
-         :yaw 4
-         :rot [11 0 0]
-         :gait-speed 2.85
-         :gait-amp 1.15
-         :bob-amp 0.14
-         :waddle-amp 8.0
-         :expression :stress
-         :look [0.45 -0.22]
-         :hide-joints [:face-default]
-         :joints {:arm-right [(kf 0 [-72 34 -18]) (kf 0.35 [-84 44 -12]) (kf 0.70 [-68 28 -22]) (kf 1.05 [-84 44 -12])
-                              (kf 1.40 [-68 28 -22]) (kf 1.75 [-84 44 -12]) (kf 2.10 [-68 28 -22]) (kf 2.45 [-84 44 -12])
-                              (kf 2.80 [-68 28 -22]) (kf 3.15 [-84 44 -12]) (kf 3.50 [-68 28 -22]) (kf 3.90 [-82 42 -12])]
-                  :arm-left  [-68 -24 14]
-                  :crank     [(kf 0 [0 0 0]) (kf 3.9 [-780 0 0])]
-                  :timer     [(kf 0 [-10 0 -14]) (kf 0.4 [-10 0 14]) (kf 0.8 [-10 0 -14]) (kf 1.2 [-10 0 14])
-                              (kf 1.6 [-10 0 -14]) (kf 2.0 [-10 0 14]) (kf 2.4 [-10 0 -14]) (kf 2.8 [-10 0 14])
-                              (kf 3.2 [-10 0 -14]) (kf 3.6 [-10 0 14]) (kf 3.9 [-10 0 -10])]}}}
-       :props
-       {:board-orders    {:at [-4.45 0.22 -1.95] :rot [0 -32 0]
-                          :params {:row1 "#418:OPEN"
-                                   :row2a "ACTIVE   "
-                                   :row2b "CANCELLED"
-                                   :flip [(kf 0.0 0.0) (kf 1.45 0.0) (kf 1.92 1.0 :ease-in-out-quad) (kf 3.9 1.0)]
-                                   :sticker 0.0}}
-        :car-peach       {:at [-10.6 0.0 -11.2] :rot [0 -86 0]}
-        :timer-dial-tick {:attach {:actor :tick :joint :timer :offset [0 0.50 0.088]}
-                          :params {:hand [(kf 0 60) (kf 3.9 720)] :ringing 0.48}}
-        :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.60 0.14] :rot [82 0 36]} :scale 0.85}
-        :clipboard-tick  {:attach {:actor :tick :joint :arm-left  :offset [0.12 -0.60 0.22] :rot [18 -32 -12]} :scale 0.96}
-        :ribbon-whip-1   {:at [(kf 0.0 [-2.05 1.32 -1.35]) (kf 3.90 [1.65 1.32 -1.35] :linear)]
-                          :params {:speed 11.5 :amp 0.38 :length 3.8 :lift 0.24}}
-        :curl-left       {:attach {:actor :tick :offset [-0.20 1.72 0.10] :rot [0 0 18]} :scale 0.85
-                          :params {:speed 12.0 :amp 0.08 :lift 0.18 :dir -1}}
-        :curl-right      {:attach {:actor :tick :offset [0.16 1.72 0.14] :rot [0 0 -14]} :scale 0.78
-                          :params {:speed 11.0 :amp 0.07 :lift 0.16 :dir 1}}
-        :lamp-halo-1     {:at [-7.4 4.25 -9.8]}}})
-
-    ;; ── SHOT 04: Stock Sprint + Magma Kettle Cameo (10.85 – 13.80s) ──────
-    (shot :04
-      {:title "Stock Sprint"
-       :from 10.85 :to 13.80
-       :caption {:text "Across every single table." :in 0.20 :out 0.20 :dot false}
-       :camera
-       {:pos  [(kf 0.0 [-10.8 2.20 6.8]) (kf 2.95 [-9.9 2.15 6.6] :ease-in-out-sine)]
-        :look [(kf 0.0 [-2.6 1.55 -3.2]) (kf 2.95 [-2.1 1.55 -3.2] :ease-in-out-sine)]
-        :fov  39
-        :roll -3.8
-        :outline-dist 10.0}
-       :atmosphere atm-overcast
-       :actors
-       {;; Tick sprints on left (stays clear of STOCK board with readable 3/4 stressed face!)
-        :tick
-        {:at [(kf 0.0 [-6.5 0.22 -1.65]) (kf 2.95 [-5.2 0.22 -1.35] :linear)]
-         :yaw -2
-         :rot [12 0 0]
-         :gait-speed 3.2
-         :gait-amp 1.2
-         :bob-amp 0.14
-         :waddle-amp 8.0
-         :expression :stress
-         :look [0.42 -0.22]
-         :hide-joints [:face-default]
-         :joints {:arm-right [(kf 0 [-74 36 -18]) (kf 0.4 [-86 46 -10]) (kf 0.8 [-70 28 -22]) (kf 1.2 [-86 46 -10])
-                              (kf 1.6 [-70 28 -22]) (kf 2.0 [-86 46 -10]) (kf 2.4 [-70 28 -22]) (kf 2.95 [-84 44 -10])]
-                  :arm-left  [-70 -26 14]
-                  :crank     [(kf 0 [0 0 0]) (kf 2.95 [-720 0 0])]
-                  :timer     [(kf 0 [-12 0 -16]) (kf 0.5 [-12 0 16]) (kf 1.0 [-12 0 -16]) (kf 1.5 [-12 0 16])
-                              (kf 2.0 [-12 0 -16]) (kf 2.5 [-12 0 16]) (kf 2.95 [-12 0 -12])]}}
-        ;; Magma Kettle (core roster cameo!) bounces in from right, slaps SOLD OUT sticker & cheers!
-        :kettle
-        {:at [(kf 0.0 [1.3 0.22 -0.65]) (kf 1.25 [-0.65 0.22 -1.10] :ease-out-cubic) (kf 1.42 [-0.82 0.22 -1.14])
-              (kf 1.90 [-0.30 0.58 -0.95] :ease-out-quad) (kf 2.25 [-0.30 0.22 -0.95] :ease-in-quad)
-              (kf 2.95 [-0.22 0.22 -0.95])]
-         :yaw [(kf 0.0 -42) (kf 1.35 -54) (kf 1.85 -18 :ease-out-back) (kf 2.95 -16)]
-         :gait-speed [(kf 0.0 2.4) (kf 1.30 0.0 :step)]
-         :bob-amp 0.11
-         :waddle-amp 8.0
-         :squash [(kf 0 1) (kf 1.35 0.84) (kf 1.52 1.15 :ease-out-back) (kf 2.25 0.88) (kf 2.95 1.0)]
-         :joints {:arm-left  [(kf 0 [-68 -24 14]) (kf 1.35 [-88 -16 12]) (kf 1.75 [-135 0 42] :ease-out-back) (kf 2.95 [-126 0 38])]
-                  :arm-right [(kf 0 [-68 24 -14]) (kf 1.35 [-88 16 -12]) (kf 1.75 [-135 0 -42] :ease-out-back) (kf 2.95 [-126 0 -38])]
-                  :lid-cap   [(kf 0 [0 0 0]) (kf 1.35 [-14 0 12]) (kf 1.65 [12 0 -12]) (kf 2.2 [-10 0 8]) (kf 2.95 [0 0 0])]}}}
-       :props
-       {:board-stock     {:at [-2.65 0.22 -1.65] :rot [0 -30 0]
-                          :params {:row1 "SKU-9:   "
-                                   :row2a "12 LEFT  "
-                                   :row2b "12 LEFT  "
-                                   :flip 0.0
-                                   :sticker [(kf 0.0 0.0) (kf 1.34 0.0) (kf 1.48 1.0 :ease-out-back) (kf 2.95 1.0)]}}
-        ;; Sticker held cleanly in front of Magma Kettle's spout until slap moment at +1.36s!
-        :sticker-sold    {:at [(kf 0.0 [0.42 0.86 0.36]) (kf 1.25 [-1.45 0.96 -0.15] :ease-out-cubic) (kf 1.36 [-2.48 1.12 -1.35])]
-                          :rot [0 -30 8]
-                          :opacity [(kf 0.0 1) (kf 1.35 1) (kf 1.37 0 :step)]}
-        :steam-kettle    {:at [(kf 0.0 [0.65 1.78 -0.45]) (kf 1.25 [-1.25 1.82 -0.95] :ease-out-cubic) (kf 2.95 [-0.60 1.98 -0.75])]
-                          :params {:rise 1.25 :spread 0.36 :speed 2.2}}
-        :timer-dial-tick {:attach {:actor :tick :joint :timer :offset [0 0.50 0.088]}
-                          :params {:hand [(kf 0 0) (kf 2.95 660)] :ringing 0.65}}
-        :pencil-tick     {:attach {:actor :tick :joint :arm-right :offset [-0.14 -0.60 0.14] :rot [82 0 36]} :scale 0.85}
-        :clipboard-tick  {:attach {:actor :tick :joint :arm-left  :offset [0.12 -0.60 0.22] :rot [18 -32 -12]} :scale 0.96}
-        :ribbon-whip-1   {:at [(kf 0.0 [-6.88 1.56 -1.98]) (kf 2.95 [-5.58 1.56 -1.68] :linear)]
-                          :rot [0 -18 0]
-                          :params {:speed 13.0 :amp 0.42 :length 4.8 :lift 0.52}}
-        :ribbon-whip-2   {:at [(kf 0.0 [-6.78 0.98 -2.08]) (kf 2.95 [-5.48 0.98 -1.78] :linear)]
-                          :rot [0 -14 0]
-                          :params {:speed 11.2 :amp 0.34 :length 4.4 :lift -0.10}}
-        :sweat-tick      {:at [(kf 0.0 [-6.05 1.62 -1.25]) (kf 2.95 [-4.75 1.62 -0.95] :linear)]
-                          :params {:dist 0.52 :speed 3.0}}}
-       :fx
-       [{:kind :flash :at 0.0 :duration 0.07 :color warm-flash :alpha 0.16}
-        {:kind :flash :at 1.36 :duration 0.08 :color warm-flash :alpha 0.18}]})
-
-    ;; ── SHOT 05: Join Frenzy Over Wooden Crate (13.80 – 16.70s) ──────────
+    ;; ── SHOT 05: Back Again (13.60 – 17.40s) ─────────────────────────────
     (shot :05
-      {:title "Join Frenzy"
-       :from 13.80 :to 16.70
-       :caption {:text "Save notes. Stitch them together later." :in 0.20 :out 0.20 :dot false}
+      {:title "Back Again"
+       :from 13.60 :to 17.40
+       :caption {:text "So you run back." :in 0.10 :out 1.65 :dot false}
        :camera
-       {:pos  [(kf 0.0 [3.95 2.98 4.10]) (kf 2.90 [4.15 2.88 3.80] :ease-in-out-sine)]
-        :look [5.68 1.40 -1.35]
+       {:follow :tick :follow-lag 0.2
+        :pos  [(kf 0.0 [-2.2 1.35 5.6]) (kf 1.6 [0.4 1.9 5.9] :ease-in-out-sine) (kf 3.0 [-1.4 2.2 5.6]) (kf 3.8 [-2.4 1.9 5.4])]
+        :look [(kf 0.0 [0.7 1.3 -0.3]) (kf 1.6 [2.2 1.3 -0.6] :ease-in-out-sine) (kf 2.5 [3.6 1.3 -0.8] :ease-in-out-sine) (kf 3.8 [2.6 1.3 -0.6])]
+        :fov  43
+        :handheld 0.025
+        :outline-dist 6.8}
+       :atmosphere atm-overcast
+       :actors
+       {:tick
+        {:at [(kf 0.0 [7.6 0.22 -1.4]) (kf 0.55 [4.4 0.22 -1.2] :spline) (kf 1.15 [0.8 0.22 -2.0] :spline)
+              (kf 2.95 [0.8 0.22 -2.0]) (kf 3.2 [0.6 0.22 -2.0] :ease-out-quad) (kf 3.8 [3.4 0.22 -1.5] :ease-in-quad)]
+         :run true :stride 1.5
+         :yaw [(kf 0.0 -14) (kf 2.55 -14) (kf 2.72 44 :ease-out-back)]
+         :squash [(kf 0.0 1) (kf 2.55 1) (kf 2.7 1.2 :ease-out-back) (kf 2.95 0.92) (kf 3.1 1.0)]
+         :expression [(kf 0.0 :stress) (kf 2.6 :panic) (kf 3.2 :stress)]
+         :look [(kf 0.0 [0.0 0.0]) (kf 1.2 [-0.85 0.05]) (kf 1.45 [-0.15 -0.7]) (kf 1.9 [-0.85 0.05]) (kf 2.1 [-0.15 -0.7]) (kf 2.65 [0.85 0.1])]
+         :hide-joints [:face-default]
+         :joints {:arm-left  [-44 -16 20]
+                  :arm-right (vec (concat [(kf 0.0 [34 0 -18]) (kf 0.4 [-50 0 -18]) (kf 0.8 [34 0 -18]) (kf 1.1 [-50 24 -20])]
+                                          (scribble 1.3 2.4)
+                                          [(kf 2.7 [-112 -8 -66] :ease-out-back) (kf 3.1 [-50 0 -20]) (kf 3.45 [34 0 -20]) (kf 3.8 [-52 0 -20])]))
+                  :timer     (wag 0.0 3.8 0.19 15 -10)}}
+        :kettle
+        {:at [(kf 0.0 [13.4 0.22 -1.6]) (kf 1.6 [12.4 0.22 -1.6]) (kf 2.35 [8.7 0.22 -2.5] :ease-out-cubic) (kf 2.9 [8.8 0.6 -2.45] :ease-out-quad)
+              (kf 3.25 [8.8 0.22 -2.45] :ease-in-quad) (kf 3.8 [8.8 0.22 -2.45])]
+         :yaw -52
+         :squash [(kf 0.0 1) (kf 2.35 0.82) (kf 2.55 1.18 :ease-out-back) (kf 3.25 0.88) (kf 3.5 1.0)]
+         :joints {:arm-left  [(kf 0.0 [-40 -10 14]) (kf 2.35 [-88 -16 12]) (kf 2.75 [-135 0 42] :ease-out-back)]
+                  :arm-right [(kf 0.0 [-40 10 -14]) (kf 2.35 [-88 16 -12]) (kf 2.75 [-135 0 -42] :ease-out-back)]
+                  :lid-cap   (wag 2.4 3.8 0.2 12 -8)}}}
+       :props
+       (merge (kit 3.8 0.55 5 8)
+         {:board-orders  (orders-board 8 "CANCELLED" [])
+          :board-stock   {:at [7.4 0.22 -3.0] :rot [0 -16 0]
+                          :params {:row1 "SKU-9" :row2a "12 LEFT" :row2b "12 LEFT" :flip 0.0
+                                   :sticker [(kf 0.0 0.0) (kf 2.5 0.0) (kf 2.64 1.0 :ease-out-back)]}}
+          :steam-kettle  {:at [8.7 1.9 -2.4] :opacity [(kf 0.0 0) (kf 2.5 1 :step)] :params {:rise 1.1 :spread 0.34 :speed 2.2}}
+          :ribbon-whip-1 {:attach {:actor :tick :offset [0.0 1.15 -0.5] :rot [0 -90 0]} :scale 0.8
+                          :params {:speed 12.0 :amp 0.3 :length 3.2 :lift 0.2}}
+          :sfx-stale-1   {:at [6.4 3.2 -2.2] :rot [0 -6 -10]
+                          :scale [(kf 0.0 0.1) (kf 2.62 0.1) (kf 2.82 1.1 :ease-out-back) (kf 3.8 1.0)]
+                          :opacity [(kf 0.0 0) (kf 2.62 1 :step)]}})
+       :fx
+       [{:kind :flash :at 2.64 :duration 0.12 :color alarm-flash :alpha 0.30}]})
+
+    ;; ── SHOT 06: Every Table (17.40 – 21.60s) ────────────────────────────
+    (shot :06
+      {:title "Every Table"
+       :from 17.40 :to 21.60
+       :caption {:text "And every other table moved while you did." :in 1.35 :out 0.10 :dot false}
+       :camera
+       {:follow :tick :follow-lag 0.24
+        :pos  [(kf 0.0 [3.6 1.7 5.8]) (kf 1.9 [2.4 2.0 6.0] :ease-in-out-sine) (kf 3.1 [1.6 2.6 7.4] :ease-in-out-sine) (kf 4.2 [1.0 2.9 8.2])]
+        :look [(kf 0.0 [0.3 1.3 -0.4]) (kf 1.9 [0.6 1.35 -0.6]) (kf 3.1 [-3.0 1.35 -0.9] :ease-in-out-sine) (kf 4.2 [-3.6 1.35 -0.9])]
+        :fov  44
+        :handheld 0.03
+        :outline-dist 8.0}
+       :atmosphere atm-overcast
+       :actors
+       {:tick
+        {:at [(kf 0.0 [3.4 0.22 -1.2]) (kf 0.75 [9.3 0.22 -1.3] :ease-out-quad) (kf 1.4 [9.3 0.22 -1.3])
+              (kf 1.9 [12.9 0.22 -0.8] :spline) (kf 2.4 [16.9 0.22 -1.4] :spline) (kf 4.2 [16.9 0.22 -1.4])]
+         :run true :stride 1.5
+         :yaw [(kf 0.0 4) (kf 3.25 -6) (kf 3.4 -66 :ease-out-back) (kf 3.75 46 :ease-out-back) (kf 4.05 -52 :ease-out-back)]
+         :squash [(kf 0.0 1) (kf 3.2 1) (kf 3.4 1.18 :ease-out-back) (kf 3.7 0.9) (kf 3.9 1.08) (kf 4.2 1.0)]
+         :expression [(kf 0.0 :stress) (kf 3.3 :panic)]
+         :look [(kf 0.0 [0.2 0.0]) (kf 0.8 [-0.85 0.05]) (kf 0.95 [-0.15 -0.7]) (kf 1.4 [0.4 0.0]) (kf 2.5 [-0.85 0.05])
+                (kf 2.65 [-0.15 -0.7]) (kf 2.9 [-0.85 0.05]) (kf 3.05 [-0.15 -0.7]) (kf 3.35 [-0.9 0.0]) (kf 3.7 [0.8 0.1]) (kf 4.0 [-0.8 0.0])]
+         :hide-joints [:face-default]
+         :joints {:arm-left  [-44 -16 20]
+                  :arm-right (vec (concat [(kf 0.0 [-50 0 -18]) (kf 0.4 [34 0 -18]) (kf 0.75 [-60 24 -20])]
+                                          (scribble 0.85 1.35)
+                                          [(kf 1.55 [30 0 -18]) (kf 1.85 [-50 0 -18]) (kf 2.15 [30 0 -18])]
+                                          (scribble 2.55 3.2)
+                                          [(kf 3.45 [-100 -10 -80] :ease-out-back) (kf 3.9 [-70 0 -40])]))
+                  :timer     (wag 0.0 4.2 0.17 17 -10)}}
+        :frog
+        {:at [(kf 0.0 [-2.4 0.22 -2.5]) (kf 3.6 [-2.4 0.22 -2.5]) (kf 3.9 [-2.4 0.7 -2.5] :ease-out-quad) (kf 4.2 [-2.4 0.22 -2.5] :ease-in-quad)]
+         :yaw 36
+         :joints {:arm-left [-120 0 54] :arm-right [-100 0 -42]}}
+        :kettle
+        {:at [(kf 0.0 [4.6 0.22 -3.0]) (kf 2.6 [4.6 0.22 -3.0]) (kf 3.0 [5.7 0.22 -2.5] :ease-out-cubic) (kf 3.6 [5.7 0.6 -2.5]) (kf 4.0 [5.7 0.22 -2.5])]
+         :yaw 34
+         :joints {:arm-left [(kf 0.0 [-40 -10 14]) (kf 3.2 [-130 0 42] :ease-out-back)]
+                  :arm-right [(kf 0.0 [-40 10 -14]) (kf 3.2 [-130 0 -42] :ease-out-back)]}}
+        :toaster
+        {:at [(kf 0.0 [18.4 0.22 -2.5]) (kf 0.9 [18.4 0.6 -2.5] :ease-out-quad) (kf 1.4 [18.4 0.22 -2.5] :ease-in-quad) (kf 4.2 [18.4 0.22 -2.5])]
+         :yaw -24
+         :joints {:arm-left [-62 -20 32] :arm-right [-42 12 -28]}}}
+       :props
+       (merge (kit 4.2 0.65 9 15)
+         {:board-orders  (orders-board 30 "CANCELLED" [[3.7 "REOPENED"]])
+          :board-stock   {:at [7.4 0.22 -3.0] :rot [0 14 0]
+                          :params (merge {:row1 "SKU-9" :sticker [(kf 0.0 1.0) (kf 3.25 1.0) (kf 3.35 0.0 :step)]}
+                                         (flips "12 LEFT" [[3.3 "3 LEFT"]]))}
+          :board-billing (billing-board 6 "PAID" [])
+          :ribbon-whip-1 {:attach {:actor :tick :offset [0.0 1.15 -0.5] :rot [0 -90 0]} :scale 0.8
+                          :params {:speed 12.0 :amp 0.3 :length 3.2 :lift 0.2}}
+          :sfx-stale-1   {:at [7.6 3.25 -2.2] :rot [0 20 -9]
+                          :scale [(kf 0.0 0.1) (kf 3.45 0.1) (kf 3.65 1.15 :ease-out-back) (kf 4.2 1.05)]
+                          :opacity [(kf 0.0 0) (kf 3.45 1 :step)]}
+          :sfx-stale-2   {:at [-0.7 3.4 -2.2] :rot [0 30 8]
+                          :scale [(kf 0.0 0.1) (kf 3.82 0.1) (kf 4.02 1.6 :ease-out-back) (kf 4.2 1.5)]
+                          :opacity [(kf 0.0 0) (kf 3.82 1 :step)]}
+          :sweat-tick    {:attach {:actor :tick :offset [0.0 1.5 0.35]}
+                          :opacity [(kf 0.0 0) (kf 3.3 1 :step)]
+                          :params {:dist 0.65 :speed 3.0}}})
+       :fx
+       [{:kind :flash :at 3.55 :duration 0.12 :color alarm-flash :alpha 0.30}
+        {:kind :flash :at 3.9 :duration 0.12 :color alarm-flash :alpha 0.30}]})
+
+    ;; ══ MONTAGE: the cuts get shorter (21.60 – 26.80s) ════════════════════
+
+    ;; ── 07a: low at their heels, pelting back west ─────────────────────────
+    (shot :07a
+      {:title "Run"
+       :from 21.60 :to 22.70
+       :camera
+       {:follow :tick :follow-lag 0.1
+        :pos  [(kf 0.0 [3.3 0.45 2.0]) (kf 1.1 [2.7 0.6 1.7])]
+        :look [-1.8 1.25 -0.5]
+        :fov  58
+        :roll 5.0
+        :handheld 0.05
+        :outline-dist 4.5}
+       :atmosphere atm-overcast
+       :actors
+       {:tick
+        {:at [(kf 0.0 [17.0 0.22 -1.5]) (kf 1.1 [9.8 0.22 -1.2])]
+         :run true :stride 1.5
+         :expression :stress
+         :hide-joints [:face-default]
+         :joints {:arm-left [-70 -26 14] :timer (wag 0.0 1.1 0.15 18 -12)}}}
+       :props
+       (merge (kit 1.1 0.7 15 17)
+         {:board-orders  (orders-board 40 "REOPENED" [])
+          :board-stock   (stock-board 40 "3 LEFT" [])
+          :ribbon-whip-1 {:attach {:actor :tick :offset [0.0 1.15 -0.5] :rot [0 -90 0]}
+                          :params {:speed 13.0 :amp 0.3 :length 3.2 :lift 0.3}}
+          :papers-frenzy {:at [10.0 1.4 -2.2] :params {:wind-x 3.0 :swirl 0.5}}})})
+
+    ;; ── 07b: skid up to BILLING, and it has already changed ────────────────
+    (shot :07b
+      {:title "Skid"
+       :from 22.70 :to 23.70
+       :camera
+       {:pos  [(kf 0.0 [14.2 1.9 3.0]) (kf 1.0 [15.3 1.85 2.5] :ease-out-cubic)]
+        :look [16.95 1.55 -2.6]
+        :fov  40
+        :roll -5.0
+        :handheld 0.04
+        :outline-dist 4.8}
+       :atmosphere atm-overcast-tight
+       :actors
+       {:tick
+        {:at [(kf 0.0 [11.0 0.22 -1.2]) (kf 0.5 [16.85 0.22 -1.5] :ease-out-cubic)]
+         :run true :stride 1.5
+         :yaw -22
+         :expression [(kf 0.0 :stress) (kf 0.45 :panic)]
+         :look [-0.85 0.0]
+         :hide-joints [:face-default]
+         :joints {:arm-left  [-70 -26 14]
+                  :arm-right (vec (concat [(kf 0.0 [30 0 -18])] (scribble 0.55 1.0)))
+                  :timer     (wag 0.0 1.0 0.13 18 -8)}}}
+       :props
+       (merge (kit 1.0 0.8 17 19)
+         {:board-billing (billing-board 8 "PAID" [[0.12 "REFUNDED"]])
+          :dust          {:at [16.5 0.3 -1.1] :opacity [(kf 0.0 0) (kf 0.4 0.95) (kf 1.0 0.2)]
+                          :params {:rise 0.5 :spread 0.8 :speed 2.6}}
+          :sweat-tick    {:attach {:actor :tick :offset [0.0 1.5 0.35]} :params {:dist 0.65 :speed 3.2}}})
+       :fx
+       [{:kind :flash :at 0.0 :duration 0.08 :color warm-flash :alpha 0.20}]})
+
+    ;; ── 07c: from above, zig-zagging, going round on themself ─────────────────
+    (shot :07c
+      {:title "Zig Zag"
+       :from 23.70 :to 24.60
+       :camera
+       {:pos  [(kf 0.0 [8.4 10.5 4.6]) (kf 0.9 [9.0 9.6 4.2])]
+        :look [(kf 0.0 [9.0 0.4 -1.6]) (kf 0.9 [9.6 0.4 -1.6])]
+        :fov  38
+        :roll [(kf 0.0 -7) (kf 0.9 7 :ease-in-out-sine)]
+        :outline-dist 8.0}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [(kf 0.0 [11.0 0.22 -1.7]) (kf 0.25 [9.2 0.22 -0.3] :spline) (kf 0.45 [6.7 0.22 -1.7] :spline)
+              (kf 0.62 [8.4 0.22 -0.2] :spline) (kf 0.9 [10.8 0.22 -1.5] :spline)]
+         :run true :stride 1.3 :scale 1.15
+         :expression :panic
+         :hide-joints [:face-default]
+         :joints {:arm-left [-70 -26 14] :arm-right [-100 0 -60] :timer (wag 0.0 0.9 0.11 20 -10)}}}
+       :props
+       (merge (kit 0.9 0.9 19 22)
+         {:board-orders  (board [4.9 0.22 -3.0] 10 "ORDER #418" "REOPENED" [[0.15 "PENDING"]])
+          :board-stock   (board [11.6 0.22 -3.0] -10 "SKU-9" "3 LEFT" [[0.55 "0 LEFT"]])
+          :storm         {:at [8.8 0.1 -1.4] :params {:radius 4.4 :inner 1.4 :height 1.4 :spin 1.6 :amount 0.4}}
+          :ribbon-whip-1 {:attach {:actor :tick :offset [0.0 1.15 -0.5] :rot [0 -90 0]}
+                          :params {:speed 14.0 :amp 0.34 :length 3.4 :lift 0.1}}})})
+
+    ;; ── 07d: STOCK flips again in their face ─────────────────────────────────
+    (shot :07d
+      {:title "Again"
+       :from 24.60 :to 25.40
+       :camera
+       {:pos  [(kf 0.0 [7.2 1.55 3.0]) (kf 0.8 [7.8 1.55 2.1] :ease-out-cubic)]
+        :look [9.0 1.6 -2.5]
+        :fov  42
+        :roll 6.0
+        :handheld 0.04
+        :outline-dist 4.2}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [9.35 0.22 -1.4]
+         :yaw [(kf 0.0 6) (kf 0.14 -34 :ease-out-back)]
+         :squash [(kf 0.0 0.9) (kf 0.16 1.2 :ease-out-back) (kf 0.4 0.95) (kf 0.8 1.0)]
+         :vibrate 0.016
+         :expression :panic
+         :look [-0.9 0.05]
+         :hide-joints [:face-default]
+         :joints {:arm-left [-70 -26 14] :arm-right [(kf 0.0 [-50 0 -30]) (kf 0.2 [-125 -10 -62] :ease-out-back)]
+                  :timer (wag 0.0 0.8 0.1 18 -6)}}}
+       :props
+       (merge (kit 0.8 1.0 22 24)
+         {:board-stock (stock-board 10 "3 LEFT" [[0.1 "0 LEFT"]])
+          :sfx-bang    {:at [10.3 3.15 -1.3] :rot [0 0 -14] :scale [(kf 0.0 0.2) (kf 0.2 0.9 :ease-out-back)]}
+          :sweat-tick  {:attach {:actor :tick :offset [0.0 1.5 0.35]} :params {:dist 0.7 :speed 3.4}}})
+       :fx
+       [{:kind :flash :at 0.1 :duration 0.1 :color alarm-flash :alpha 0.30}]})
+
+    ;; ── 07e: straight at us, out of breath ─────────────────────────────────
+    (shot :07e
+      {:title "Faster"
+       :from 25.40 :to 26.10
+       :camera
+       {:follow :tick :follow-lag 0.0
+        :pos  [(kf 0.0 [-3.3 1.8 2.35]) (kf 0.7 [-2.8 1.8 2.05])]
+        :look [0.3 1.12 -0.15]
+        :fov  42
+        :handheld 0.06
+        :shake {:amp 0.03 :freq 46}
+        :outline-dist 3.4}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [(kf 0.0 [11.4 0.22 -1.7]) (kf 0.7 [7.0 0.22 -1.5])]
+         :run true :stride 1.3
+         :vibrate 0.012
+         :expression :panic
+         :look [(kf 0.0 [-0.5 0.1]) (kf 0.25 [0.6 0.0]) (kf 0.5 [-0.4 -0.2])]
+         :hide-joints [:face-default]
+         :joints {:arm-left [-34 -8 30] :timer (wag 0.0 0.7 0.09 20 -10)}}}
+       :props
+       (merge (kit 0.7 1.2 24 26)
+         {:board-billing (billing-board -40 "PAID" [])
+          :sweat-tick    {:attach {:actor :tick :offset [0.0 1.5 0.35]} :params {:dist 0.75 :speed 3.8}}})})
+
+    ;; ── 07f: every board at once, and Tick caught between ──────────────────
+    (shot :07f
+      {:title "All At Once"
+       :from 26.10 :to 26.80
+       :camera
+       {:pos  [(kf 0.0 [8.2 2.9 8.6]) (kf 0.7 [8.1 2.7 7.6])]
+        :look [8.4 1.6 -2.2]
+        :fov  45
+        :handheld 0.04
+        :outline-dist 10.0}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [6.9 0.22 -0.7]
+         :yaw [(kf 0.0 -85) (kf 0.2 -85) (kf 0.32 85 :ease-out-back) (kf 0.5 85) (kf 0.62 0 :ease-out-back)]
+         :expression :panic
+         :squash [(kf 0.0 1.1) (kf 0.2 0.9) (kf 0.35 1.15) (kf 0.7 1.0)]
+         :hide-joints [:face-default]
+         :joints {:arm-left [-90 -30 40] :arm-right [-90 30 -40] :timer (wag 0.0 0.7 0.09 20 -8)}}}
+       :props
+       (merge (kit 0.7 1.2 26 27)
+         {:board-orders  (board [3.9 0.22 -2.6] 24 "ORDER #418" "PENDING" [[0.06 "SHIPPED"]])
+          :board-stock   (board [6.9 0.22 -3.3] 0 "SKU-9" "0 LEFT" [[0.24 "9 LEFT"]])
+          :board-billing (board [9.9 0.22 -2.6] -24 "BILL #418" "PAID" [[0.42 "DISPUTED"]])
+          :sfx-stale-1   {:at [3.7 3.15 -1.9] :rot [0 0 9] :scale 0.95 :opacity [(kf 0.0 0) (kf 0.14 1 :step)]}
+          :sfx-stale-2   {:at [6.5 3.55 -2.4] :rot [0 0 -7] :scale 0.95 :opacity [(kf 0.0 0) (kf 0.32 1 :step)]}
+          :sfx-stale-3   {:at [9.5 3.1 -1.9] :rot [0 0 8] :scale 0.95 :opacity [(kf 0.0 0) (kf 0.5 1 :step)]}})
+       :fx
+       [{:kind :flash :at 0.06 :duration 0.08 :color alarm-flash :alpha 0.22}
+        {:kind :flash :at 0.24 :duration 0.08 :color alarm-flash :alpha 0.22}
+        {:kind :flash :at 0.42 :duration 0.08 :color alarm-flash :alpha 0.22}]})
+
+    ;; ── SHOT 08: Stitch (26.80 – 29.80s) ──
+    (shot :08
+      {:title "Join Frenzy"
+       :from 26.80 :to 29.80
+       :caption {:text "Save the notes. Stitch them together later." :in 0.10 :out 0.12 :dot false}
+       :camera
+       {:pos  [(kf 0.0 [4.9 3.1 4.9]) (kf 3.0 [5.5 2.9 3.9] :ease-in-out-sine)]
+        :look [6.65 1.45 -1.35]
+        :handheld 0.015
         :fov  40
         :shake {:amp 0.015 :freq 38}
         :outline-dist 5.5}
@@ -526,13 +989,152 @@ export const TICK_SCENE_SCL = `
         :curl-right      {:attach {:actor :tick :offset [0.20 1.72 0.12] :rot [0 0 -16]} :scale 0.75
                           :params {:speed 13 :amp 0.08 :lift 0.18 :dir 1}}
         :sweat-tick      {:at [5.98 2.02 -1.88] :params {:dist 0.72 :speed 3.4}}
-        :papers-frenzy   {:at [5.55 1.55 -2.65] :params {:wind-x -0.75 :swirl 0.42}}}})
+        :papers-frenzy   {:at [5.55 1.55 -2.65] :params {:wind-x -0.75 :swirl 0.42}}
+        :notes-ground    {:at [4.0 0.22 -0.9] :params {:count 30 :sway 0.03}}
+        :notes-ground-2  {:at [7.5 0.22 -1.0] :params {:count [(kf 0 10) (kf 3.0 22)] :sway 0.03}}}})
 
-    ;; ── SHOT 06: Conflict Close-Up Insert (16.70 – 19.65s) ───────────────
-    (shot :06
+    ;; ── SHOT 09: Stitch It All Again (29.80 – 33.00s) ────────────────────
+    (shot :09
+      {:title "Restitch"
+       :from 29.80 :to 33.00
+       :caption {:text "Something changes? Stitch it all again." :in 0.15 :out 0.12 :dot false}
+       :camera
+       {:pos  [(kf 0.0 [9.6 2.4 5.4]) (kf 0.9 [10.0 2.35 4.6] :ease-out-cubic) (kf 3.2 [10.4 2.25 4.25] :ease-in-out-sine)]
+        :look [(kf 0.0 [11.3 1.75 -2.3]) (kf 3.2 [11.4 1.7 -2.3])]
+        :fov  42
+        :handheld 0.02
+        :shake {:amp [(kf 0.0 0.0) (kf 0.92 0.0) (kf 0.98 0.06) (kf 1.4 0.0)] :freq 46}
+        :outline-dist 5.4}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [(kf 0.0 [8.8 0.22 -0.9]) (kf 0.9 [8.8 0.22 -0.9]) (kf 1.2 [8.5 0.22 -0.6] :ease-out-back)
+              (kf 1.7 [8.95 0.22 -1.05] :ease-in-out-quad) (kf 3.2 [8.95 0.22 -1.05])]
+         :yaw [(kf 0.0 70) (kf 0.95 70) (kf 1.15 8 :ease-out-back) (kf 1.55 8) (kf 1.75 76 :ease-out-back)
+               (kf 2.55 76) (kf 2.75 14 :ease-out-back)]
+         :squash [(kf 0.0 1) (kf 0.95 1.18) (kf 1.2 0.92) (kf 1.5 1.0)]
+         :vibrate [(kf 0.0 0.008) (kf 1.8 0.02) (kf 3.2 0.028)]
+         :expression [(kf 0.0 :frenzy) (kf 0.95 :panic) (kf 1.7 :frenzy) (kf 2.75 :panic)]
+         :look [0.3 0.0]
+         :hide-joints [:face-default]
+         :joints {:arm-right (vec (concat [(kf 0.0 [-100 20 -30]) (kf 0.3 [-80 -10 -50]) (kf 0.6 [-110 10 -24]) (kf 1.0 [-120 -20 -80] :ease-out-back)]
+                                          (scribble 1.8 3.2)))
+                  :arm-left  [(kf 0.0 [-90 -20 30]) (kf 0.45 [-112 -10 40]) (kf 1.0 [-130 0 76] :ease-out-back)
+                              (kf 1.75 [-96 -28 20]) (kf 2.2 [-120 -8 44]) (kf 2.7 [-90 -30 18]) (kf 3.2 [-118 -10 40])]
+                  :timer     (wag 0.9 3.2 0.13 18 -6)}}}
+       :props
+       (merge (kit 3.2 [(kf 0.0 0.2) (kf 0.95 1.1) (kf 3.2 0.8)] 28 36)
+         {:cork          {:at [11.0 1.9 -2.5]}
+          :cork-post     {:at [8.9 0.6 -2.55]}
+          :cork-post-2   {:at [13.1 0.6 -2.55]}
+          :pin-ord-a     {:at [9.55 2.08 -2.36] :rot [0 0 4]
+                          :opacity [(kf 0.0 1) (kf 0.9 0 :step)]}
+          :pin-ord-b     {:at [(kf 0.0 [9.4 3.4 -1.2]) (kf 0.9 [9.4 3.4 -1.2]) (kf 1.12 [9.55 2.08 -2.34] :ease-out-back)]
+                          :rot [(kf 0.0 [0 0 -30]) (kf 0.9 [0 0 -30]) (kf 1.12 [0 0 -5] :ease-out-back)]
+                          :opacity [(kf 0.0 0) (kf 0.9 1 :step)]}
+          :pin-stk       {:at [11.05 2.1 -2.36] :rot [0 0 -3]}
+          :pin-bil       {:at [12.5 2.02 -2.36] :rot [0 0 5]}
+          :pin-old-1     {:at [(kf 0.0 [9.55 2.0 -2.4]) (kf 0.9 [9.55 2.0 -2.4]) (kf 1.35 [9.0 0.95 -2.3] :ease-in-quad)] :rot [0 0 26]
+                          :opacity [(kf 0.0 0) (kf 0.9 1 :step)]}
+          :pin-old-2     {:at [10.5 1.0 -2.35] :rot [0 0 -9]}
+          :pin-old-3     {:at [11.9 0.94 -2.35] :rot [0 0 12]}
+          :join-ord-stk  {:at [0 0 0] :opacity [(kf 0.0 1) (kf 0.9 0 :step)] :params {:twang 0.006}}
+          :join-stk-bil  {:at [0 0 0] :params {:twang 0.006}}
+          :join-new      {:at [0 0 0] :opacity [(kf 0.0 0) (kf 1.6 1 :step)] :params {:twang 0.02}}
+          :join-web-1    {:at [0 0 0] :opacity [(kf 0.0 0) (kf 1.9 1 :step)] :params {:twang 0.016}}
+          :join-web-2    {:at [0 0 0] :opacity [(kf 0.0 0) (kf 2.2 1 :step)] :params {:twang 0.02}}
+          :join-web-3    {:at [0 0 0] :opacity [(kf 0.0 0) (kf 2.45 1 :step)] :params {:twang 0.018}}
+          :join-web-4    {:at [0 0 0] :opacity [(kf 0.0 0) (kf 2.7 1 :step)] :params {:twang 0.024}}
+          :notes-tick    {:attach {:actor :tick :offset [0.86 0.62 -0.15]} :scale 0.8
+                          :params {:count [(kf 0.0 28) (kf 3.2 36)] :sway 0.07}}
+          :sfx-stale-1   {:at [10.6 3.2 -1.9] :rot [0 0 10]
+                          :scale [(kf 0.0 0.1) (kf 0.95 0.1) (kf 1.15 0.9 :ease-out-back) (kf 3.2 0.8)]
+                          :opacity [(kf 0.0 0) (kf 0.95 1 :step) (kf 2.0 1) (kf 2.2 0)]}
+          :papers-frenzy {:at [11.4 1.6 -1.8] :params {:wind-x -0.8 :swirl 0.4}}})
+       :fx
+       [{:kind :flash :at 0.95 :duration 0.12 :color alarm-flash :alpha 0.30}]})
+
+    ;; ── SHOT 10: Re-sort, Re-rank (33.00 – 38.20s) ───────────────────────
+    (shot :10
+      {:title "Re-rank"
+       :from 33.00 :to 38.20
+       :hud false
+       :caption {:text "Then re-sort. Re-rank. Again." :in 0.75 :out 0.12 :dot false}
+       :camera
+       {:pos  [(kf 0.0 [23.4 2.15 5.0]) (kf 3.2 [23.5 2.05 3.9] :ease-in-out-sine) (kf 5.2 [23.7 1.95 3.3] :ease-in-quad)]
+        :look [23.55 1.85 -2.3]
+        :fov  40
+        :roll [(kf 0.0 0) (kf 3.2 -1.5) (kf 5.2 -7 :ease-in-quad)]
+        :handheld [(kf 0.0 0.006) (kf 5.2 0.045)]
+        :outline-dist 5.6}
+       :atmosphere atm-grind
+       :actors
+       {:tick
+        {:at [(kf 0.0 [21.55 0.22 -1.15]) (kf 3.5 [21.55 0.22 -1.15]) (kf 4.9 [21.35 0.22 -0.9])]
+         :yaw [(kf 0.0 66) (kf 0.85 66) (kf 1.0 24) (kf 1.25 66) (kf 1.95 66) (kf 2.1 22) (kf 2.35 70)
+               (kf 2.9 70) (kf 3.05 18) (kf 3.25 70) (kf 4.0 40) (kf 4.5 78) (kf 4.9 6)]
+         :squash [(kf 0.0 1) (kf 1.0 1.12) (kf 1.25 0.95) (kf 2.1 1.14) (kf 2.35 0.94) (kf 3.05 1.16) (kf 3.3 0.93) (kf 4.9 0.9)]
+         :vibrate [(kf 0.0 0.0) (kf 2.8 0.012) (kf 5.2 0.03)]
+         :expression [(kf 0.0 :stress) (kf 0.9 :panic) (kf 1.2 :frenzy) (kf 2.0 :panic) (kf 2.3 :frenzy) (kf 3.9 :panic) (kf 4.6 :dizzy)]
+         :look [(kf 0.0 [0.7 0.1]) (kf 0.9 [0.8 -0.4]) (kf 1.4 [0.7 0.5]) (kf 2.0 [0.8 -0.5]) (kf 2.5 [0.7 0.5]) (kf 3.0 [0.8 0.4]) (kf 3.5 [0.6 -0.5])]
+         :hide-joints [:face-default]
+         :joints {:arm-right [(kf 0.0 [-60 10 -20]) (kf 1.0 [-70 20 -20]) (kf 1.2 [-92 30 -12]) (kf 1.5 [-130 20 -20] :ease-in-out-quad)
+                              (kf 2.1 [-60 20 -20]) (kf 2.3 [-90 30 -12]) (kf 2.6 [-132 20 -20] :ease-in-out-quad)
+                              (kf 3.05 [-135 10 -24]) (kf 3.35 [-60 20 -20]) (kf 3.7 [-126 0 -40]) (kf 4.0 [-66 30 -10])
+                              (kf 4.3 [-136 -10 -50]) (kf 4.6 [-70 10 -30]) (kf 5.2 [-130 0 -70])]
+                  :arm-left  [(kf 0.0 [-70 -24 14]) (kf 1.2 [-96 -30 8]) (kf 1.5 [-118 -20 20]) (kf 2.3 [-80 -30 8]) (kf 2.6 [-124 -20 20])
+                              (kf 3.4 [-90 -30 10]) (kf 3.75 [-70 -20 40]) (kf 4.05 [-128 -24 12]) (kf 4.35 [-72 -20 36]) (kf 4.65 [-134 -18 20]) (kf 5.2 [-120 0 70])]
+                  :timer     (wag 0.9 5.2 0.14 16 -6)}}}
+       :props
+       (merge (kit 5.2 [(kf 0.0 0.0) (kf 3.4 0.3) (kf 5.2 1.2)] 34 40)
+         {:notes-tick   {:attach {:actor :tick :offset [0.86 0.62 -0.5]} :scale 0.8 :params {:count [(kf 0.0 34) (kf 5.2 40)] :sway 0.1}}
+          :rank-backing {:at [23.95 1.88 -2.35]}
+          :cork-post    {:at [22.8 0.4 -2.4]}
+          :cork-post-2  {:at [25.1 0.4 -2.4]}
+          :rank-title   {:at [23.95 3.22 -2.2] :rot [0 0 -2]}
+          ;; #431 jumps to the top, then #407 over it, then #418 drops to the floor of the list...
+          :rank-a       {:at (card-path 23.95 [[0.0 0] [1.3 1] [2.35 2] [3.1 3] [3.75 1] [4.25 2]])
+                         :rot [(kf 0.0 [0 0 0]) (kf 4.65 [0 0 0]) (kf 5.2 [0 0 -17] :ease-in-quad)]
+                         :params {:name "#418"
+                                  :value [(kf 0.0 "$90") (kf 2.95 "$15") (kf 3.6 "$110")]
+                                  :rank [(kf 0.0 "1") (kf 1.5 "2") (kf 2.55 "3") (kf 3.35 "4") (kf 4.0 "2") (kf 4.5 "3")]
+                                  :state [(kf 0.0 "ok") (kf 2.95 "wrong") (kf 3.35 "ok") (kf 3.6 "wrong") (kf 4.0 "ok") (kf 4.4 "wrong")]}}
+          :rank-b       {:at (card-path 23.95 [[0.0 1] [1.4 2] [2.45 3] [3.15 2] [4.1 0] [4.6 3]])
+                         :rot [(kf 0.0 [0 0 0]) (kf 4.8 [0 0 0]) (kf 5.2 [0 0 22] :ease-in-quad)]
+                         :params {:name "#422"
+                                  :value [(kf 0.0 "$75") (kf 3.95 "$175") (kf 4.45 "$8")]
+                                  :rank [(kf 0.0 "2") (kf 1.6 "3") (kf 2.65 "4") (kf 3.35 "3") (kf 4.3 "1") (kf 4.8 "4")]
+                                  :state [(kf 0.0 "ok") (kf 3.95 "wrong") (kf 4.3 "ok") (kf 4.45 "wrong")]}}
+          :rank-c       {:at (card-path 23.95 [[0.0 2] [1.2 0] [2.5 1] [3.2 0] [3.85 3] [4.4 1]])
+                         :params {:name "#431"
+                                  :value [(kf 0.0 "$60") (kf 0.85 "$120") (kf 3.7 "$4") (kf 4.3 "$99")]
+                                  :rank [(kf 0.0 "3") (kf 1.4 "1") (kf 2.7 "2") (kf 3.4 "1") (kf 4.05 "4") (kf 4.6 "2")]
+                                  :state [(kf 0.0 "ok") (kf 0.85 "wrong") (kf 1.4 "ok") (kf 3.7 "wrong") (kf 4.05 "ok") (kf 4.3 "wrong") (kf 4.6 "ok") (kf 4.85 "wrong")]}}
+          :rank-d       {:at (card-path 23.95 [[0.0 3] [2.25 0] [3.25 1] [3.95 2] [4.5 0]])
+                         :rot [(kf 0.0 [0 0 0]) (kf 4.9 [0 0 0]) (kf 5.2 [0 0 -26] :ease-in-quad)]
+                         :params {:name "#407"
+                                  :value [(kf 0.0 "$40") (kf 1.95 "$150") (kf 4.4 "$???")]
+                                  :rank [(kf 0.0 "4") (kf 2.45 "1") (kf 3.45 "2") (kf 4.15 "3") (kf 4.7 "?")]
+                                  :state [(kf 0.0 "ok") (kf 1.95 "wrong") (kf 2.45 "ok") (kf 4.4 "wrong")]}}
+          :sfx-stale-1  {:at [25.6 2.9 -1.8] :rot [0 0 -10] :scale [(kf 0.0 0.1) (kf 3.6 0.1) (kf 3.78 0.8 :ease-out-back)]
+                         :opacity [(kf 0.0 0) (kf 3.6 1 :step)]}
+          :sfx-stale-2  {:at [22.3 3.15 -1.8] :rot [0 0 12] :scale [(kf 0.0 0.1) (kf 4.4 0.1) (kf 4.58 0.85 :ease-out-back)]
+                         :opacity [(kf 0.0 0) (kf 4.4 1 :step)]}
+          :sweat-tick   {:attach {:actor :tick :offset [0.0 1.5 0.35]} :opacity [(kf 0.0 0) (kf 2.0 1 :step)] :params {:dist 0.65 :speed 3.0}}
+          :papers-frenzy {:at [23.4 1.7 -1.4] :opacity [(kf 0.0 0) (kf 3.4 1 :step)] :params {:wind-x -1.4 :swirl 0.6}}})
+       :fx
+       [{:kind :flash :at 0.85 :duration 0.1 :color alarm-flash :alpha 0.20}
+        {:kind :flash :at 1.95 :duration 0.1 :color alarm-flash :alpha 0.22}
+        {:kind :flash :at 2.95 :duration 0.1 :color alarm-flash :alpha 0.24}
+        {:kind :flash :at 3.6 :duration 0.1 :color alarm-flash :alpha 0.26}
+        {:kind :flash :at 4.4 :duration 0.1 :color alarm-flash :alpha 0.30}]})
+
+    ;; ── SHOT 11: Conflict Close-Up (38.20 – 40.80s) ──
+    (shot :11
       {:title "Conflict Close-Up"
-       :from 16.70 :to 19.65
-       :caption {:text "Except two polls never agree." :in 0.20 :out 0.22 :dot false}
+       :from 38.20 :to 40.80
+       :hud false
+       :caption {:text "And two polls never agree." :in 0.25 :out 0.12 :dot false}
        :camera
        {:pos  [(kf 0.0 [7.40 1.62 4.25]) (kf 2.95 [7.40 1.62 4.02] :ease-out-cubic)]
         :look [7.40 1.62 -0.60]
@@ -576,17 +1178,82 @@ export const TICK_SCENE_SCL = `
        :fx
        [{:kind :flash :at 0.0 :duration 0.08 :color warm-flash :alpha 0.18}]})
 
-    ;; ── SHOT 07: Curb Meltdown (19.65 – 24.55s) ──────────────────────────
-    (shot :07
+    ;; ── SHOT 12: Too Much (40.80 – 46.00s) ───────────────────────────────
+    (shot :12
+      {:title "Overload"
+       :from 40.80 :to 46.00
+       :camera
+       {:pos  [(kf 0.0 [3.4 3.5 7.0]) (kf 1.7 [8.6 3.0 5.8] :spline) (kf 3.4 [10.0 2.2 3.8] :spline) (kf 5.2 [8.2 1.7 2.5] :spline)]
+        :look [(kf 0.0 [8.0 1.45 -1.4]) (kf 3.4 [8.15 1.55 -1.3]) (kf 5.2 [8.0 1.65 -1.2])]
+        :fov  [(kf 0.0 46) (kf 4.0 44) (kf 5.2 36 :ease-in-cubic)]
+        :roll [(kf 0.0 2) (kf 1.4 -8 :ease-in-out-sine) (kf 2.8 10 :ease-in-out-sine) (kf 4.0 -13 :ease-in-out-sine) (kf 5.2 16 :ease-in-quad)]
+        :handheld [(kf 0.0 0.02) (kf 5.2 0.07)]
+        :shake {:amp [(kf 0.0 0.0) (kf 3.0 0.012) (kf 5.2 0.075 :ease-in-quad)] :freq 58}
+        :outline-dist 4.6}
+       :atmosphere atm-storm
+       :actors
+       {:tick
+        {:at [7.4 0.22 -1.2]
+         :yaw [(kf 0.0 -70) (kf 0.55 -70) (kf 0.72 74 :ease-out-back) (kf 1.2 74) (kf 1.36 -62 :ease-out-back)
+               (kf 1.75 -62) (kf 1.9 58 :ease-out-back) (kf 2.2 0) (kf 2.4 -80) (kf 2.65 80) (kf 2.9 -70)
+               (kf 3.15 70) (kf 3.4 -60) (kf 3.62 -420 :ease-in-quad) (kf 4.5 -1080 :ease-out-cubic) (kf 5.2 -1074)]
+         :squash [(kf 0.0 1.0) (kf 0.7 1.15) (kf 1.0 0.9) (kf 1.35 1.14) (kf 1.7 0.9) (kf 2.2 1.12) (kf 2.9 0.88)
+                  (kf 3.6 1.2) (kf 4.5 0.84) (kf 4.8 0.98) (kf 5.2 0.8)]
+         :vibrate [(kf 0.0 0.008) (kf 3.0 0.018) (kf 5.2 0.045)]
+         :expression [(kf 0.0 :panic) (kf 3.4 :dizzy)]
+         :look [(kf 0.0 [-0.8 0.1]) (kf 0.7 [0.8 0.1]) (kf 1.35 [-0.8 0.3]) (kf 1.9 [0.8 -0.2]) (kf 2.4 [-0.9 0.4]) (kf 2.9 [0.9 0.2]) (kf 3.2 [-0.9 -0.3])]
+         :hide-joints [:face-default]
+         :joints {:arm-right [(kf 0.0 [-80 0 -60]) (kf 0.7 [-130 -10 -90]) (kf 1.35 [-60 20 -50]) (kf 1.9 [-140 0 -100]) (kf 2.5 [-70 10 -60])
+                              (kf 3.4 [-30 0 -100]) (kf 4.5 [-20 0 -80]) (kf 4.75 [-152 0 -26] :ease-out-back) (kf 5.2 [-158 0 -20])]
+                  :arm-left  [(kf 0.0 [-90 0 70]) (kf 0.7 [-60 -20 50]) (kf 1.35 [-135 10 95]) (kf 1.9 [-70 0 60]) (kf 2.5 [-130 0 96])
+                              (kf 3.4 [-30 0 100]) (kf 4.5 [-20 0 80]) (kf 4.75 [-152 0 26] :ease-out-back) (kf 5.2 [-158 0 20])]
+                  :crank     [(kf 0.0 [0 0 0]) (kf 5.2 [-2600 0 0] :ease-in-quad)]
+                  :timer     (wag 0.0 5.2 0.085 22 -4)}}}
+       :props
+       (merge (kit 5.2 [(kf 0.0 0.7) (kf 5.2 1.5)] 40 44)
+         {:timer-dial-tick {:attach dial-at :params {:hand [(kf 0.0 0) (kf 5.2 5400 :ease-in-quad)] :ringing [(kf 0.0 0.8) (kf 5.2 1.6)]}}
+          :notes-tick    {:attach {:actor :tick :offset [0.9 0.62 0.1]}
+                          :opacity [(kf 0.0 1) (kf 3.55 0 :step)]
+                          :params {:count 44 :sway [(kf 0.0 0.08) (kf 3.5 0.34 :ease-in-quad)]}}
+          :board-orders  (board [4.9 0.22 -2.7] 30 "ORDER #418" "SHIPPED"
+                                (churn ["SHIPPED" "CANCELLED" "OPEN" "REOPENED" "PENDING"] 0.52 5.2))
+          :board-stock   (board [7.4 0.22 -3.5] 0 "SKU-9" "9 LEFT"
+                                (churn ["9 LEFT" "0 LEFT" "SOLD OUT" "3 LEFT" "12 LEFT"] 0.43 5.2))
+          :board-billing (board [9.9 0.22 -2.7] -30 "BILL #418" "PAID"
+                                (churn ["PAID" "REFUNDED" "DISPUTED" "PAID?" "VOID"] 0.37 5.2))
+          :storm         {:at [7.4 0.1 -1.2]
+                          :params {:radius 2.5
+                                   :inner [(kf 0.0 1.9) (kf 5.2 1.0)]
+                                   :height 3.8
+                                   :turn [(kf 0.0 0.0) (kf 5.2 27.0 :ease-in-quad)]
+                                   :amount [(kf 0.0 0.12) (kf 3.0 0.5) (kf 5.2 1.0 :ease-in-quad)]}}
+          :sfx-stale-1   {:at [5.5 3.15 -1.6] :rot [0 0 14] :scale [(kf 0.0 0.1) (kf 1.5 0.1) (kf 1.68 0.9 :ease-out-back)]
+                          :opacity [(kf 0.0 0) (kf 1.5 1 :step)]}
+          :sfx-stale-2   {:at [9.5 3.0 -1.2] :rot [0 0 -15] :scale [(kf 0.0 0.1) (kf 2.6 0.1) (kf 2.78 1.0 :ease-out-back)]
+                          :opacity [(kf 0.0 0) (kf 2.6 1 :step)]}
+          :sfx-stale-3   {:at [6.2 0.75 0.2] :rot [0 0 -9] :scale [(kf 0.0 0.1) (kf 3.7 0.1) (kf 3.88 0.8 :ease-out-back) (kf 5.2 1.2)]
+                          :opacity [(kf 0.0 0) (kf 3.7 1 :step)]}
+          :sweat-tick    {:attach {:actor :tick :offset [0.0 1.5 0.35]} :params {:dist 0.8 :speed 4.0}}})
+       :fx
+       [{:kind :shock-lines :alpha [(kf 0.0 0.0) (kf 3.4 0.0) (kf 5.2 0.95 :ease-in-quad)] :count 40}
+        {:kind :flash :at 1.5 :duration 0.1 :color alarm-flash :alpha 0.24}
+        {:kind :flash :at 2.6 :duration 0.1 :color alarm-flash :alpha 0.28}
+        {:kind :flash :at 3.7 :duration 0.1 :color alarm-flash :alpha 0.32}
+        {:kind :flash :at 4.6 :duration 0.08 :color alarm-flash :alpha 0.34}
+        {:kind :flash :at 4.9 :duration 0.3 :ramp-in true :color warm-flash :alpha 0.95 :power 2.0}]})
+
+    ;; ── SHOT 13: Curb Meltdown (46.00 – 50.40s) ──
+    (shot :13
       {:title "Curb Meltdown"
-       :from 19.65 :to 24.55
-       :caption {:text "If only there were a better way." :in 1.80 :out 0.28 :dot false}
+       :from 46.00 :to 50.40
+       :hud false
+       :caption {:text "There has to be a better way." :in 1.70 :out 0.20 :dot false}
        :camera
        {:pos  [(kf 0.0 [-1.35 1.72 7.25]) (kf 4.90 [-1.05 1.68 7.50] :ease-in-out-sine)]
         :look [1.55 1.32 -1.0]
         :fov  42
         :outline-dist 8.2}
-       :atmosphere atm-overcast
+       :atmosphere atm-dusk
        :actors
        {;; Defeated Tick sitting slumped on the salmon-peach North curb facing camera-right!
         :tick
@@ -617,17 +1284,23 @@ export const TICK_SCENE_SCL = `
                           :opacity [(kf 0 0.95) (kf 3.2 0.75) (kf 4.9 0.0)]
                           :params {:rise 0.95 :spread 0.75 :speed 2.2 :dir-x -1.0}}
         :papers-curb     {:at [(kf 0.0 [2.6 0.95 1.8]) (kf 4.9 [6.2 0.75 1.4])]
-                          :params {:wind-x 2.6 :swirl 0.82}}}})
+                          :params {:wind-x 2.6 :swirl 0.82}}
+        ;; The whole day's paper, still coming down around them.
+        :storm           {:at [-0.9 0.1 0.3]
+                          :params {:radius 3.4 :inner 0.9 :spin 0.12 :height [(kf 0 3.4) (kf 4.4 0.35 :ease-out-cubic)]
+                                   :amount [(kf 0 0.8) (kf 4.4 0.45)]}}
+        :notes-ground    {:at [0.55 0.22 0.5] :rot [0 18 24] :params {:count 19 :sway 0.004}}}})
 
-    ;; ── SHOT 08: Clouds Part — Dramatic Upward Sky Shot (24.55 – 28.15s) ─
-    (shot :08
+    ;; ── SHOT 14: Clouds Part (50.40 – 53.40s) ──
+    (shot :14
       {:title "Clouds Part"
-       :from 24.55 :to 28.15
+       :from 50.40 :to 53.40
+       :hud false
        :xfade 0.38
        :camera
-       {:pos  [(kf 0.0 [-12.2 2.10 4.6]) (kf 3.60 [-12.2 2.75 -0.4] :ease-in-out-sine)]
-        :look [(kf 0.0 [-12.2 12.6 -22.0]) (kf 3.60 [-12.2 14.0 -22.0] :ease-in-out-sine)]
-        :fov  [(kf 0.0 54) (kf 3.60 48 :ease-in-out-sine)]
+       {:pos  [(kf 0.0 [-12.2 2.10 4.6]) (kf 3.00 [-12.2 2.75 -0.4] :ease-in-out-sine)]
+        :look [(kf 0.0 [-12.2 12.6 -22.0]) (kf 3.00 [-12.2 14.0 -22.0] :ease-in-out-sine)]
+        :fov  [(kf 0.0 54) (kf 3.00 48 :ease-in-out-sine)]
         :outline-dist 18.0}
        :atmosphere atm-heavens-dark
        :actors {}
@@ -635,21 +1308,22 @@ export const TICK_SCENE_SCL = `
        {:clouds-sky   {:at [-12.2 14.6 -21.0]
                        :rot [26 0 0]
                        :scale [1.45 1.38 1.15]
-                       :params {:spread [(kf 0.0 -0.9) (kf 3.60 1.15 :ease-out-cubic)]}}
+                       :params {:spread [(kf 0.0 -0.9) (kf 3.00 1.15 :ease-out-cubic)]}}
         :beam-sky     {:at [-12.2 0.0 -22.8]
-                       :scale [(kf 0.0 [0.68 1.45 0.68]) (kf 3.60 [0.96 1.45 0.96] :ease-out-cubic)]
-                       :params {:intensity [(kf 0.0 0.82) (kf 3.60 1.04 :ease-in-out-sine)]}}
+                       :scale [(kf 0.0 [0.68 1.45 0.68]) (kf 3.00 [0.96 1.45 0.96] :ease-out-cubic)]
+                       :params {:intensity [(kf 0.0 0.82) (kf 3.00 1.04 :ease-in-out-sine)]}}
         :sparkles-sky {:at [-12.2 2.0 -19.5]
                        :scale 1.25
                        :params {:fall 0.55}}}
        :fx
-       [{:kind :flash :at 3.36 :duration 0.24 :ramp-in true :color warm-flash :alpha 0.68 :power 1.5}]})
+       [{:kind :flash :at 2.76 :duration 0.24 :ramp-in true :color warm-flash :alpha 0.68 :power 1.5}]})
 
-    ;; ── SHOT 09: Rindle Descends — Savior Reveal (28.15 – 33.05s) ────────
-    (shot :09
+    ;; ── SHOT 15: Meet Rindle (53.40 – 57.80s) ──
+    (shot :15
       {:title "Meet Rindle"
-       :from 28.15 :to 33.05
-       :caption {:text "Meet Rindle." :in 1.55 :out 0.35 :dot true}
+       :from 53.40 :to 57.80
+       :hud false
+       :caption {:text "Meet Rindle." :in 1.40 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [-12.2 1.85 2.4]) (kf 4.90 [-12.2 2.02 4.1] :ease-in-out-sine)]
         :look [(kf 0.0 [-12.2 2.75 -7.5]) (kf 4.90 [-12.2 2.68 -7.5] :ease-in-out-sine)]
@@ -692,10 +1366,11 @@ export const TICK_SCENE_SCL = `
         {:kind :ping  :at 1.70 :duration 1.40 :target :rindle-tile :screen [0.542 0.445]
                       :r0 24 :r1 195 :width 5.2 :color (rgb "#ff8826") :alpha 0.78 :double true}]})
 
-    ;; ── SHOT 10: Goodbye, Timer! BOING! (33.05 – 36.95s) ─────────────────
-    (shot :10
+    ;; ── SHOT 16: Timer Pops Off (57.80 – 61.10s) ──
+    (shot :16
       {:title "Timer Pops Off"
-       :from 33.05 :to 36.95
+       :from 57.80 :to 61.10
+       :hud false
        :caption {:text "One live SQL query. Zero polling." :in 0.32 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [1.28 1.88 3.72]) (kf 3.90 [1.40 1.90 3.92] :ease-in-out-sine)]
@@ -737,12 +1412,13 @@ export const TICK_SCENE_SCL = `
        :fx
        [{:kind :flash :at 0.0 :duration 0.14 :color warm-flash :alpha 0.28}]})
 
-    ;; ── SHOT 11: Live Card Close-Up Macro Café Table (36.95 – 40.95s) ────
-    (shot :11
+    ;; ── SHOT 17: Live Card (61.10 – 64.90s) ──
+    (shot :17
       {:title "Live Card"
-       :from 36.95 :to 40.95
+       :from 61.10 :to 64.90
+       :hud false
        :xfade 0.25
-       :caption {:text "Updates wake your agent on the change." :in 0.28 :out 0.25 :dot true}
+       :caption {:text "Changes come to your agent. It wakes on them." :in 0.28 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [4.28 2.28 13.86]) (kf 4.00 [4.38 2.25 13.72] :ease-in-out-sine)]
         :look [(kf 0.0 [5.52 1.48 11.00]) (kf 4.00 [5.55 1.47 11.00] :ease-in-out-sine)]
@@ -780,16 +1456,16 @@ export const TICK_SCENE_SCL = `
         {:kind :ping :at 2.70 :duration 1.15 :target :card-macro :screen [0.64 0.72]
                      :r0 32 :r1 168 :width 4.8 :color orange-dot :alpha 0.68 :double true}]})
 
-    ;; ── SHOT 12: Calm Payoff + Toaster Knight Cameo (40.95 – 46.85s) ─────
-    (shot :12
+    ;; ── SHOT 18: Calm Payoff (64.90 – 71.10s) ──
+    (shot :18
       {:title "Calm Payoff"
-       :from 40.95 :to 46.85
+       :from 64.90 :to 71.10
        :xfade 0.30
-       :caption {:text "The world keeps moving. Your agent stays calm." :in 0.45 :out 0.38 :dot true}
+       :caption {:text "Joined. Ranked. Current. No re-checking." :in 0.45 :out 0.30 :dot true}
        :camera
-       {:pos  [(kf 0.0 [15.8 2.54 13.05]) (kf 5.90 [16.8 2.86 13.85] :ease-in-out-sine)]
-        :look [(kf 0.0 [7.2 1.62 2.2]) (kf 5.90 [6.9 1.66 1.6] :ease-in-out-sine)]
-        :fov  50
+       {:pos  [(kf 0.0 [13.5 2.35 13.75]) (kf 6.20 [14.4 2.66 14.35] :ease-in-out-sine)]
+        :look [(kf 0.0 [5.1 1.55 3.1]) (kf 6.20 [5.0 1.6 2.6] :ease-in-out-sine)]
+        :fov  46
         :outline-dist 9.8}
        :atmosphere atm-sunlit
        :actors
@@ -869,10 +1545,10 @@ export const TICK_SCENE_SCL = `
        [{:kind :ping :at 2.60 :duration 1.25 :target :card-table :screen [0.391 0.559]
                      :r0 14 :r1 96 :width 4.0 :color orange-dot :alpha 0.88 :double true}]})
 
-    ;; ── SHOT 13: Vector End Card (46.85 – 52.00s) ────────────────────────
-    (shot :13
+    ;; ── SHOT 19: End Card (71.10 – 76.00s) ──
+    (shot :19
       {:title "End Card"
-       :from 46.85 :to 52.00
+       :from 71.10 :to 76.00
        :xfade 0.48
        :end-card
        {:headline "Stop polling. Stop stitching."

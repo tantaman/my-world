@@ -1333,16 +1333,28 @@
     .wild-tag.boss .wild-hp { width: 72px; height: 6px; }
 
     /* ── Cutscene Cinema Mode & Transport Scrubber ── */
+    /* The film is framed between the top buttons and the transport, which
+       would otherwise cover its captions and corners. */
     #stage-wrap.cutscene-mode {
+      --cs-top-room: 54px;
+      --cs-bottom-room: 100px;
+      --cs-film-width: min(100%, calc((100vh - var(--cs-top-room) - var(--cs-bottom-room)) * 16 / 9));
       background: #171411;
       display: flex;
       align-items: center;
       justify-content: center;
+      box-sizing: border-box;
+      padding: var(--cs-top-room) 0 var(--cs-bottom-room);
+    }
+    /* No controls (?clean=1, as the exporter loads it): the film has the whole window. */
+    #stage-wrap.cutscene-mode.cutscene-clean {
+      --cs-top-room: 0px;
+      --cs-bottom-room: 0px;
     }
     #stage-wrap.cutscene-mode #viewport {
       position: relative;
       inset: auto;
-      width: min(100%, calc(100vh * 16 / 9));
+      width: var(--cs-film-width);
       height: auto;
       aspect-ratio: 16 / 9;
       max-width: 100%;
@@ -1356,12 +1368,11 @@
       pointer-events: none;
       z-index: 4;
     }
+    /* The caption canvas sits exactly over the 16:9 viewport: absolute in the
+       flex-centred stage with auto insets, so it centres as the viewport does. */
     #stage-wrap.cutscene-mode #cutscene-overlay {
-      left: 50%;
-      top: 50%;
       inset: auto;
-      transform: translate(-50%, -50%);
-      width: min(100%, calc(100vh * 16 / 9));
+      width: var(--cs-film-width);
       height: auto;
       aspect-ratio: 16 / 9;
       max-width: 100%;
@@ -1556,7 +1567,7 @@
               <button id="cs-prev-btn" class="cs-btn icon" type="button" title="Previous shot (←)">⏮</button>
               <button id="cs-next-btn" class="cs-btn icon" type="button" title="Next shot (→)">⏭</button>
             </div>
-            <span id="cs-time" class="cs-time">00:00.0 / 00:52.0</span>
+            <span id="cs-time" class="cs-time">00:00.0 / 01:16.0</span>
             <div class="cs-group">
               <button id="cs-loop-btn" class="cs-btn" type="button" title="Loop playback">Loop: Off</button>
             </div>
