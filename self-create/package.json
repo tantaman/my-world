@@ -8,6 +8,7 @@
     "dev": "vite --port 5175",
     "build": "vite build",
     "preview": "vite preview --port 4175",
+    "deploy": "pnpm run build && wrangler deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm run typecheck && node --test \"test/*.test.ts\" \"test/*.test.js\"",
     "render:tick:stills": "pnpm run build && node tools/render-cutscene.mjs --scene tick --stills out/stills --width 1280 --height 720",

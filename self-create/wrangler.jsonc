@@ -1,0 +1,13 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "self-create",
+  "compatibility_date": "2025-11-01",
+
+  // A static site: the built files are served from Cloudflare's edge and there
+  // is no Worker code. (Without this file, wrangler run here would find the
+  // one above and deploy the forest game instead.)
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "none"
+  }
+}
