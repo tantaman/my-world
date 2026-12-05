@@ -35,7 +35,8 @@ const paramScene = params.get('scene');
 const paramSceneTime = params.get('t');
 const paramClean = params.has('clean') && params.get('clean') !== '0';
 const paramCaptionsOff = params.get('captions') === '0' || params.has('no-captions');
-const paramAutoplay = params.get('autoplay') !== '0' && paramSceneTime === null;
+// A film opened by its address waits for a click, so that it may have sound.
+const paramAutoplay = params.get('autoplay') === '1' && paramSceneTime === null;
 const startInArena =
   !paramScene &&
   !params.has('explore') &&
@@ -56,6 +57,7 @@ const csEditBtn = document.getElementById('cs-edit-btn') as HTMLButtonElement;
 const csRailEl = document.getElementById('cs-rail')!;
 const csPlayheadEl = document.getElementById('cs-playhead')!;
 const csPlayBtn = document.getElementById('cs-play-btn') as HTMLButtonElement;
+const csStartBtn = document.getElementById('cs-start-btn') as HTMLButtonElement;
 const csRestartBtn = document.getElementById('cs-restart-btn') as HTMLButtonElement;
 const csPrevBtn = document.getElementById('cs-prev-btn') as HTMLButtonElement;
 const csNextBtn = document.getElementById('cs-next-btn') as HTMLButtonElement;
@@ -2513,7 +2515,15 @@ function rebuildCutsceneRail(scene: CompiledScene): void {
   csRailEl.appendChild(csPlayheadEl);
 }
 
+const POSTER_TIME = 1.0; // s into a film: what's shown before it starts, as its first frame is faded out
+
+/** The film hasn't been started: it sits at the beginning under the big play button. */
+function awaitingStart(): boolean {
+  return !cutsceneClean && !cutscenePlaying && cutsceneTime === 0;
+}
+
 function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
+  csStartBtn.hidden = !awaitingStart();
   const s = scene.shots[shotIdx];
   csTitleEl.textContent = scene.name;
   csShotMetaEl.textContent = `${s.id} / ${String(scene.shots.length).padStart(2, '0')} • ${s.title}`;
@@ -2544,7 +2554,7 @@ function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
 function renderCurrentCutsceneFrame(): void {
   const scene = world.blueprints.scenes.get(selectedScene.id);
   if (!scene) return;
-  const frame = evaluateCutscene(scene, cutsceneTime);
+  const frame = evaluateCutscene(scene, awaitingStart() ? Math.min(POSTER_TIME, scene.duration) : cutsceneTime);
   renderer.renderCutsceneFrame(world, scene, frame, cutsceneOverlay, {
     showCaptions: cutsceneShowCaptions,
   });
@@ -2585,6 +2595,7 @@ function leaveCutsceneMode(): void {
   cutsceneOverlay.clear();
   cutsceneCanvasEl.hidden = true;
   cutsceneUiEl.hidden = true;
+  csStartBtn.hidden = true;
   stageWrapEl.classList.remove('cutscene-mode', 'cutscene-clean');
   if (editorTarget === 'scene') {
     editorTarget = 'p1';
@@ -3025,6 +3036,7 @@ csPlayBtn.addEventListener('click', () => {
   audio.syncTrack(cutsceneTime, cutscenePlaying);
   updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
 });
+csStartBtn.addEventListener('click', () => csRestartBtn.click());
 csRestartBtn.addEventListener('click', () => {
   audio.unlock();
   cutsceneTime = 0;
