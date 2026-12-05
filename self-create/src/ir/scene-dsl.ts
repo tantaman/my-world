@@ -246,6 +246,7 @@ export interface CompiledBubble {
   readonly kind: BubbleKind;
   readonly text: string; // "\n" forces a line break; otherwise it's wrapped to fit
   readonly voice: string; // how it's said aloud, for the soundtrack: spelt out, with [directions]
+  readonly mood: string; // the state it's said in; the soundtrack's tools say what each does
   readonly at: Vec2Tuple; // centre of the balloon, as fractions of the frame
   readonly aim: Vec3Tuple; // from the speaker's feet (or a prop's origin) to where the tail points
   readonly size: number; // 1 = the usual lettering
@@ -710,6 +711,7 @@ function compileBubbles(
     }
     const aimHeight = speaker !== null && cast.has(speaker) ? SPEAKER_AIM : 0;
     const atVal = mapGet(m, makeKey('at'), NIL);
+    const moodVal = mapGet(m, makeKey('mood'), NIL);
     return {
       from,
       to,
@@ -717,6 +719,7 @@ function compileBubbles(
       kind,
       text: optStr(m, 'text', ''),
       voice: optStr(m, 'voice', optStr(m, 'text', '')),
+      mood: moodVal.tag === 'nil' ? 'bright' : asKeyOrStr(moodVal, `${bWho} :mood`, span),
       at: atVal.tag === 'nil' ? [0.4, 0.16] : asVec2(atVal, `${bWho} :at`, span),
       aim: optVec3(m, 'aim', [0, aimHeight, 0], bWho, span),
       size: Math.max(0.3, Math.min(3, optNum(m, 'size', 1, bWho, span))),

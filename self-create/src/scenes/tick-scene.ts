@@ -5,7 +5,7 @@
  * writes the answer down, finds it stale the moment it turns round, runs back,
  * and ends up stitching and re-ranking a pile of notes that never agree. The
  * cuts, the clock, the heartbeat and the red edge all tighten until it stops.
- * Act 2 (50.4 – 61.1s) Rindle comes down. Act 3 (61.1 – 76s) answers each of
+ * Act 2 (50.4 – 61.5s) Rindle comes down. Act 3 (61.5 – 76s) answers each of
  * those pains with the same list, now changing in place while Tick sits still.
  *
  * Positions: +x is east, along the shops; the camera mostly looks north (-z),
@@ -203,8 +203,9 @@ export const TICK_SCENE_SCL = `
 (defn think [from to who x y text] (balloon :think from to who x y text))
 (defn shout [from to who x y text] (balloon :shout from to who x y text))
 (defn rindle [from to who x y text] (merge (balloon :say from to who x y text) {:accent true}))
-;; How a balloon is performed: numbers spelt out, and [directions] to the voice.
-(defn aloud [voice b] (merge b {:voice voice}))
+;; How a balloon is performed: the state it's said in (tools/tick-voices.mjs),
+;; then the words as spoken, numbers spelt out, with [directions] to the voice.
+(defn aloud [mood voice b] (merge b {:mood mood :voice voice}))
 
 ;; ── The notes ledger ─────────────────────────────────────────────────────
 
@@ -296,76 +297,76 @@ export const TICK_SCENE_SCL = `
    ;; [from to who x y text]: x and y place the balloon in the frame; its tail
    ;; finds the speaker. Tick does the talking; no narrator.
    :bubbles
-   [(aloud "[cheerfully] Good morning! Let's check on those orders!"
+   [(aloud :bright "[cheerfully] Good morning! Let's check on those orders!"
       (say   0.50  3.90 :tick   0.40 0.15 "Good morning! Let's check on those orders!"))
-    (aloud "[cheerfully] Order four eighteen is open. Got it!"
+    (aloud :bright "[cheerfully] Order four eighteen is open. Got it!"
       (say   4.45  6.75 :tick   0.44 0.15 "Order #418 is OPEN. Got it!"))
-    (aloud "[happily] Stock: twelve left. Easy!"
+    (aloud :musing "[happily] [quickly] Stock: twelve left. Easy!"
       (think 8.15  9.45 :tick   0.34 0.18 "Stock: 12 left. Easy!"))
-    (aloud "[mischievously] Cancelled!"
+    (aloud :taunt "[mischievously] Cancelled!"
       (merge (shout 9.68 10.60 :frog 0.25 0.20 "CANCELLED!") {:size 0.9}))
-    (aloud "[panicked] Oh no! The order changed!"
+    (aloud :shout "[panicked] Oh no! The order changed!"
       (shout 10.62 12.00 :tick  0.40 0.21 "Oh no! The order changed!"))
-    (aloud "[panicked] Already?!"
+    (aloud :shout "[shocked] Already?!"
       (shout 12.30 13.55 :tick  0.76 0.80 "Already?!"))
-    (aloud "[anxious] I gotta go check again!"
+    (aloud :tense "[nervously] I gotta go check again!"
       (say   13.75 15.55 :tick  0.40 0.15 "I gotta go check again!"))
-    (aloud "[shouting] Sold out!"
+    (aloud :bark "[shouting] Sold out!"
       (shout 16.15 17.35 :kettle 0.50 0.19 "SOLD OUT!"))
-    (aloud "[frustrated] But I JUST wrote that down!"
+    (aloud :tense "[frustrated] But I JUST wrote that down!"
       (say   17.50 19.35 :tick  0.36 0.17 "But I JUST wrote that down!"))
-    (aloud "[uncertain] Billing says paid..."
+    (aloud :worry "[whispers] [uncertain] Billing says paid..."
       (think 19.45 20.90 :tick  0.34 0.17 "Billing says PAID..."))
-    (aloud "[exasperated] NOW what?!"
+    (aloud :shout "[exasperated] NOW what?!"
       (shout 20.93 21.98 :tick  0.40 0.19 "NOW what?!"))
-    (aloud "[out of breath] Run! Check! Write it down!"
+    (aloud :frantic "[out of breath] [rushed] Run! Check! Write it down!"
       (say   22.08 23.80 :tick  0.40 0.84 "Run! Check! Write it down!"))
-    (aloud "[out of breath] Wait, which one is new?!"
+    (aloud :frantic "[rushed] Wait, which one is new?!"
       (say   23.90 25.35 :tick  0.38 0.82 "Wait, which one is new?!"))
-    (aloud "[desperate] Again?!"
+    (aloud :breaking "[desperate] AGAIN?!"
       (shout 25.45 26.76 :tick  0.40 0.82 "AGAIN?!"))
-    (aloud "[confused] Which two things go together?!"
+    (aloud :worry "[whispers] [confused] Which two things go together?!"
       (think 27.00 29.70 :tick  0.36 0.16 "Which two things go together?!"))
-    (aloud "[relieved] There! All stitched."
+    (aloud :tense "[relieved] [quickly] There! All stitched."
       (say   29.80 30.98 :tick  0.36 0.16 "There! All stitched."))
-    (aloud "[horrified] Nooo! It changed AGAIN!"
-      (shout 31.06 33.05 :tick  0.40 0.17 "NOOO! It changed AGAIN!"))
-    (aloud "[nervous] Okay... who's number one?"
-      (think 33.20 34.85 :tick  0.24 0.15 "Okay... who's number one?"))
-    (aloud "[panicked] Four thirty-one! No wait, four oh seven!"
-      (say   35.00 36.85 :tick  0.24 0.15 "#431! No wait... #407!"))
-    (aloud "[shouting] STOP MOVING!"
-      (shout 36.93 38.18 :tick  0.25 0.17 "STOP MOVING!"))
-    (aloud "[panicked] Open?! Refunded?! Which is it?!"
+    (aloud :breaking "[screaming] NOOO! It changed AGAIN!"
+      (shout 31.06 33.15 :tick  0.40 0.17 "NOOO! It changed AGAIN!"))
+    (aloud :worry "[nervous] Okay, who's number one?"
+      (think 33.30 35.26 :tick  0.24 0.15 "Okay... who's number one?"))
+    (aloud :frantic "[panicked] [rushed] Four thirty-one! No wait, four oh seven!"
+      (say   35.30 36.95 :tick  0.24 0.15 "#431! No wait... #407!"))
+    (aloud :shout "[shouting] STOP MOVING!"
+      (shout 37.00 38.20 :tick  0.25 0.17 "STOP MOVING!"))
+    (aloud :breaking "[crying] [desperate] Open?! Refunded?! WHICH IS IT?!"
       (shout 38.50 40.75 :tick  0.50 0.84 "OPEN?! REFUNDED?! Which is it?!"))
     ;; Overload: thoughts arriving faster than they can be finished.
-    (aloud "[frantic] Check orders!"
+    (aloud :racing "[frantic] [rushed] Check orders!"
       (merge (think 41.00 43.30 :tick 0.22 0.22 "Check orders!") {:size 0.96}))
-    (aloud "[frantic] Check stock!"
+    (aloud :racing "[whispers] [frantic] Check stock!"
       (merge (think 41.85 44.10 :tick 0.52 0.14 "Check stock!") {:size 0.96}))
-    (aloud "[frantic] Re-sort!"
+    (aloud :racing "[whispers] [frantic] Re-sort!"
       (merge (think 42.65 44.55 :tick 0.17 0.66 "Re-sort!") {:size 0.96}))
-    (aloud "[frantic] Which one?!"
+    (aloud :racing "[whispers] [frantic] Which one?!"
       (merge (think 43.40 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96}))
-    (aloud "[screaming] TOO MANY NOTES!"
+    (aloud :breaking "[panicked] [rushed] TOO MANY NOTES!"
       (merge (shout 44.60 45.97 :tick 0.37 0.18 "TOO MANY NOTES!!!") {:size 1.2}))
-    (aloud "[exhausted] I can't keep up..."
-      (think 46.70 48.40 :tick  0.58 0.25 "I can't keep up..."))
-    (aloud "[sighs] There's gotta be a better way."
+    (aloud :spent "[exhausted] I can't keep up..."
+      (think 46.40 48.55 :tick  0.58 0.25 "I can't keep up..."))
+    (aloud :spent "[quietly] [defeated] There's gotta be a better way."
       (think 48.65 50.35 :tick  0.58 0.25 "There's gotta be a better way."))
-    (aloud "[curious] Huh? What's that light?"
+    (aloud :wonder "[curious] Huh? What's that light?"
       (think 51.20 53.20 :tick  0.24 0.72 "...huh? What's that light?"))
-    (aloud "[warmly] Hi there! I'm Rindle."
-      (rindle 54.75 57.70 :rindle-tile 0.76 0.30 "Hi there! I'm Rindle."))
-    (aloud "[calmly] Just write ONE live sequel query."
-      (rindle 57.85 59.95 :card-hover 0.76 0.74 "Just write ONE live SQL query."))
-    (aloud "[amazed] No more polling?!"
-      (shout 60.02 61.08 :tick  0.24 0.18 "NO MORE POLLING?!"))
-    (aloud "[warmly] When something changes, I'll wake you."
-      (merge (rindle 61.40 64.75 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
-    (aloud "[relaxed] Joined, ranked, AND up to date..."
+    (aloud :oasis "[calm] [warmly] Hi there... I'm Rindle."
+      (rindle 54.50 56.80 :rindle-tile 0.76 0.30 "Hi there! I'm Rindle."))
+    (aloud :oasis "[calm] Just write one live sequel query."
+      (rindle 57.55 60.30 :card-hover 0.76 0.74 "Just write ONE live SQL query."))
+    (aloud :elated "[excited] No more polling?!"
+      (shout 60.36 61.48 :tick  0.24 0.18 "NO MORE POLLING?!"))
+    (aloud :oasis "[calm] [gently] When something changes... I'll wake you."
+      (merge (rindle 61.75 64.85 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]}))
+    (aloud :serene "[relaxed] Joined, ranked, and up to date..."
       (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date..."))
-    (aloud "[relieved] Ahhh. Let the world move!"
+    (aloud :serene "[sighs] [relaxed] Ahhh. Let the world move."
       (say   68.45 70.90 :tick  0.31 0.28 "Ahhh. Let the world move!"))]
 
    ;; ── Cast ─────────────────────────────────────────────────────────────
@@ -563,10 +564,10 @@ export const TICK_SCENE_SCL = `
     {:at 50.5 :sound :sound/tick-choir :pitch 0.88 :gain 0.7}
     {:at 53.35 :sound :sound/tick-choir :gain 0.8}
     {:at 55.1 :sound :sound/tick-ping :pitch 1.19 :gain 0.85}
-    {:at 57.9 :sound :sound/tick-boing :gain 0.85}
-    {:at 59.2 :sound :sound/tick-chord :gain 0.6}
-    {:at 62.25 :sound :sound/tick-ping :gain 0.9}
-    {:at 63.8 :sound :sound/tick-ping :gain 0.65}
+    {:at 57.0 :sound :sound/tick-boing :gain 0.85}
+    {:at 58.3 :sound :sound/tick-chord :gain 0.6}
+    {:at 62.65 :sound :sound/tick-ping :gain 0.9}
+    {:at 64.2 :sound :sound/tick-ping :gain 0.65}
     {:at 66.2 :sound :sound/tick-ping :gain 0.6}
     {:at 67.5 :sound :sound/tick-ping :pitch 1.12 :gain 0.6}
     {:at 68.8 :sound :sound/tick-ping :pitch 0.9 :gain 0.6}
@@ -1389,10 +1390,10 @@ export const TICK_SCENE_SCL = `
        :fx
        [{:kind :flash :at 2.76 :duration 0.24 :ramp-in true :color warm-flash :alpha 0.68 :power 1.5}]})
 
-    ;; ── SHOT 15: Meet Rindle (53.40 – 57.80s) ──
+    ;; ── SHOT 15: Meet Rindle (53.40 – 56.90s) ──
     (shot :15
       {:title "Meet Rindle"
-       :from 53.40 :to 57.80
+       :from 53.40 :to 56.90
        :hud false
        :camera
        {:pos  [(kf 0.0 [-12.2 1.85 2.4]) (kf 4.90 [-12.2 2.02 4.1] :ease-in-out-sine)]
@@ -1436,13 +1437,13 @@ export const TICK_SCENE_SCL = `
         {:kind :ping  :at 1.70 :duration 1.40 :target :rindle-tile :screen [0.542 0.445]
                       :r0 24 :r1 195 :width 5.2 :color (rgb "#ff8826") :alpha 0.78 :double true}]})
 
-    ;; ── SHOT 16: Timer Pops Off (57.80 – 61.10s) ──
+    ;; ── SHOT 16: Timer Pops Off (56.90 – 61.50s) ──
     (shot :16
       {:title "Timer Pops Off"
-       :from 57.80 :to 61.10
+       :from 56.90 :to 61.50
        :hud false
        :camera
-       {:pos  [(kf 0.0 [1.28 1.88 3.72]) (kf 3.90 [1.40 1.90 3.92] :ease-in-out-sine)]
+       {:pos  [(kf 0.0 [1.28 1.88 3.72]) (kf 4.6 [1.40 1.90 3.92] :ease-in-out-sine)]
         :look [0.98 1.78 -1.35]
         :fov  37
         :outline-dist 4.8}
@@ -1451,40 +1452,40 @@ export const TICK_SCENE_SCL = `
        {;; Timer-FREE Tick laughs with ecstatic tears of joy and throws both arms skyward!
         :tick
         {:at [(kf 0.0 [0.12 0.22 -1.45]) (kf 0.25 [0.12 0.48 -1.45] :ease-out-quad) (kf 0.52 [0.12 0.22 -1.45] :bounce)
-              (kf 1.85 [0.12 0.34 -1.45] :ease-in-out-sine) (kf 3.90 [0.12 0.22 -1.45] :ease-in-out-sine)]
+              (kf 1.85 [0.12 0.34 -1.45] :ease-in-out-sine) (kf 4.6 [0.12 0.22 -1.45] :ease-in-out-sine)]
          :yaw 14
-         :rot [(kf 0 [-4 0 0]) (kf 1.2 [-10 0 0]) (kf 2.6 [-5 0 0]) (kf 3.9 [-8 0 0])]
-         :squash [(kf 0.0 0.86) (kf 0.22 1.16 :ease-out-back) (kf 0.52 0.94) (kf 0.78 1.02) (kf 3.9 1.0)]
+         :rot [(kf 0 [-4 0 0]) (kf 1.2 [-10 0 0]) (kf 2.6 [-5 0 0]) (kf 4.6 [-8 0 0])]
+         :squash [(kf 0.0 0.86) (kf 0.22 1.16 :ease-out-back) (kf 0.52 0.94) (kf 0.78 1.02) (kf 4.6 1.0)]
          :expression :joy
          :hide-joints [:face-default :timer]
-         :joints {:arm-right [(kf 0 [-22 0 -108]) (kf 0.4 [-28 0 -132] :ease-out-back) (kf 1.9 [-20 0 -122]) (kf 3.9 [-26 0 -130])]
-                  :arm-left  [(kf 0 [-22 0 108])  (kf 0.4 [-28 0 132] :ease-out-back)  (kf 1.9 [-20 0 122])  (kf 3.9 [-26 0 130])]}}}
+         :joints {:arm-right [(kf 0 [-22 0 -108]) (kf 0.4 [-28 0 -132] :ease-out-back) (kf 1.9 [-20 0 -122]) (kf 4.6 [-26 0 -130])]
+                  :arm-left  [(kf 0 [-22 0 108])  (kf 0.4 [-28 0 132] :ease-out-back)  (kf 1.9 [-20 0 122])  (kf 4.6 [-26 0 130])]}}}
        :props
        {:boing-arc    {:at [0.22 2.12 -1.32] :rot [0 8 8]
-                       :opacity [(kf 0.0 0) (kf 0.18 1) (kf 3.9 0.92)]}
+                       :opacity [(kf 0.0 0) (kf 0.18 1) (kf 4.6 0.92)]}
         :timer-fly    {:at [(kf 0.0 [0.12 1.98 -1.36])
                             (kf 0.65 [1.28 2.46 -1.20] :ease-out-quad)
                             (kf 1.65 [1.96 2.36 -1.12] :ease-in-out-sine)
                             (kf 2.95 [2.44 2.18 -1.08] :ease-in-quad)
-                            (kf 3.90 [2.90 1.92 -1.05])]
-                       :rot [(kf 0.0 [0 0 0]) (kf 1.4 [10 14 -28]) (kf 3.9 [24 32 -120])]
+                            (kf 4.6 [2.90 1.92 -1.05])]
+                       :rot [(kf 0.0 [0 0 0]) (kf 1.4 [10 14 -28]) (kf 4.6 [24 32 -120])]
                        :scale 1.02
-                       :params {:hand [(kf 0 40) (kf 3.9 280)] :ringing 0.0}}
+                       :params {:hand [(kf 0 40) (kf 4.6 280)] :ringing 0.0}}
         :sfx-boing    {:at [2.36 1.88 -1.04] :rot [0 8 15]
-                       :scale [(kf 0.0 0.2) (kf 0.28 1.06 :ease-out-back) (kf 3.9 0.98)]
+                       :scale [(kf 0.0 0.2) (kf 0.28 1.06 :ease-out-back) (kf 4.6 0.98)]
                        :params {:bounce 0.08 :freq 9}}
-        :card-hover   {:at [(kf 0.0 [1.22 1.06 -0.62]) (kf 0.55 [1.26 1.28 -0.62] :ease-out-back) (kf 3.9 [1.26 1.32 -0.62])]
+        :card-hover   {:at [(kf 0.0 [1.22 1.06 -0.62]) (kf 0.55 [1.26 1.28 -0.62] :ease-out-back) (kf 4.6 [1.26 1.32 -0.62])]
                        :rot [0 10 -6]
-                       :scale [(kf 0.0 0.2) (kf 0.55 0.80 :ease-out-back) (kf 3.9 0.78)]}
+                       :scale [(kf 0.0 0.2) (kf 0.55 0.80 :ease-out-back) (kf 4.6 0.78)]}
         :sparkles-joy {:at [1.45 1.25 -0.95] :params {:fall -0.25}}
         :papers-joy   {:at [1.25 0.85 -1.15] :params {:wind-x 0.85 :swirl 0.35}}}
        :fx
        [{:kind :flash :at 0.0 :duration 0.14 :color warm-flash :alpha 0.28}]})
 
-    ;; ── SHOT 17: Live Card (61.10 – 64.90s) ──
+    ;; ── SHOT 17: Live Card (61.50 – 64.90s) ──
     (shot :17
       {:title "Live Card"
-       :from 61.10 :to 64.90
+       :from 61.50 :to 64.90
        :hud false
        :xfade 0.25
        :camera

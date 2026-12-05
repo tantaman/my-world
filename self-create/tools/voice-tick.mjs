@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:
 import { basename, join } from 'node:path';
 import { SELF_DIR, loadScene } from './tick-scene-load.mjs';
 import { SR, tighten } from './tick-voice-audio.mjs';
-import { CAST, MAX_TEMPO, MODEL, STABILITY, VOICE_DIR, clipOf, roomFor, speakerOf } from './tick-voices.mjs';
+import { MODEL, VOICE_DIR, clipOf, moodOf, roomFor, speakerOf, voiceOf } from './tick-voices.mjs';
 
 const dry = process.argv.includes('--dry');
 const scene = loadScene();
@@ -28,10 +28,10 @@ if (!dry && missing.length) {
   if (!key) throw new Error('no ELVEN_LABS key in .env');
   for (const b of missing) {
     const who = speakerOf(b);
-    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${CAST[who].voice}?output_format=mp3_44100_128`, {
+    const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceOf(b).voice}?output_format=mp3_44100_128`, {
       method: 'POST',
       headers: { 'xi-api-key': key, 'content-type': 'application/json' },
-      body: JSON.stringify({ text: b.voice, model_id: MODEL, voice_settings: { stability: STABILITY } }),
+      body: JSON.stringify({ text: b.voice, model_id: MODEL, voice_settings: { stability: moodOf(b).stability } }),
     });
     if (!r.ok) throw new Error(`ElevenLabs ${r.status} on "${b.text}": ${(await r.text()).slice(0, 300)}`);
     writeFileSync(clipOf(b), Buffer.from(await r.arrayBuffer()));
@@ -53,9 +53,9 @@ if (process.argv.includes('--prune')) {
 if (!dry) {
   const lines = {};
   for (const b of scene.bubbles) {
-    const seconds = +(tighten(clipOf(b)).length / SR).toFixed(2);
+    const seconds = +(tighten(clipOf(b), moodOf(b).pause).length / SR).toFixed(2);
     lines[basename(clipOf(b))] = { speaker: speakerOf(b), said: b.voice, seconds };
-    const over = seconds / MAX_TEMPO - roomFor(b, scene.bubbles);
+    const over = seconds / moodOf(b).pace[1] - roomFor(b, scene.bubbles);
     if (over > 0) console.log(`too long by ${over.toFixed(2)}s at ${b.from}: "${b.text}" takes ${seconds}s`);
   }
   writeFileSync(join(VOICE_DIR, 'lines.json'), `${JSON.stringify(lines, null, 2)}\n`);
