@@ -195,6 +195,15 @@ export const TICK_SCENE_SCL = `
                       (kf (+ t 0.30) [x y1 -2.18] :ease-in-out-quad)]))
                  (range (dec (count moves)))))))
 
+;; ── Balloons ─────────────────────────────────────────────────────────────
+
+(defn balloon [kind from to who x y text]
+  {:kind kind :from from :to to :who who :at [x y] :text text})
+(defn say [from to who x y text] (balloon :say from to who x y text))
+(defn think [from to who x y text] (balloon :think from to who x y text))
+(defn shout [from to who x y text] (balloon :shout from to who x y text))
+(defn rindle [from to who x y text] (merge (balloon :say from to who x y text) {:accent true}))
+
 ;; ── The notes ledger ─────────────────────────────────────────────────────
 
 (defn note [at key label value] {:at at :op :note :key key :label label :value value})
@@ -281,10 +290,46 @@ export const TICK_SCENE_SCL = `
        (row 68.8 :a "Order #418" "$15"  15)
        (row 70.0 :b "Order #422" "$180" 180)]))}
 
-   ;; A caption that runs across the cuts of the montage.
-   :captions
-   [{:from 21.7 :to 26.75 :text "Run back. Check again. Write it down. Again."}
-    {:from 68.5 :to 70.8 :text "The world keeps moving. Your agent stays calm." :dot true}]
+   ;; ── What's said ──────────────────────────────────────────────────────
+   ;; [from to who x y text]: x and y place the balloon in the frame; its tail
+   ;; finds the speaker. Tick does the talking; no narrator.
+   :bubbles
+   [(say   0.50  3.90 :tick   0.40 0.15 "Good morning! Let's check on those orders!")
+    (say   4.45  6.75 :tick   0.44 0.15 "Order #418 is OPEN. Got it!")
+    (think 8.15  9.45 :tick   0.34 0.18 "Stock: 12 left. Easy!")
+    (merge (shout 9.78 10.60 :frog 0.25 0.20 "CANCELLED!") {:size 0.9})
+    (shout 10.62 12.00 :tick  0.40 0.21 "Oh no! The order changed!")
+    (shout 12.30 13.55 :tick  0.76 0.80 "Already?!")
+    (say   13.75 15.55 :tick  0.40 0.15 "I gotta go check again!")
+    (shout 16.15 17.35 :kettle 0.50 0.19 "SOLD OUT!")
+    (say   17.55 19.30 :tick  0.36 0.17 "But I JUST wrote that down!")
+    (think 19.75 20.80 :tick  0.34 0.17 "Billing says PAID...")
+    (shout 20.86 21.80 :tick  0.40 0.19 "NOW what?!")
+    (say   21.88 23.68 :tick  0.40 0.84 "Run! Check! Write it down!")
+    (say   23.85 25.35 :tick  0.38 0.82 "Wait, which one is new?!")
+    (shout 25.45 26.76 :tick  0.40 0.82 "AGAIN?!")
+    (think 27.00 29.70 :tick  0.36 0.16 "Which two things go together?!")
+    (say   29.84 30.94 :tick  0.36 0.16 "There! All stitched.")
+    (shout 31.00 32.95 :tick  0.40 0.17 "NOOO! It changed AGAIN!")
+    (think 33.20 34.75 :tick  0.24 0.15 "Okay... who's number one?")
+    (say   34.95 36.45 :tick  0.24 0.15 "#431! No wait... #407!")
+    (shout 36.65 38.15 :tick  0.25 0.17 "STOP MOVING!")
+    (shout 38.50 40.75 :tick  0.50 0.84 "OPEN?! REFUNDED?! Which is it?!")
+    ;; Overload: thoughts arriving faster than they can be finished.
+    (merge (think 41.00 43.30 :tick 0.22 0.22 "Check orders!") {:size 0.96})
+    (merge (think 41.85 44.10 :tick 0.52 0.14 "Check stock!") {:size 0.96})
+    (merge (think 42.65 44.55 :tick 0.17 0.66 "Re-sort!") {:size 0.96})
+    (merge (think 43.40 44.55 :tick 0.56 0.76 "Which one?!") {:size 0.96})
+    (merge (shout 44.60 45.97 :tick 0.37 0.18 "TOO MANY NOTES!!!") {:size 1.2})
+    (think 46.70 48.40 :tick  0.58 0.25 "I can't keep up...")
+    (think 48.65 50.35 :tick  0.58 0.25 "There's gotta be a better way.")
+    (think 51.20 53.20 :tick  0.24 0.72 "...huh? What's that light?")
+    (rindle 54.75 57.70 :rindle-tile 0.76 0.30 "Hi there! I'm Rindle.")
+    (rindle 58.00 59.55 :card-hover 0.76 0.74 "Just write ONE live SQL query.")
+    (shout 59.70 61.05 :tick  0.24 0.18 "NO MORE POLLING?!")
+    (merge (rindle 61.40 64.75 :card-macro 0.22 0.30 "When something changes, I'll wake you.") {:aim [-0.46 0.22 0]})
+    (think 65.45 68.05 :tick  0.31 0.28 "Joined, ranked, AND up to date...")
+    (say   68.45 70.90 :tick  0.31 0.28 "Ahhh. Let the world move!")]
 
    ;; ── Cast ─────────────────────────────────────────────────────────────
    :cast
@@ -500,7 +545,6 @@ export const TICK_SCENE_SCL = `
     (shot :01
       {:title "Morning"
        :from 0.00 :to 4.00
-       :caption {:text "Your agent works in a live world." :in 0.55 :out 0.15 :dot false}
        :camera
        {:follow :tick :follow-lag 0.2
         :pos  [(kf 0.0 [4.6 1.7 5.6]) (kf 4.0 [2.4 1.75 5.0] :ease-in-out-sine)]
@@ -527,7 +571,6 @@ export const TICK_SCENE_SCL = `
     (shot :02
       {:title "First Check"
        :from 4.00 :to 6.80
-       :caption {:text "Check it. Write it down." :in 0.15 :out 0.20 :dot false}
        :camera
        {:pos  [(kf 0.0 [1.9 2.0 4.2]) (kf 2.8 [2.4 1.95 3.7] :ease-in-out-sine)]
         :look [(kf 0.0 [1.15 1.45 -2.4]) (kf 2.1 [1.3 1.45 -2.4]) (kf 2.8 [2.2 1.45 -2.3] :ease-in-quad)]
@@ -554,7 +597,6 @@ export const TICK_SCENE_SCL = `
     (shot :03
       {:title "Stale"
        :from 6.80 :to 12.00
-       :caption {:text "Stale the second you turn around." :in 3.15 :out 0.08 :dot false}
        :camera
        {:follow :tick :follow-lag 0.22
         :pos  [(kf 0.0 [4.2 2.2 6.4]) (kf 2.0 [4.4 2.35 6.8] :ease-in-out-sine) (kf 3.9 [4.4 2.35 6.8]) (kf 5.2 [3.0 1.9 5.8] :ease-in-out-sine)]
@@ -608,7 +650,6 @@ export const TICK_SCENE_SCL = `
       {:title "Timer DING"
        :from 12.00 :to 13.60
        :hud false
-       :caption {:text "Every few seconds: re-check everything." :in 0.05 :out 0.05 :dot false}
        :camera
        {:pos  [(kf 0.0 [-3.3 1.84 3.3]) (kf 0.14 [-3.24 1.86 2.8] :ease-out-back) (kf 1.6 [-3.5 1.84 2.35])]
         :look [-4.15 1.78 -1.10]
@@ -655,7 +696,6 @@ export const TICK_SCENE_SCL = `
     (shot :05
       {:title "Back Again"
        :from 13.60 :to 17.40
-       :caption {:text "So you run back." :in 0.10 :out 1.65 :dot false}
        :camera
        {:follow :tick :follow-lag 0.2
         :pos  [(kf 0.0 [-2.2 1.35 5.6]) (kf 1.6 [0.4 1.9 5.9] :ease-in-out-sine) (kf 3.0 [-1.4 2.2 5.6]) (kf 3.8 [-2.4 1.9 5.4])]
@@ -706,7 +746,6 @@ export const TICK_SCENE_SCL = `
     (shot :06
       {:title "Every Table"
        :from 17.40 :to 21.60
-       :caption {:text "And every other table moved while you did." :in 1.35 :out 0.10 :dot false}
        :camera
        {:follow :tick :follow-lag 0.24
         :pos  [(kf 0.0 [3.6 1.7 5.8]) (kf 1.9 [2.4 2.0 6.0] :ease-in-out-sine) (kf 3.1 [1.6 2.6 7.4] :ease-in-out-sine) (kf 4.2 [1.0 2.9 8.2])]
@@ -951,7 +990,6 @@ export const TICK_SCENE_SCL = `
     (shot :08
       {:title "Join Frenzy"
        :from 26.80 :to 29.80
-       :caption {:text "Save the notes. Stitch them together later." :in 0.10 :out 0.12 :dot false}
        :camera
        {:pos  [(kf 0.0 [4.9 3.1 4.9]) (kf 3.0 [5.5 2.9 3.9] :ease-in-out-sine)]
         :look [6.65 1.45 -1.35]
@@ -997,7 +1035,6 @@ export const TICK_SCENE_SCL = `
     (shot :09
       {:title "Restitch"
        :from 29.80 :to 33.00
-       :caption {:text "Something changes? Stitch it all again." :in 0.15 :out 0.12 :dot false}
        :camera
        {:pos  [(kf 0.0 [9.6 2.4 5.4]) (kf 0.9 [10.0 2.35 4.6] :ease-out-cubic) (kf 3.2 [10.4 2.25 4.25] :ease-in-out-sine)]
         :look [(kf 0.0 [11.3 1.75 -2.3]) (kf 3.2 [11.4 1.7 -2.3])]
@@ -1059,7 +1096,6 @@ export const TICK_SCENE_SCL = `
       {:title "Re-rank"
        :from 33.00 :to 38.20
        :hud false
-       :caption {:text "Then re-sort. Re-rank. Again." :in 0.75 :out 0.12 :dot false}
        :camera
        {:pos  [(kf 0.0 [23.4 2.15 5.0]) (kf 3.2 [23.5 2.05 3.9] :ease-in-out-sine) (kf 5.2 [23.7 1.95 3.3] :ease-in-quad)]
         :look [23.55 1.85 -2.3]
@@ -1134,7 +1170,6 @@ export const TICK_SCENE_SCL = `
       {:title "Conflict Close-Up"
        :from 38.20 :to 40.80
        :hud false
-       :caption {:text "And two polls never agree." :in 0.25 :out 0.12 :dot false}
        :camera
        {:pos  [(kf 0.0 [7.40 1.62 4.25]) (kf 2.95 [7.40 1.62 4.02] :ease-out-cubic)]
         :look [7.40 1.62 -0.60]
@@ -1247,7 +1282,6 @@ export const TICK_SCENE_SCL = `
       {:title "Curb Meltdown"
        :from 46.00 :to 50.40
        :hud false
-       :caption {:text "There has to be a better way." :in 1.70 :out 0.20 :dot false}
        :camera
        {:pos  [(kf 0.0 [-1.35 1.72 7.25]) (kf 4.90 [-1.05 1.68 7.50] :ease-in-out-sine)]
         :look [1.55 1.32 -1.0]
@@ -1323,7 +1357,6 @@ export const TICK_SCENE_SCL = `
       {:title "Meet Rindle"
        :from 53.40 :to 57.80
        :hud false
-       :caption {:text "Meet Rindle." :in 1.40 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [-12.2 1.85 2.4]) (kf 4.90 [-12.2 2.02 4.1] :ease-in-out-sine)]
         :look [(kf 0.0 [-12.2 2.75 -7.5]) (kf 4.90 [-12.2 2.68 -7.5] :ease-in-out-sine)]
@@ -1371,7 +1404,6 @@ export const TICK_SCENE_SCL = `
       {:title "Timer Pops Off"
        :from 57.80 :to 61.10
        :hud false
-       :caption {:text "One live SQL query. Zero polling." :in 0.32 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [1.28 1.88 3.72]) (kf 3.90 [1.40 1.90 3.92] :ease-in-out-sine)]
         :look [0.98 1.78 -1.35]
@@ -1418,7 +1450,6 @@ export const TICK_SCENE_SCL = `
        :from 61.10 :to 64.90
        :hud false
        :xfade 0.25
-       :caption {:text "Changes come to your agent. It wakes on them." :in 0.28 :out 0.25 :dot true}
        :camera
        {:pos  [(kf 0.0 [4.28 2.28 13.86]) (kf 4.00 [4.38 2.25 13.72] :ease-in-out-sine)]
         :look [(kf 0.0 [5.52 1.48 11.00]) (kf 4.00 [5.55 1.47 11.00] :ease-in-out-sine)]
@@ -1461,7 +1492,6 @@ export const TICK_SCENE_SCL = `
       {:title "Calm Payoff"
        :from 64.90 :to 71.10
        :xfade 0.30
-       :caption {:text "Joined. Ranked. Current. No re-checking." :in 0.45 :out 0.30 :dot true}
        :camera
        {:pos  [(kf 0.0 [13.5 2.35 13.75]) (kf 6.20 [14.4 2.66 14.35] :ease-in-out-sine)]
         :look [(kf 0.0 [5.1 1.55 3.1]) (kf 6.20 [5.0 1.6 2.6] :ease-in-out-sine)]

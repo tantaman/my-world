@@ -1,6 +1,8 @@
 import type { CompiledEndCard, Vec3Tuple } from '../ir/index.ts';
 import type { EvaluatedCaption, EvaluatedFlash, EvaluatedSceneFrame, EvaluatedShockLines } from '../sim/index.ts';
 import { applyEasing } from '../sim/index.ts';
+import { drawBubble } from './cutscene-bubbles.ts';
+import type { Point } from './cutscene-bubbles.ts';
 import { drawHud, drawStressEdge } from './cutscene-hud.ts';
 
 export interface ProjectedPing {
@@ -91,7 +93,8 @@ export class CutsceneOverlay {
     frame: EvaluatedSceneFrame,
     pings: readonly ProjectedPing[],
     opts: {
-      showCaptions?: boolean;
+      showCaptions?: boolean; // captions and speech balloons
+      speakers?: readonly (Point | null)[]; // where each of the frame's balloons points
       prevTail?: HTMLCanvasElement | null;
       skipGlobalFade?: boolean;
       targetCtx?: CanvasRenderingContext2D;
@@ -149,6 +152,10 @@ export class CutsceneOverlay {
     // 7. Floating Rindle editorial caption pill
     if (opts.showCaptions !== false && frame.caption) {
       this.drawCaptionPill(ctx, w, h, s, frame.caption);
+    }
+
+    if (opts.showCaptions !== false && !frame.endCard) {
+      frame.bubbles.forEach((b, i) => drawBubble(ctx, w, h, s, b, opts.speakers?.[i] ?? null));
     }
 
     // 8. Opening / closing global fade to #171411 ink

@@ -191,10 +191,50 @@ test("Tick's day: the notes pile up and go bad, and the live query answers it", 
   assert.ok(beats.length > 20);
   assert.ok(beats.every((t) => t > 9.9 && t < 46));
 
-  // Tick really runs: footfalls in the chase, and a caption that rides over the montage cuts
+  // Tick really runs: footfalls in the chase
   const chase = scene.shots.find((s) => s.id === '05')!;
   assert.ok(footfalls(chase.actors.find((a) => a.id === 'tick')!, chase.to - chase.from).length >= 6);
-  assert.equal(evaluateCutscene(scene, 22.4).caption!.text, evaluateCutscene(scene, 26.4).caption!.text);
+});
+
+test('the film is told in balloons, each up long enough to read, none left to a narrator', () => {
+  const world = new GameWorld({ seed: 4 });
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.worldSource).ok, true);
+  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
+
+  assert.equal(scene.captions.length, 0);
+  assert.ok(scene.shots.every((s) => s.caption === null));
+  assert.ok(scene.bubbles.filter((b) => b.who === 'tick').length > scene.bubbles.length / 2);
+
+  for (const b of scene.bubbles) {
+    const words = b.text.split(' ').length;
+    assert.ok(b.to - b.from >= 0.65 + 0.12 * words, `"${b.text}" is gone before it can be read`);
+    // Its speaker is in the picture for some of the time it's up
+    const seen = [b.from + 0.05, (b.from + b.to) / 2, b.to - 0.05].some((t) => {
+      const f = evaluateCutscene(scene, t);
+      return b.who === null || f.actors.some((a) => a.id === b.who) || f.props.some((p) => p.id === b.who) || f.shot.id === '14';
+    });
+    assert.ok(seen, `"${b.text}": :${b.who} is never in the shot`);
+    // Never more than a handful at once, and only in the overload more than one
+    const mid = (b.from + b.to) / 2;
+    const up = evaluateCutscene(scene, mid).bubbles.length;
+    assert.ok(mid > 40.8 && mid < 46 ? up <= 4 : up <= 2, `${up} balloons at ${mid}`);
+  }
+
+  const pop = evaluateCutscene(scene, scene.bubbles[0].from + 0.02).bubbles[0];
+  const held = evaluateCutscene(scene, scene.bubbles[0].from + 1).bubbles[0];
+  assert.ok(pop.scale < held.scale && pop.opacity < 1);
+  assert.equal(held.scale, 1);
+
+  const bad = world.evalScript(`
+    (defscene :scene/ghost {:shots [(shot :01 {:from 0 :to 1})] :bubbles [{:from 0 :to 1 :who :nobody :text "boo"}]})
+  `);
+  assert.equal(bad.ok, false);
+  const odd = world.evalScript(`
+    (defscene :scene/odd {:shots [(shot :01 {:from 0 :to 1})] :bubbles [{:from 0 :to 1 :kind :sing :text "la"}]})
+  `);
+  assert.equal(odd.ok, false);
 });
 
 test('a running actor faces where it goes, a follow camera keeps with it, and a spline passes through its keys', () => {

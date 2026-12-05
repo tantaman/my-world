@@ -326,6 +326,10 @@ const boing = () =>
 const kettleWhistle = () =>
   voice(0.55, (t) => (Math.sin(TAU * (1850 + 900 * t) * t) + 0.25 * (rnd() * 2 - 1)) * Math.sin((Math.PI * t) / 0.55), 0.03, 0.08);
 
+/** A balloon springing up: a little upward pop, with a crack to it for a shout. */
+const popUp = (pitch) =>
+  voice(0.11, (t) => Math.sin(TAU * (380 * pitch + 2600 * pitch * t) * t) * Math.exp(-t * 34), 0.003, 0.03);
+
 // ── The scene's cues and ledger ────────────────────────────────────────────
 
 const CUES = {
@@ -379,6 +383,19 @@ for (const op of ledger) {
     const moved = liveValues.has(op.key) && liveValues.get(op.key) !== op.score;
     liveValues.set(op.key, op.score);
     if (moved) put(marimba(hz(72 + [0, 2, 4, 7, 9, 12][Math.min(5, Math.floor(op.score / 35))]), 0.6), op.at + 0.04, { gain: 0.2, pan: 0.45, send: 0.5 });
+  }
+}
+
+// Who's talking sets the pitch of their balloon.
+const PITCH = { tick: 1, frog: 0.72, kettle: 0.6 };
+for (const b of scene.bubbles) {
+  const pitch = PITCH[b.who] ?? 1.3;
+  const pan = clamp((b.at[0] - 0.5) * 1.2, -0.7, 0.7);
+  if (b.kind === 'think') {
+    for (const [k, at] of [[0.8, 0], [1.0, 0.07], [1.25, 0.14]]) put(popUp(pitch * k), b.from + at, { gain: 0.13, pan, send: 0.3 });
+  } else {
+    put(popUp(pitch), b.from, { gain: b.kind === 'shout' ? 0.34 : 0.24, pan });
+    if (b.kind === 'shout') put(filter(noise(0.07, (t) => Math.exp(-t * 60)), 'band', 2400, 0.8), b.from, { gain: 0.35, pan });
   }
 }
 

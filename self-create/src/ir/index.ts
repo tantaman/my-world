@@ -14,7 +14,9 @@ export { compileScene, installSceneDsl } from './scene-dsl.ts';
 export type {
   CompiledActorTrack,
   CompiledAtmosphereTrack,
+  BubbleKind,
   CompiledAudioCue,
+  CompiledBubble,
   CompiledCameraTrack,
   CompiledCaption,
   CompiledCastMember,
