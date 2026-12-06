@@ -24,6 +24,7 @@ import type { CompiledWorld, WorldBlockStyle } from '../ir/index.ts';
 import { meshSdfParts } from '../sim/index.ts';
 import { buildMeshedGeometry, srgbToLinear } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
+import { printFlat, printShadow } from './linocut.ts';
 
 export interface BuiltWorldVisual {
   readonly group: Group;
@@ -324,6 +325,7 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
     depthWrite: false,
   });
   ownedMats.push(shadowMat);
+  printShadow(shadowMat, rig.look);
 
   const cylCache = new Map<string, { geo: BufferGeometry; miter: Float32Array }>();
   const getCyl = (rb: number, rt: number, h: number, sides: number) => {
@@ -440,6 +442,7 @@ export function buildWorldVisual(world: CompiledWorld, rig: CelMaterialRig): Bui
       ownedTexs.push(tex);
       const faceMat = new MeshBasicNodeMaterial({ map: tex, toneMapped: false });
       ownedMats.push(faceMat);
+      printFlat(faceMat, rig.look);
       signMaterials.push(faceMat);
       const faceGeo = new PlaneGeometry(b.size[0] * 0.99, b.size[1] * 0.99);
       ownedGeos.push(faceGeo);

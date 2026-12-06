@@ -37,6 +37,7 @@ An agent builds content by writing `.scl` code that the game parses, macro-expan
 - **3-band quantized cel lighting**: crisp lit, shaded, and rim-highlighted bands with rich color-shifted shadows (never muddy grey/black PBR grime).
 - **Color-tinted ink outlines**: every solid carries a crisp silhouette/crease outline automatically tinted to a deep saturated shade of its own base color (~28% brightness — forest-green ink on lime green, navy on sky blue, maroon on red, burnt umber on tangerine orange, deep plum on charcoal-violet), with an optional explicit `:ink` override in `paint`.
 - **Vibrant, readable palettes & chunky proportions**: bold primary/secondary tones, oversized expressive eyes, tapered sturdy limbs, ribbed flexible hoses, flared pipes, bevelled plates, and soft cool-gray contact shadows on a bright open stage.
+- **Looks**: the cel look is the default of every film, and not the only one. A film or a shot may be drawn in another (`:look`, §4.7): today the **linocut**, a block print in one ink on paper. Colour, shade and light in a cast and a set are read as *tone* in a print, so the same content can be drawn either way.
 - **Why this pairs with SDF/CSG + LLM agents**: clean geometric primitives, smooth blends, and procedural character parts look charming and cohesive immediately in cel-shaded + ink-outlined 3D without needing photorealistic textures.
 
 ### Compilation & Execution Pipeline
@@ -585,6 +586,24 @@ Name places and moments, and let the compiler work out the seconds.
 * A shot starts at `:from`, or where the one before it ends; it ends at `:to`, `:until`, or after `:duration` (3 s).
 * A balloon with no `:to` stays up as long as it takes to read.
 * A keyword names a mark where a place is expected. Unknown names, circles, and keyframes that fall out of written order are errors.
+
+#### Looks
+
+How a film is put on the screen. `cel` is the default; `linocut` is a block print.
+
+```clojure
+(defscene :scene/walk
+  {:look :cel                                  ; every shot's, unless it says
+   :shots [(shot :morning {:atmosphere atm-morning})
+           (shot :lost    {:look :linocut})    ; cut to a print for this shot
+           (shot :sinking {:look {:is :linocut :amount [(kf 0.0 0.0) (kf 2.0 1.0 :ease-in-out-sine)]}})]}) ; melts in
+```
+
+* `:look` is a keyword, or a map `{:is :linocut :amount 0..1 :paper (rgb ..) :ink (rgb ..) :hatch 1.0}`. `:amount` is how much of the look is laid over the cel look, and takes keyframes; `:paper` and `:ink` default to kraft and a brown black; `:hatch` multiplies how close the lines run.
+* A shot says its own look or has the film's. A cut between looks is a cut; with `:xfade` the two shots cross-fade, each drawn in its own.
+* Unknown looks and unknown settings are errors that list what there is. The names are `LOOK_NAMES` in `src/ir/looks.ts`.
+* Nothing in a cast, a set or a prop changes with the look. In the **linocut** every colour is read as a tone and cut as bare paper, a hatch of lines, a cross-hatch, or solid ink, in the object's own coordinates, so the lines stay on a thing as it moves; lines are never drawn finer than about a hundredth of the picture's height, so a far wall has fewer, coarser lines and not shimmer. Outlines are cut heavier, in ink; shadows are hatched; what is drawn flat from a picture (faces, signs, clocks) is cut in two inks so it can be read; the sky is ruled, or solid with stars and a crescent moon where it is dark.
+* The code is `src/render/linocut.ts` (the shading, read by the cel rig in `cel-material.ts`); what the renderer is told for a frame is `frame.look`.
 
 #### Drawn Props
 

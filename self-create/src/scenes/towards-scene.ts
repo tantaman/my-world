@@ -326,6 +326,7 @@ export const TOWARDS_SCENE_SCL = `
       {:title "The list"
        :until (done :t-for 0.8)
        :atmosphere atm-dorm
+       :look :linocut
        :camera {:frame [(kf 0.0 {:size :wide :of :goals :heading 1 :elevation 1 :lens 39})
                         (kf 5.0 {:lens 33} :ease-in-out-sine)]}
        :props {:goals {:at [1.9 1.80 57.02]
@@ -425,6 +426,8 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Where"
        :until (done :t-where 0.7)
        :atmosphere atm-adrift
+       ;; as he sees he is lost, the picture is cut down to a print
+       :look {:is :linocut :amount [(kf 0.0 0.0) (kf 2.2 1.0 :ease-in-out-sine)]}
        :camera {:follow :him
                 :follow-lag 0.02
                 :frame [(kf 0.0 {:size :medium :of :him :heading 41 :elevation 4 :lens 29 :place [0.46 0.62]})
@@ -441,6 +444,7 @@ export const TOWARDS_SCENE_SCL = `
       {:title "I don't know"
        :until (done :t-know 0.7)
        :atmosphere atm-adrift
+       :look :linocut
        :camera {:follow :him
                 :follow-lag 0.5
                 :frame [(kf 0.0 {:size :wide :of :him :heading -41 :elevation 31 :lens 40 :place [0.36 0.56]})

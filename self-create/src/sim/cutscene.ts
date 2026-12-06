@@ -6,6 +6,7 @@ import type {
   Vec2Tuple,
   Vec3Tuple,
 } from '../ir/scene-dsl.ts';
+import type { LookName } from '../ir/looks.ts';
 import type { PropNode, PropParamValue } from '../ir/prop-nodes.ts';
 import { evaluateHud } from './hud.ts';
 import type { EvaluatedHud } from './hud.ts';
@@ -46,6 +47,15 @@ export interface EvaluatedAtmosphere {
   readonly fogFar: number;
   readonly fogStrength: number;
   readonly shadowOpacity: number;
+}
+
+/** How this frame is drawn: what, how far over the cel look, and in which inks (null: the look's own). */
+export interface EvaluatedLook {
+  readonly name: LookName;
+  readonly amount: number; // 0 = the cel look, 1 = all of `name`
+  readonly paper: Vec3Tuple | null;
+  readonly ink: Vec3Tuple | null;
+  readonly hatch: number;
 }
 
 export interface EvaluatedActor {
@@ -138,6 +148,7 @@ export interface EvaluatedSceneFrame {
   readonly vignette: number;
   readonly camera: EvaluatedCamera;
   readonly atmosphere: EvaluatedAtmosphere;
+  readonly look: EvaluatedLook;
   readonly actors: readonly EvaluatedActor[];
   readonly props: readonly EvaluatedProp[];
   readonly flashes: readonly EvaluatedFlash[];
@@ -275,6 +286,15 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number, beings: 
     shadowOpacity: sampleNumTrack(atm.shadowOpacity, shotLocal),
   };
 
+  const lk = shot.look;
+  const look: EvaluatedLook = {
+    name: lk.name,
+    amount: lk.name === 'cel' ? 0 : clamp01(sampleNumTrack(lk.amount, shotLocal)),
+    paper: lk.paper ? sampleVec3Track(lk.paper, shotLocal) : null,
+    ink: lk.ink ? sampleVec3Track(lk.ink, shotLocal) : null,
+    hatch: lk.hatch,
+  };
+
   const actors: EvaluatedActor[] = shot.actors.map((at) => stage.actor(at, shotLocal));
 
   // Props
@@ -335,6 +355,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number, beings: 
     vignette: shot.endCard ? 0 : scene.vignette,
     camera,
     atmosphere,
+    look,
     actors,
     props,
     flashes,

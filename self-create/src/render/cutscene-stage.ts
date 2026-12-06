@@ -35,10 +35,11 @@ import {
   uniform,
 } from 'three/tsl';
 import type { CompiledBeing, CompiledPropDef, CompiledRigPart, CompiledScene, Vec3Tuple } from '../ir/index.ts';
-import { deriveInkColor, deriveShadeColor } from '../ir/index.ts';
+import { LINOCUT_DEFAULTS, deriveInkColor, deriveShadeColor } from '../ir/index.ts';
 import { gaitRotation, meshSdfParts } from '../sim/index.ts';
-import type { EvaluatedActor, EvaluatedAtmosphere, EvaluatedParam, EvaluatedProp, EvaluatedSceneFrame } from '../sim/index.ts';
+import type { EvaluatedActor, EvaluatedAtmosphere, EvaluatedLook, EvaluatedParam, EvaluatedProp, EvaluatedSceneFrame } from '../sim/index.ts';
 import { buildMeshedGeometry } from './cel-material.ts';
+import { printFlat, printSky } from './linocut.ts';
 import type { CelMaterialRig } from './cel-material.ts';
 import { DrawnProp, makeCelGeo, roundedRectPath } from './prop-draw.ts';
 
@@ -1272,7 +1273,8 @@ export class CutsceneStage {
     const sunDot = clamp(dot(dir, normalize(this.sunDirU)), float(0.0), float(1.0));
     const haloSoft = pow(sunDot, float(7.0)).mul(this.sunGlowU).mul(0.85);
     const haloCore = smoothstep(float(0.86), float(0.95), sunDot).mul(this.sunGlowU);
-    skyMat.colorNode = mix(grad.add(this.sunColorU.mul(haloSoft)), this.sunColorU, clamp(haloCore, float(0.0), float(1.0)));
+    const celSky = mix(grad.add(this.sunColorU.mul(haloSoft)), this.sunColorU, clamp(haloCore, float(0.0), float(1.0)));
+    skyMat.colorNode = mix(celSky, printSky(grad, dir, this.sunDirU, this.sunGlowU, rig.look), rig.look.amount);
     this.skyDome = new Mesh(skyGeo, skyMat);
     this.skyDome.frustumCulled = false;
     this.skyDome.renderOrder = -100;
@@ -3011,6 +3013,33 @@ export class CutsceneStage {
     }
   }
 
+  /**
+   * What the stage draws flat from a picture (faces, signs, clocks, cards) takes the
+   * linocut as the surfaces do. Glows and the sky are left to themselves.
+   */
+  private printUnshaded(): void {
+    const own = new Set<unknown>([this.rig.bodyMaterial, this.rig.outlineMaterial, this.rig.worldOutlineMaterial, this.rig.hitFlashMaterial, this.skyDome.material]);
+    this.root.traverse((o) => {
+      const mesh = o as Mesh;
+      if (!mesh.isMesh) return;
+      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (own.has(m) || m.userData.printed || m.blending === AdditiveBlending || !(m instanceof MeshBasicNodeMaterial)) continue;
+        printFlat(m, this.rig.look);
+      }
+    });
+  }
+
+  /** How this frame is drawn: the cel look, or a share of another laid over it (ir/looks.ts). */
+  applyLook(look: EvaluatedLook): void {
+    const u = this.rig.look;
+    u.amount.value = look.name === 'cel' ? 0 : look.amount;
+    const paper = look.paper ?? LINOCUT_DEFAULTS.paper;
+    const ink = look.ink ?? LINOCUT_DEFAULTS.ink;
+    u.paper.value.setRGB(paper[0], paper[1], paper[2], SRGBColorSpace);
+    u.ink.value.setRGB(ink[0], ink[1], ink[2], SRGBColorSpace);
+    u.hatch.value = LINOCUT_DEFAULTS.hatchPerMetre * look.hatch;
+  }
+
   /** Resets shared cel material rig lighting uniforms back to default gameplay studio light. */
   resetAtmosphere(signMaterials: readonly MeshBasicNodeMaterial[] = []): void {
     this.rig.keyDir.value.set(-0.46, 0.76, 0.56);
@@ -3018,6 +3047,7 @@ export class CutsceneStage {
     this.rig.shadeTint.value.setRGB(1, 1, 1);
     this.rig.ambientLift.value = 0.0;
     this.rig.fogStrength.value = 0.0;
+    this.rig.look.amount.value = 0;
     for (const sm of signMaterials) {
       sm.color.setRGB(1, 1, 1);
     }
@@ -3145,6 +3175,7 @@ export class CutsceneStage {
       handle.update(prop, frame.shotLocal, frame.time);
     }
 
+    this.printUnshaded();
     this.root.updateMatrixWorld(true);
   }
 
