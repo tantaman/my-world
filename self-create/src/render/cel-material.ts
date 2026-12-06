@@ -18,6 +18,7 @@ import {
   length,
   max,
   mix,
+  mx_noise_float,
   normalLocal,
   normalWorld,
   normalize,
@@ -29,6 +30,8 @@ import {
   vec3,
 } from 'three/tsl';
 import type { MeshedForm } from '../sim/surface-nets.ts';
+import { createLookUniforms, printSurface } from './linocut.ts';
+import type { LookUniforms } from './linocut.ts';
 
 export interface CelMaterialRig {
   readonly bodyMaterial: MeshBasicNodeMaterial;
@@ -45,6 +48,8 @@ export interface CelMaterialRig {
   readonly fogNear: { value: number };
   readonly fogFar: { value: number };
   readonly fogStrength: { value: number };
+  /** How the picture is drawn: the cel look, or a share of the linocut laid over it (linocut.ts). */
+  readonly look: LookUniforms;
 }
 
 /** Exact IEC 61966-2-1 sRGB -> linear transfer so vivid sRGB palettes aren't washed out by SRGBColorSpace output. */
@@ -89,6 +94,7 @@ export function createCelMaterialRig(): CelMaterialRig {
   const lightTint = uniform(new Color(1, 1, 1));
   const shadeTint = uniform(new Color(1, 1, 1));
   const ambientLift = uniform(0.0);
+  const look = createLookUniforms();
 
   // ── Pass 1: Cel-Shaded Body ────────────────────────────────────────────
   const aColor = attribute('color', 'vec3');
@@ -140,7 +146,8 @@ export function createCelMaterialRig(): CelMaterialRig {
     side: FrontSide,
     toneMapped: false,
   });
-  bodyMaterial.colorNode = bodyColor;
+  // The linocut reads the finished cel colour as a tone, so shade, light, fog and glow all carry over into it.
+  bodyMaterial.colorNode = mix(bodyColor, printSurface(bodyColor, positionLocal, normalLocal, look), look.amount);
 
   // ── Pass 2: Color-Tinted Inverted-Hull Ink Outline ─────────────────────
   const aInk = attribute('aInk', 'vec3');
@@ -148,8 +155,10 @@ export function createCelMaterialRig(): CelMaterialRig {
     side: BackSide,
     toneMapped: false,
   });
-  outlineMaterial.positionNode = positionLocal.add(normalize(normalLocal).mul(outlineWidth));
-  outlineMaterial.colorNode = mix(aInk, fogColor, fogFactor);
+  // A cut line is heavier than a drawn one, and swells and thins as the gouge goes.
+  const cutWidth = mix(float(1.0), float(1.25).add(mx_noise_float(positionLocal.mul(4.0)).mul(0.5)), look.amount);
+  outlineMaterial.positionNode = positionLocal.add(normalize(normalLocal).mul(outlineWidth.mul(cutWidth)));
+  outlineMaterial.colorNode = mix(mix(aInk, fogColor, fogFactor), mix(look.ink, look.paper, fogFactor.mul(0.8)), look.amount);
 
   // Watertight architectural ink hull using pre-computed mitered corner directions (aOutlineDir)
   const aOutlineDir = attribute('aOutlineDir', 'vec3');
@@ -157,8 +166,8 @@ export function createCelMaterialRig(): CelMaterialRig {
     side: BackSide,
     toneMapped: false,
   });
-  worldOutlineMaterial.positionNode = positionLocal.add(aOutlineDir.mul(worldOutlineWidth));
-  worldOutlineMaterial.colorNode = mix(aInk, fogColor, fogFactor);
+  worldOutlineMaterial.positionNode = positionLocal.add(aOutlineDir.mul(worldOutlineWidth.mul(cutWidth)));
+  worldOutlineMaterial.colorNode = mix(mix(aInk, fogColor, fogFactor), mix(look.ink, look.paper, fogFactor.mul(0.8)), look.amount);
 
   const hitFlashMaterial = new MeshBasicNodeMaterial({
     color: new Color(0xfffef2),
@@ -181,6 +190,7 @@ export function createCelMaterialRig(): CelMaterialRig {
     fogNear,
     fogFar,
     fogStrength,
+    look,
   };
 }
 

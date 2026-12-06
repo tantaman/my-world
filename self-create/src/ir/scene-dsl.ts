@@ -26,6 +26,8 @@ import type { FramingKey, FramingSpec, PoseSpec, PostureKey } from './direction.
 import { readPropNodes } from './prop-nodes.ts';
 import type { PropNode, PropParamValue } from './prop-nodes.ts';
 import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
+import { LOOK_NAMES, isLookName } from './looks.ts';
+import type { LookName } from './looks.ts';
 
 export type Vec2Tuple = readonly [number, number];
 export type Vec3Tuple = readonly [number, number, number];
@@ -137,6 +139,20 @@ export interface CompiledAtmosphereTrack {
   readonly shadowOpacity: Track<number>;
 }
 
+/**
+ * How a shot is drawn (looks.ts). `amount` says how much of the named look is
+ * laid over the storybook cel look, 0..1, as a track so a shot can melt from
+ * one into the other; the paper and ink are the look's own where a film says
+ * nothing.
+ */
+export interface CompiledLook {
+  readonly name: LookName;
+  readonly amount: Track<number>;
+  readonly paper: Track<Vec3Tuple> | null;
+  readonly ink: Track<Vec3Tuple> | null;
+  readonly hatch: number; // a multiplier on how close the hatch lines run
+}
+
 export interface CompiledActorTrack {
   readonly id: string;
   readonly visible: boolean;
@@ -236,6 +252,7 @@ export interface CompiledShot {
   readonly caption: CompiledCaption | null;
   readonly camera: CompiledCameraTrack;
   readonly atmosphere: CompiledAtmosphereTrack;
+  readonly look: CompiledLook;
   readonly actors: readonly CompiledActorTrack[];
   readonly props: readonly CompiledPropTrack[];
   readonly fx: readonly CompiledShotFx[];
@@ -654,6 +671,54 @@ function compileAtmosphere(raw: Val, who: string, span?: Span): CompiledAtmosphe
   };
 }
 
+const CEL_LOOK: CompiledLook = { name: 'cel', amount: { kind: 'const', value: 0 }, paper: null, ink: null, hatch: 1 };
+const LOOK_KEYS = [':is', ':amount', ':paper', ':ink', ':hatch'];
+
+function lookNamed(v: Val, who: string, span?: Span): LookName {
+  const name = asKeyOrStr(v, who, span);
+  if (!isLookName(name)) {
+    throw new SclError({
+      code: 'err/unknown-key',
+      phase: 'validate',
+      message: `${who}: unknown look :${name}`,
+      expected: LOOK_NAMES.map((l) => `:${l}`),
+      span,
+    });
+  }
+  return name;
+}
+
+/** `:linocut`, or `{:is :linocut :amount .. :paper .. :ink .. :hatch ..}`; nothing is the look it is given to fall back on. */
+function compileLook(raw: Val, fallback: CompiledLook, who: string, span?: Span): CompiledLook {
+  if (raw.tag === 'nil') return fallback;
+  if (raw.tag !== 'map') {
+    const name = lookNamed(raw, who, span);
+    return name === 'cel' ? CEL_LOOK : { name, amount: { kind: 'const', value: 1 }, paper: null, ink: null, hatch: 1 };
+  }
+  for (const [k] of raw.entries) {
+    const key = k.tag === 'key' ? `:${fullName(k)}` : '';
+    if (!LOOK_KEYS.includes(key)) {
+      throw new SclError({
+        code: 'err/unknown-key',
+        phase: 'validate',
+        message: `${who}: unknown look setting ${prStr(k)}`,
+        expected: LOOK_KEYS,
+        span,
+      });
+    }
+  }
+  const named = mapGet(raw, makeKey('is'), NIL);
+  const name = named.tag === 'nil' ? fallback.name : lookNamed(named, `${who} :is`, span);
+  if (name === 'cel') return CEL_LOOK;
+  return {
+    name,
+    amount: optNumTrack(raw, 'amount', 1, who, span),
+    paper: mapHas(raw, makeKey('paper')) ? optVec3Track(raw, 'paper', [0, 0, 0], who, span) : null,
+    ink: mapHas(raw, makeKey('ink')) ? optVec3Track(raw, 'ink', [0, 0, 0], who, span) : null,
+    hatch: Math.max(0.1, Math.min(8, optNum(raw, 'hatch', 1, who, span))),
+  };
+}
+
 function compileShotFx(raw: Val, who: string, span?: Span): CompiledShotFx[] {
   if (raw.tag !== 'vec' && raw.tag !== 'list') return [];
   const out: CompiledShotFx[] = [];
@@ -856,6 +921,9 @@ export function compileScene(
   const fadeColor = optVec3(m, 'fade-color', [0.09, 0.078, 0.067], who, span);
   const vignette = Math.max(0, Math.min(0.6, optNum(m, 'vignette', 0.11, who, span)));
 
+  // How the film is drawn, unless a shot says otherwise
+  const filmLook = compileLook(mapGet(m, makeKey('look'), NIL), CEL_LOOK, `${who} :look`, span);
+
   // Cast map {:tick {:being :being/tick :scale 1.0 :res 44}}
   const cast = new Map<string, CompiledCastMember>();
   const castVal = mapGet(m, makeKey('cast'), NIL);
@@ -970,6 +1038,7 @@ export function compileScene(
 
     const camera = compileCamera(mapGet(sm, makeKey('camera'), NIL), `${sWho} :camera`, span);
     const atmosphere = compileAtmosphere(mapGet(sm, makeKey('atmosphere'), NIL), `${sWho} :atmosphere`, span);
+    const look = compileLook(mapGet(sm, makeKey('look'), NIL), filmLook, `${sWho} :look`, span);
 
     const actors: CompiledActorTrack[] = [];
     const actorsVal = mapGet(sm, makeKey('actors'), NIL);
@@ -1136,6 +1205,7 @@ export function compileScene(
       caption,
       camera,
       atmosphere,
+      look,
       actors,
       props: shotProps,
       fx,
@@ -1327,7 +1397,7 @@ export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void
 
   reg(
     'shot',
-    '(shot :01 {:from 0.0 :to 4.0 :camera {...} :atmosphere {...} :actors {...} :props {...}}) — Defines a timed cutscene shot.',
+    '(shot :01 {:from 0.0 :to 4.0 :camera {...} :atmosphere {...} :look :linocut :actors {...} :props {...}}) — Defines a timed cutscene shot. :look is how it is drawn (:cel, :linocut), or {:is :linocut :amount 0..1 :paper (rgb ..) :ink (rgb ..) :hatch 1.0}; none means the look the film gives.',
     (args, ctx, span) => {
       if (args.length !== 2) {
         throw new SclError({ code: 'err/arity', message: `shot expected 2 args (:id opts), got ${args.length}`, span });
@@ -1349,7 +1419,7 @@ export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void
 
   reg(
     'defscene',
-    '(defscene :scene/id {:name "..." :world :world/... :duration 52.0 :cast {...} :props {...} :shots [...]}) — Defines a scripted cutscene blueprint.',
+    '(defscene :scene/id {:name "..." :world :world/... :duration 52.0 :look :cel :cast {...} :props {...} :shots [...]}) — Defines a scripted cutscene blueprint. :look is how every shot is drawn unless it says otherwise.',
     (args, ctx, span) => {
       ctx.requireCapability('define', 'defscene', span);
       if (args.length !== 2) {

@@ -1146,6 +1146,8 @@ export class ArenaRenderer {
       this.activeWorldVisual.shadowMaterial.opacity = atm.shadowOpacity;
     }
     this.cutsceneStage.applyAtmosphere(atm, pos, this.activeWorldVisual?.signMaterials ?? []);
+    this.cutsceneStage.applyLook(frame.look);
+    this.rig.look.tanHalfFov.value = Math.tan((cam.fov * Math.PI) / 360);
 
     if (this.keyLight) {
       const kd = new Vector3(atm.keyDir[0], atm.keyDir[1], atm.keyDir[2]).normalize();

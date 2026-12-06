@@ -11,6 +11,8 @@ export type {
   WorldDslHooks,
 } from './world-dsl.ts';
 export { compileScene, installSceneDsl } from './scene-dsl.ts';
+export { LINOCUT_DEFAULTS, LOOK_NAMES, isLookName } from './looks.ts';
+export type { LookDefaults, LookName } from './looks.ts';
 export type {
   CompiledActorTrack,
   CompiledAtmosphereTrack,
@@ -19,6 +21,7 @@ export type {
   CompiledBubble,
   CompiledCameraTrack,
   CompiledCaption,
+  CompiledLook,
   CompiledCastMember,
   CompiledEndCard,
   CompiledPropDef,

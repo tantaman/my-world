@@ -28,6 +28,7 @@ export type { EvaluatedBubble } from './bubbles.ts';
 export type {
   EvaluatedActor,
   EvaluatedAtmosphere,
+  EvaluatedLook,
   EvaluatedCamera,
   EvaluatedCaption,
   EvaluatedFlash,
