@@ -3,7 +3,7 @@ import '@fontsource/bangers/400.css';
 import { BUBBLE_FONTS } from './render/cutscene-bubbles.ts';
 import { formatDiagnostic, prStr } from './lang/index.ts';
 import type { Span } from './lang/index.ts';
-import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT, collectAudioCuesInRange, evaluateCutscene } from './sim/index.ts';
+import { EMPTY_PLAYER_INPUT, GameWorld, SIM_DT, collectAudioCuesInRange, evaluateCutscene, findShotAtTime } from './sim/index.ts';
 import type { Entity, PlayerInput } from './sim/index.ts';
 import type { CompiledScene } from './ir/index.ts';
 import { ArenaRenderer, CutsceneOverlay } from './render/index.ts';
@@ -12,6 +12,7 @@ import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
 import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
 import type { WorldPreset } from './world-map.ts';
+import { createSceneList } from './ui/scene-list.ts';
 import { DEFAULT_SCENE_PRESET, SCENE_PRESETS, findScenePreset, loadScenePreset } from './scenes/index.ts';
 import type { ScenePreset } from './scenes/index.ts';
 import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
@@ -52,6 +53,11 @@ const viewportEl = document.getElementById('viewport')!;
 const cutsceneCanvasEl = document.getElementById('cutscene-overlay') as HTMLCanvasElement;
 const cutsceneUiEl = document.getElementById('cutscene-ui')!;
 const csExitBtn = document.getElementById('cs-exit-btn') as HTMLButtonElement;
+const csListBtn = document.getElementById('cs-list-btn') as HTMLButtonElement;
+const csListEl = document.getElementById('cs-list')!;
+const csAllBtn = document.getElementById('cs-all-btn') as HTMLButtonElement;
+const csListCloseBtn = document.getElementById('cs-list-close') as HTMLButtonElement;
+const csListRowsEl = document.getElementById('cs-list-rows')!;
 const csTitleEl = document.getElementById('cs-title')!;
 const csShotMetaEl = document.getElementById('cs-shot-meta')!;
 const csCcBtn = document.getElementById('cs-cc-btn') as HTMLButtonElement;
@@ -325,6 +331,9 @@ let cutsceneTime = 0;
 let cutscenePrevTime = -1;
 let cutscenePlaying = false;
 let cutsceneLoop = false;
+let cutscenePlayAll = true; // on to the next film when one ends
+const SCENE_LIST_BESIDE = 900; // px: narrower than this the scene list lies over the film
+let sceneListOpen = window.innerWidth >= SCENE_LIST_BESIDE;
 let cutsceneShowCaptions = !paramCaptionsOff;
 const cutsceneClean = paramClean;
 let cutsceneSegEls: HTMLDivElement[] = [];
@@ -2506,6 +2515,52 @@ function rebuildCutsceneRail(scene: CompiledScene): void {
     cutsceneSegFillEls.push(fill);
   }
   csRailEl.appendChild(csPlayheadEl);
+  refreshSceneList();
+}
+
+const sceneList = createSceneList(csListRowsEl, (filmId, time) => {
+  audio.unlock();
+  const preset = findScenePreset(filmId);
+  if (!preset) return;
+  if (window.innerWidth < SCENE_LIST_BESIDE) toggleSceneList(); // it was lying over what was asked for
+  if (preset.id !== selectedScene.id) {
+    enterCutsceneMode(preset, { startTime: time, autoplay: true });
+    return;
+  }
+  cutscenePlaying = true;
+  cutscenePrevTime = -1;
+  seekCutscene(time);
+});
+
+function refreshSceneList(): void {
+  if (cutsceneClean) return;
+  sceneList.show(
+    SCENE_PRESETS.map((preset) => {
+      const scene = ensureScenePresetLoaded(preset);
+      return {
+        id: preset.id,
+        name: scene?.name ?? preset.name,
+        duration: scene?.duration ?? preset.duration,
+        shots: scene?.shots.map((s) => ({ title: s.title, from: s.from })) ?? null,
+      };
+    }),
+  );
+}
+
+/** Shows or puts away the list, and refits the film to the room that leaves it. */
+function applySceneList(): void {
+  const open = screenMode === 'cutscene' && !cutsceneClean && sceneListOpen;
+  csListEl.hidden = !open;
+  stageWrapEl.classList.toggle('cs-list-open', open);
+  csListBtn.classList.toggle('active', open);
+}
+
+function toggleSceneList(): void {
+  sceneListOpen = !sceneListOpen;
+  applySceneList();
+  renderer.resize();
+  renderer.invalidateCutsceneCache();
+  renderCurrentCutsceneFrame();
 }
 
 const POSTER_TIME = 1.0; // s into a film: what's shown before it starts, as its first frame is faded out
@@ -2519,7 +2574,7 @@ function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
   csStartBtn.hidden = !awaitingStart();
   const s = scene.shots[shotIdx];
   csTitleEl.textContent = scene.name;
-  csShotMetaEl.textContent = `${s.id} / ${String(scene.shots.length).padStart(2, '0')} • ${s.title}`;
+  csShotMetaEl.textContent = `${String(shotIdx + 1).padStart(2, '0')} / ${String(scene.shots.length).padStart(2, '0')} • ${s.title}`;
   csTimeEl.textContent = `${formatSceneTime(cutsceneTime)} / ${formatSceneTime(scene.duration)}`;
   csPlayBtn.textContent = cutscenePlaying ? '⏸ Pause' : cutsceneTime >= scene.duration - 0.01 ? '⟲ Replay' : '▶ Play';
   csPlayBtn.classList.toggle('active', cutscenePlaying);
@@ -2528,6 +2583,9 @@ function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
   csEditBtn.classList.toggle('active', editorOpen && editorTarget === 'scene');
   csLoopBtn.textContent = cutsceneLoop ? 'Loop: On' : 'Loop: Off';
   csLoopBtn.classList.toggle('active', cutsceneLoop);
+  csAllBtn.textContent = cutscenePlayAll ? 'Play all: On' : 'Play all: Off';
+  csAllBtn.classList.toggle('active', cutscenePlayAll);
+  sceneList.current(selectedScene.id, shotIdx);
   cutsceneUiEl.classList.toggle('auto-dim', cutscenePlaying && !editorOpen && !cutsceneScrubbing);
   cutsceneUiEl.classList.toggle('pinned', !cutscenePlaying || editorOpen || cutsceneScrubbing);
 
@@ -2547,7 +2605,7 @@ function updateCutsceneChrome(scene: CompiledScene, shotIdx: number): void {
 function renderCurrentCutsceneFrame(): void {
   const scene = world.blueprints.scenes.get(selectedScene.id);
   if (!scene) return;
-  const frame = evaluateCutscene(scene, awaitingStart() ? Math.min(POSTER_TIME, scene.duration) : cutsceneTime);
+  const frame = evaluateCutscene(scene, awaitingStart() ? Math.min(POSTER_TIME, scene.duration) : cutsceneTime, world.blueprints.beings);
   renderer.renderCutsceneFrame(world, scene, frame, cutsceneOverlay, {
     showCaptions: cutsceneShowCaptions,
   });
@@ -2567,10 +2625,15 @@ function seekCutscene(timeSec: number): void {
   }
 }
 
+/** The film after this one in the list, if there is one. */
+function nextFilm(): ScenePreset | undefined {
+  return SCENE_PRESETS[SCENE_PRESETS.findIndex((p) => p.id === selectedScene.id) + 1];
+}
+
 function stepCutsceneShot(delta: -1 | 1): void {
   const scene = world.blueprints.scenes.get(selectedScene.id);
   if (!scene || scene.shots.length === 0) return;
-  const cur = evaluateCutscene(scene, cutsceneTime).shotIndex;
+  const cur = findShotAtTime(scene, cutsceneTime).index;
   const curShot = scene.shots[cur];
   let nextIdx = cur + delta;
   if (delta < 0 && cutsceneTime - curShot.from > 0.45) {
@@ -2589,7 +2652,8 @@ function leaveCutsceneMode(): void {
   cutsceneCanvasEl.hidden = true;
   cutsceneUiEl.hidden = true;
   csStartBtn.hidden = true;
-  stageWrapEl.classList.remove('cutscene-mode', 'cutscene-clean');
+  csListEl.hidden = true;
+  stageWrapEl.classList.remove('cutscene-mode', 'cutscene-clean', 'cs-list-open');
   if (editorTarget === 'scene') {
     editorTarget = 'p1';
   }
@@ -2611,12 +2675,14 @@ function enterCutsceneMode(
     leaveExploreMode();
   }
 
-  selectedScene = preset;
   const compiled = ensureScenePresetLoaded(preset);
   if (!compiled) {
     showToast(`Failed to load cutscene :${preset.id}`, 3200);
     return;
   }
+  const changedFilm = preset.id !== selectedScene.id;
+  if (changedFilm) cancelLiveDebounce(); // what was being typed belongs to the film left behind
+  selectedScene = preset;
 
   screenMode = 'cutscene';
   selectTopEl.hidden = true;
@@ -2645,10 +2711,11 @@ function enterCutsceneMode(
   }
 
   updateSidebarChrome();
-  if (editorOpen && editorTarget !== 'scene' && editorTarget !== 'repl') {
+  if (editorOpen && editorTarget !== 'repl' && (editorTarget !== 'scene' || changedFilm)) {
     editorTarget = 'scene';
     loadEditorForCurrentTarget({ resetScroll: true });
   }
+  applySceneList();
   renderer.resize();
   renderer.invalidateCutsceneCache();
   renderCurrentCutsceneFrame();
@@ -2700,13 +2767,13 @@ function exposeCutsceneApi(): void {
       if (sc && cutsceneTime >= sc.duration - 0.01) cutsceneTime = 0;
       cutscenePlaying = true;
       audio.syncTrack(cutsceneTime, true);
-      if (sc && !cutsceneClean) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+      if (sc && !cutsceneClean) updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
     },
     pause: () => {
       cutscenePlaying = false;
       audio.syncTrack(cutsceneTime, false);
       const sc = world.blueprints.scenes.get(selectedScene.id);
-      if (sc && !cutsceneClean) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+      if (sc && !cutsceneClean) updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
     },
     seek: (t: number) => seekCutscene(t),
     setShot: (id: string) => {
@@ -2731,7 +2798,7 @@ function exposeCutsceneApi(): void {
       (world.blueprints.scenes.get(selectedScene.id)?.shots ?? []).map((s) => ({ id: s.id, title: s.title, from: s.from, to: s.to })),
     getState: () => {
       const sc = world.blueprints.scenes.get(selectedScene.id);
-      const ev = sc ? evaluateCutscene(sc, cutsceneTime) : null;
+      const ev = sc ? evaluateCutscene(sc, cutsceneTime, world.blueprints.beings) : null;
       return {
         active: screenMode === 'cutscene',
         sceneId: selectedScene.id,
@@ -2753,7 +2820,7 @@ function exposeCutsceneApi(): void {
       const sc = world.blueprints.scenes.get(selectedScene.id)!;
       cutsceneTime = Math.max(0, Math.min(sc.duration, t));
       cutscenePrevTime = cutsceneTime;
-      const ev = evaluateCutscene(sc, cutsceneTime);
+      const ev = evaluateCutscene(sc, cutsceneTime, world.blueprints.beings);
       renderer.renderCutsceneFrame(world, sc, ev, cutsceneOverlay, {
         showCaptions: cutsceneShowCaptions,
       });
@@ -3017,6 +3084,19 @@ sceneModeBtn.addEventListener('click', () => {
 });
 
 csExitBtn.addEventListener('click', () => exitCutsceneMode());
+csListBtn.addEventListener('click', () => {
+  csListBtn.blur();
+  toggleSceneList();
+});
+csListCloseBtn.addEventListener('click', () => {
+  csListCloseBtn.blur();
+  toggleSceneList();
+});
+csAllBtn.addEventListener('click', () => {
+  csAllBtn.blur();
+  cutscenePlayAll = !cutscenePlayAll;
+  renderCurrentCutsceneFrame();
+});
 csPlayBtn.addEventListener('click', () => {
   audio.unlock();
   const sc = world.blueprints.scenes.get(selectedScene.id);
@@ -3027,7 +3107,7 @@ csPlayBtn.addEventListener('click', () => {
   }
   cutscenePlaying = !cutscenePlaying;
   audio.syncTrack(cutsceneTime, cutscenePlaying);
-  updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+  updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
 });
 csStartBtn.addEventListener('click', () => csRestartBtn.click());
 csRestartBtn.addEventListener('click', () => {
@@ -3060,7 +3140,7 @@ csMuteBtn.addEventListener('click', () => {
 csLoopBtn.addEventListener('click', () => {
   cutsceneLoop = !cutsceneLoop;
   const sc = world.blueprints.scenes.get(selectedScene.id);
-  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+  if (sc) updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
 });
 csEditBtn.addEventListener('click', () => {
   if (editorOpen && editorTarget === 'scene') {
@@ -3071,7 +3151,7 @@ csEditBtn.addEventListener('click', () => {
     openEditor('scene', { focusEditor: false });
   }
   const sc = world.blueprints.scenes.get(selectedScene.id);
-  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+  if (sc) updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
 });
 
 const scrubRailFromPointer = (clientX: number) => {
@@ -3094,7 +3174,7 @@ const endRailScrub = () => {
   if (!cutsceneScrubbing) return;
   cutsceneScrubbing = false;
   const sc = world.blueprints.scenes.get(selectedScene.id);
-  if (sc) updateCutsceneChrome(sc, evaluateCutscene(sc, cutsceneTime).shotIndex);
+  if (sc) updateCutsceneChrome(sc, findShotAtTime(sc, cutsceneTime).index);
 };
 csRailEl.addEventListener('pointerup', endRailScrub);
 csRailEl.addEventListener('pointercancel', endRailScrub);
@@ -3264,6 +3344,9 @@ window.addEventListener('keydown', (e) => {
     } else if (e.code === 'KeyR') {
       e.preventDefault();
       csRestartBtn.click();
+    } else if (e.code === 'KeyS') {
+      e.preventDefault();
+      toggleSceneList();
     } else if (e.code === 'KeyM') {
       e.preventDefault();
       csMuteBtn.click();
@@ -4118,6 +4201,9 @@ function frame(now: number): void {
           cutsceneTime = 0;
           cutscenePrevTime = -1;
           audio.syncTrack(0, true);
+        } else if (cutscenePlayAll && !cutsceneClean && !editorOpen && nextFilm()) {
+          enterCutsceneMode(nextFilm()!, { startTime: 0, autoplay: true });
+          return;
         } else {
           cutsceneTime = sc.duration;
           cutscenePlaying = false;

@@ -21,6 +21,8 @@ import {
 import type { EvalContext, MapVal, SclRuntime, Span, Val } from '../lang/index.ts';
 import { compileFormParts } from './sdf-compiler.ts';
 import { stageScene } from './scene-staging.ts';
+import { readFraming, readPose } from './direction.ts';
+import type { FramingKey, FramingSpec, PoseSpec, PostureKey } from './direction.ts';
 import { readPropNodes } from './prop-nodes.ts';
 import type { PropNode, PropParamValue } from './prop-nodes.ts';
 import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
@@ -105,6 +107,8 @@ export interface CompiledCaption {
 export interface CompiledCameraTrack {
   readonly pos: Track<Vec3Tuple>;
   readonly look: Track<Vec3Tuple>;
+  /** What the camera frames, when it says that instead of :pos and :look. */
+  readonly framing: readonly FramingKey[] | null;
   readonly fov: Track<number>;
   readonly roll: Track<number>; // degrees
   readonly shakeAmp: Track<number>;
@@ -141,6 +145,8 @@ export interface CompiledActorTrack {
   readonly rot: Track<Vec3Tuple>; // degrees XYZ
   readonly scale: Track<number>;
   readonly pose: string | null;
+  /** Poses that say where things go, or that change over the shot. */
+  readonly posture: readonly PostureKey[] | null;
   readonly gaitSpeed: Track<number>;
   readonly gaitPhase: number;
   readonly gaitAmp: Track<number>;
@@ -565,6 +571,27 @@ const DEFAULT_ATMOSPHERE_COLORS = {
   fogColor: [0.68, 0.76, 0.83] as Vec3Tuple,
 };
 
+/** One value, or `(kf t value :ease)`s of them in time order; each may build on the one before. */
+function readKeys<T>(
+  raw: Val,
+  who: string,
+  span: Span | undefined,
+  read: (v: Val, before: T | null, who: string) => T,
+): { t: number; ease: EasingName; value: T }[] {
+  const nodes = isKeyframeNode(raw) ? [raw] : raw.tag === 'vec' && raw.items.length > 0 && isKeyframeNode(raw.items[0]) ? raw.items : null;
+  if (!nodes) return [{ t: 0, ease: 'linear', value: read(raw, null, who) }];
+  const out: { t: number; ease: EasingName; value: T }[] = [];
+  nodes.forEach((node, i) => {
+    if (!isKeyframeNode(node)) {
+      throw new SclError({ code: 'err/type', phase: 'validate', message: `${who}[${i}] expected (kf t value :ease)`, span });
+    }
+    const t = asNum(mapGet(node, makeKey('t'), NIL), `${who}[${i}] :t`, span);
+    const ease = parseEase(mapGet(node, makeKey('ease'), NIL), `${who}[${i}] :ease`, span);
+    out.push({ t, ease, value: read(mapGet(node, makeKey('v'), NIL), out[i - 1]?.value ?? null, `${who}[${i}]`) });
+  });
+  return out.sort((a, b) => a.t - b.t);
+}
+
 function compileCamera(raw: Val, who: string, span?: Span): CompiledCameraTrack {
   const m = raw.tag === 'map' ? raw : EMPTY_MAP;
   let shakeAmp: Track<number> = { kind: 'const', value: 0 };
@@ -582,7 +609,18 @@ function compileCamera(raw: Val, who: string, span?: Span): CompiledCameraTrack 
     ? optNumTrack(m, 'outline-dist', 8, who, span)
     : null;
   const followV = mapGet(m, makeKey('follow'), NIL);
+  let framing: FramingKey[] | null = null;
+  if (mapHas(m, makeKey('frame'))) {
+    const placed = ['pos', 'look', 'fov'].find((k) => mapHas(m, makeKey(k)));
+    if (placed) {
+      throw new SclError({ code: 'err/invalid-form', phase: 'validate', message: `${who} has both :frame and :${placed}; a framed camera is placed for you`, span });
+    }
+    framing = readKeys(mapGet(m, makeKey('frame'), NIL), `${who} :frame`, span, (v, before: FramingSpec | null, w) => readFraming(v, before, w, span)).map(
+      (k) => ({ t: k.t, ease: k.ease, framing: k.value }),
+    );
+  }
   return {
+    framing,
     follow: followV.tag === 'key' || followV.tag === 'str' ? asKeyOrStr(followV, `${who} :follow`, span) : null,
     followLag: Math.max(0, Math.min(2, optNum(m, 'follow-lag', 0.12, who, span))),
     handheld: optNumTrack(m, 'handheld', 0, who, span),
@@ -975,6 +1013,10 @@ export function compileScene(
         }
         const poseV = mapGet(am, makeKey('pose'), NIL);
         const pose = poseV.tag === 'key' || poseV.tag === 'str' ? asKeyOrStr(poseV, `${aWho} :pose`, span) : null;
+        const posture =
+          pose === null && poseV.tag !== 'nil'
+            ? readKeys(poseV, `${aWho} :pose`, span, (v, _before: PoseSpec | null, w) => readPose(v, w, span)).map((k) => ({ t: k.t, ease: k.ease, pose: k.value }))
+            : null;
         const faceOffset = mapHas(am, makeKey('face-offset'))
           ? optVec3(am, 'face-offset', [0, 0, 0], aWho, span)
           : null;
@@ -989,6 +1031,7 @@ export function compileScene(
           rot: optVec3Track(am, 'rot', [0, 0, 0], aWho, span),
           scale: optNumTrack(am, 'scale', cast.get(aid)!.scale, aWho, span),
           pose,
+          posture,
           gaitSpeed: optNumTrack(am, 'gait-speed', 0, aWho, span),
           gaitPhase: optNum(am, 'gait-phase', 0, aWho, span),
           gaitAmp: optNumTrack(am, 'gait-amp', 1.0, aWho, span),
@@ -1244,6 +1287,41 @@ export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void
       [makeKey('type'), makeKey('mark', 'scene')],
       [makeKey('name'), args[0]],
       [makeKey('off'), args.length === 2 ? args[1] : NIL],
+    ]);
+  });
+
+  const point = (entries: [string, Val][], ctx: EvalContext, span?: Span): Val => {
+    ctx.budget.alloc(6, span);
+    return makeMap([[makeKey('type'), makeKey('point', 'scene')], ...entries.map(([k, v]): [Val, Val] => [makeKey(k), v])]);
+  };
+  const arity = (fn: string, args: readonly Val[], lo: number, hi: number, span?: Span) => {
+    if (args.length < lo || args.length > hi) {
+      throw new SclError({ code: 'err/arity', message: `${fn} expected ${lo === hi ? lo : `${lo}..${hi}`} args, got ${args.length}`, span });
+    }
+  };
+  reg('my', '(my :part [x y z]?) — A point on one\'s own body: a joint or socket, offset in its own frame.', (args, ctx, span) => {
+    arity('my', args, 1, 2, span);
+    return point([['on', makeKey('self')], ['part', args[0]], ['off', args[1] ?? NIL]], ctx, span);
+  });
+  reg('of', '(of :who :part [x y z]?) — A point on someone else\'s body.', (args, ctx, span) => {
+    arity('of', args, 2, 3, span);
+    return point([['on', makeKey('actor')], ['who', args[0]], ['part', args[1]], ['off', args[2] ?? NIL]], ctx, span);
+  });
+  reg('here', '(here [x y z]) — A point on one\'s own patch of ground: +Z the way one is headed, +X to the left.', (args, ctx, span) => {
+    arity('here', args, 1, 1, span);
+    return point([['on', makeKey('here')], ['off', args[0]]], ctx, span);
+  });
+  reg('ground', '(ground point y?) — Straight below (or above) a point, at height y.', (args, ctx, span) => {
+    arity('ground', args, 1, 2, span);
+    return point([['on', makeKey('ground')], ['under', args[0]], ['y', args[1] ?? makeFloat(0)]], ctx, span);
+  });
+  reg('reach', '(reach point {:elbow point}?) — Put a socket there, the middle joint resting by :elbow or :knee.', (args, ctx, span) => {
+    arity('reach', args, 1, 2, span);
+    ctx.budget.alloc(4, span);
+    return makeMap([
+      [makeKey('type'), makeKey('reach', 'scene')],
+      [makeKey('to'), args[0]],
+      [makeKey('opts'), args[1] ?? NIL],
     ]);
   });
 

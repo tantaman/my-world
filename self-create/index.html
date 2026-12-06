@@ -1338,14 +1338,72 @@
     #stage-wrap.cutscene-mode {
       --cs-top-room: 54px;
       --cs-bottom-room: 100px;
-      --cs-film-width: min(100%, calc((100vh - var(--cs-top-room) - var(--cs-bottom-room)) * 16 / 9));
+      --cs-list-room: 0px;
+      --cs-fit: calc((100vh - var(--cs-top-room) - var(--cs-bottom-room)) * 16 / 9);
+      --cs-film-width: min(100%, var(--cs-fit));
       background: #171411;
       display: flex;
       align-items: center;
       justify-content: center;
       box-sizing: border-box;
-      padding: var(--cs-top-room) 0 var(--cs-bottom-room);
+      padding: var(--cs-top-room) 0 var(--cs-bottom-room) var(--cs-list-room);
     }
+    /* The scene list takes a column of its own; on a narrow window it lies over the film instead. */
+    @media (min-width: 900px) {
+      #stage-wrap.cutscene-mode.cs-list-open { --cs-list-room: 268px; }
+    }
+    #stage-wrap.cutscene-mode #cutscene-ui { left: var(--cs-list-room); }
+    #cs-list {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      z-index: 18;
+      width: 268px;
+      display: flex;
+      flex-direction: column;
+      background: rgba(30, 26, 22, 0.97);
+      border-right: 1.5px solid rgba(216, 206, 188, 0.22);
+      color: #f2eee7;
+      font: 600 12px/1.25 ui-sans-serif, system-ui, sans-serif;
+    }
+    #cs-list[hidden] { display: none; }
+    .cs-list-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 14px 12px 10px;
+    }
+    .cs-list-head strong { font-size: 13px; }
+    #cs-list-rows { flex: 1; overflow-y: auto; padding: 0 8px 12px; }
+    .cs-film,
+    .cs-scene {
+      appearance: none;
+      display: grid;
+      grid-template-columns: 24px 1fr auto;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .cs-film { padding: 9px 8px; margin-top: 10px; font-size: 13px; font-weight: 800; background: rgba(216, 206, 188, 0.09); }
+    .cs-film:first-child { margin-top: 0; }
+    .cs-film.current .cs-row-mark { color: #ff7a3d; }
+    .cs-film:disabled { opacity: 0.5; cursor: default; }
+    .cs-scene { padding: 6px 8px; font-weight: 500; }
+    .cs-film:hover:not(:disabled),
+    .cs-scene:hover { background: rgba(216, 206, 188, 0.18); }
+    .cs-scene.current { background: #ff4d00; color: #fffaf5; }
+    .cs-row-mark,
+    .cs-row-time { font-size: 11px; font-weight: 600; opacity: 0.62; font-variant-numeric: tabular-nums; }
+    .cs-film .cs-row-mark { opacity: 1; }
     /* No controls (?clean=1, as the exporter loads it): the film has the whole window. */
     #stage-wrap.cutscene-mode.cutscene-clean {
       --cs-top-room: 0px;
@@ -1373,7 +1431,7 @@
     #stage-wrap.cutscene-mode #cutscene-overlay,
     #stage-wrap.cutscene-mode #cs-start-btn {
       inset: auto;
-      width: var(--cs-film-width);
+      width: min(calc(100% - var(--cs-list-room)), var(--cs-fit));
       height: auto;
       aspect-ratio: 16 / 9;
       max-width: 100%;
@@ -1589,6 +1647,7 @@
         <div class="cs-top">
           <div class="cs-group">
             <button id="cs-exit-btn" class="cs-btn" type="button">← Exit</button>
+            <button id="cs-list-btn" class="cs-btn" type="button" title="Every film and its scenes (S)">☰ Scenes</button>
             <div class="cs-pill">
               <span class="cs-dot"></span>
               <span id="cs-title">Tick — Rindle Short</span>
@@ -1620,6 +1679,18 @@
         </div>
       </div>
 
+      <!-- ── Every film and its scenes ── -->
+      <aside id="cs-list" hidden>
+        <div class="cs-list-head">
+          <strong>Scenes</strong>
+          <div class="cs-group">
+            <button id="cs-all-btn" class="cs-btn active" type="button" title="Go on to the next film when one ends">Play all: On</button>
+            <button id="cs-list-close" class="cs-btn icon" type="button" title="Put the list away (S)">✕</button>
+          </div>
+        </div>
+        <div id="cs-list-rows"></div>
+      </aside>
+
       <!-- ── Street Fighter Character Select (Arena Mode) ── -->
       <div id="select-top" hidden>
         <button id="back-explore-btn" type="button" title="Return to infinite open-world exploration">🌲 Explore</button>
@@ -1629,9 +1700,9 @@
         </div>
         <div id="map-switch" class="map-switch" role="group" aria-label="Choose stage map"></div>
         <button id="select-gp-pill" class="gp-pill" type="button" hidden title="Connected gamepads">🎮 1P</button>
-        <button id="select-scene-btn" type="button" title="Watch the scripted Tick animated short (defscene)">
+        <button id="select-scene-btn" type="button" title="Watch the scripted films (defscene)">
           <span class="cs-dot"></span>
-          <span>Tick Movie</span>
+          <span>Films</span>
         </button>
         <button id="select-edit-btn" type="button" title="Open live SCL fighter & map code editor">
           <span class="code-glyph">&lt;/&gt;</span>
@@ -1694,7 +1765,7 @@
         <div class="pill">
           <button id="explore-mode-btn" class="tool-btn" type="button" hidden>Explore</button>
           <button id="roster-btn" class="tool-btn primary" type="button">Arena</button>
-          <button id="scene-mode-btn" class="tool-btn" type="button" title="Play the scripted Tick cutscene">Movie</button>
+          <button id="scene-mode-btn" class="tool-btn" type="button" title="Watch the scripted films">Films</button>
           <button id="hero-pick-btn" class="tool-btn" type="button" hidden title="Switch your playable character">Hero</button>
           <button id="new-seed-btn" class="tool-btn" type="button" hidden title="Generate a brand-new infinite wilderness seed">New Seed</button>
           <button id="rematch-btn" class="tool-btn" type="button">Rematch</button>

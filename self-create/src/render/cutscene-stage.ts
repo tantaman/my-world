@@ -36,7 +36,7 @@ import {
 } from 'three/tsl';
 import type { CompiledBeing, CompiledPropDef, CompiledRigPart, CompiledScene, Vec3Tuple } from '../ir/index.ts';
 import { deriveInkColor, deriveShadeColor } from '../ir/index.ts';
-import { meshSdfParts } from '../sim/index.ts';
+import { gaitRotation, meshSdfParts } from '../sim/index.ts';
 import type { EvaluatedActor, EvaluatedAtmosphere, EvaluatedParam, EvaluatedProp, EvaluatedSceneFrame } from '../sim/index.ts';
 import { buildMeshedGeometry } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
@@ -3043,25 +3043,14 @@ export class CutsceneStage {
 
     const hidden = new Set(act.hideJoints);
     const namedPose = act.pose ? vis.blueprint.poses.get(act.pose) ?? null : null;
-    const isMoving = Math.abs(act.gaitSpeed) > 0.02;
     const deg2rad = Math.PI / 180;
 
     for (const [jid, jg] of vis.jointGroups) {
       jg.visible = !hidden.has(jid);
       let rx = 0, ry = 0, rz = 0;
 
-      // Deterministic procedural gait swing from gaitPhase
       const meta = vis.jointRoles.get(jid);
-      if (meta && isMoving) {
-        const ph = act.gaitPhase + meta.phase * Math.PI * 2;
-        if (meta.role === 'leg') {
-          rx = Math.sin(ph) * 0.68 * act.gaitAmp;
-        } else if (meta.role === 'arm-left' || meta.role === 'arm-right' || meta.role === 'arm') {
-          rx = Math.sin(ph + Math.PI) * 0.52 * act.gaitAmp;
-        } else if (meta.role === 'antenna' || meta.role === 'ear') {
-          rz = Math.sin(ph * 1.5) * 0.14 * act.gaitAmp;
-        }
-      }
+      if (meta) [rx, ry, rz] = gaitRotation(meta, act);
 
       if (namedPose) {
         const np = namedPose.get(jid);

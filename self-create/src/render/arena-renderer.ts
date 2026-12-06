@@ -1258,7 +1258,7 @@ export class ArenaRenderer {
         this.prevTailCanvas.width = pw;
         this.prevTailCanvas.height = ph;
         const tCtx = this.prevTailCanvas.getContext('2d')!;
-        const tailFrame = evaluateCutscene(scene, Math.max(frame.prevShot.from, frame.prevShot.to - 0.002));
+        const tailFrame = evaluateCutscene(scene, Math.max(frame.prevShot.from, frame.prevShot.to - 0.002), world.blueprints.beings);
         const tailPings = tailFrame.endCard ? [] : this.renderSingleCutscenePass(world, scene, tailFrame, pw, ph).pings;
         tCtx.clearRect(0, 0, pw, ph);
         if (!tailFrame.endCard) {
