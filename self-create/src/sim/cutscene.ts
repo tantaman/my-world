@@ -56,6 +56,7 @@ export interface EvaluatedLook {
   readonly paper: Vec3Tuple | null;
   readonly ink: Vec3Tuple | null;
   readonly hatch: number;
+  readonly frame: number; // 0..1: how much of a paper margin and ruled border to draw round the picture
 }
 
 export interface EvaluatedActor {
@@ -293,6 +294,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number, beings: 
     paper: lk.paper ? sampleVec3Track(lk.paper, shotLocal) : null,
     ink: lk.ink ? sampleVec3Track(lk.ink, shotLocal) : null,
     hatch: lk.hatch,
+    frame: lk.name === 'cel' ? 0 : lk.frame * clamp01(sampleNumTrack(lk.amount, shotLocal)),
   };
 
   const actors: EvaluatedActor[] = shot.actors.map((at) => stage.actor(at, shotLocal));

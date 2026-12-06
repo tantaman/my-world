@@ -4,6 +4,7 @@ import { applyEasing } from '../sim/index.ts';
 import { drawBubble } from './cutscene-bubbles.ts';
 import type { Point } from './cutscene-bubbles.ts';
 import { drawHud, drawStressEdge } from './cutscene-hud.ts';
+import { drawPrintCaption, drawPrintFrame } from './print-frame.ts';
 
 export interface ProjectedPing {
   readonly cx: number;
@@ -149,9 +150,13 @@ export class CutsceneOverlay {
       drawHud(ctx, w, h, frame.hud);
     }
 
-    // 7. Floating Rindle editorial caption pill
+    // 6b. A print has its margin of paper and its ruled border
+    if (!frame.endCard) drawPrintFrame(ctx, w, h, s, frame.look);
+
+    // 7. Floating Rindle editorial caption pill, or in a print, the words set in type
     if (opts.showCaptions !== false && frame.caption) {
-      this.drawCaptionPill(ctx, w, h, s, frame.caption);
+      if (frame.look.name === 'linocut' && frame.look.amount >= 0.5) drawPrintCaption(ctx, w, h, s, frame.caption, frame.look);
+      else this.drawCaptionPill(ctx, w, h, s, frame.caption);
     }
 
     if (opts.showCaptions !== false && !frame.endCard) {

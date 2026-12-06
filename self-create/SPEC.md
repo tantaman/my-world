@@ -564,7 +564,7 @@ Entity tick handlers cannot call these directly (they must emit Intents). Top-le
 
 ### 4.7 Scene DSL — Staging by Name & Drawn Props
 
-A `defscene` is a film: cast, props, balloons, sound cues and shots. `src/scenes/index.ts` lists them; `?scene=tick` and `?scene=towards` play them. Every film starts with `film` (`src/film/prelude.ts`: lighting moods, journeys, balloons, prop words) and may take props off `shelf` (`src/film/prop-shelf.ts`).
+A `defscene` is a film: cast, props, balloons, sound cues and shots. `src/scenes/index.ts` lists them; `?scene=tick`, `?scene=towards` and `?scene=listener` play them. *The Listener* (`listener-cast.ts`, `listener-world.ts`, `listener-scene.ts`) is a whole film, three and a half minutes, drawn throughout in the linocut. Every film starts with `film` (`src/film/prelude.ts`: lighting moods, journeys, balloons, prop words) and may take props off `shelf` (`src/film/prop-shelf.ts`).
 
 #### Marks, Beats and Journeys
 
@@ -599,7 +599,7 @@ How a film is put on the screen. `cel` is the default; `linocut` is a block prin
            (shot :sinking {:look {:is :linocut :amount [(kf 0.0 0.0) (kf 2.0 1.0 :ease-in-out-sine)]}})]}) ; melts in
 ```
 
-* `:look` is a keyword, or a map `{:is :linocut :amount 0..1 :paper (rgb ..) :ink (rgb ..) :hatch 1.0}`. `:amount` is how much of the look is laid over the cel look, and takes keyframes; `:paper` and `:ink` default to kraft and a brown black; `:hatch` multiplies how close the lines run.
+* `:look` is a keyword, or a map `{:is :linocut :amount 0..1 :paper (rgb ..) :ink (rgb ..) :hatch 1.0 :frame 0..1}`. `:amount` is how much of the look is laid over the cel look, and takes keyframes; `:paper` and `:ink` default to kraft and a brown black; `:hatch` multiplies how close the lines run; `:frame` (default 0) lays a margin of paper with a ruled border round the picture, scaled by `:amount`, and sets captions in type on a ruled plate of paper (`src/render/print-frame.ts`) in place of the cel look's pill.
 * A shot says its own look or has the film's. A cut between looks is a cut; with `:xfade` the two shots cross-fade, each drawn in its own.
 * Unknown looks and unknown settings are errors that list what there is. The names are `LOOK_NAMES` in `src/ir/looks.ts`.
 * Nothing in a cast, a set or a prop changes with the look. In the **linocut** every colour is read as a tone and cut as bare paper, a hatch of lines, a cross-hatch, or solid ink, in the object's own coordinates, so the lines stay on a thing as it moves; lines are never drawn finer than about a hundredth of the picture's height, so a far wall has fewer, coarser lines and not shimmer. Outlines are cut heavier, in ink; shadows are hatched; what is drawn flat from a picture (faces, signs, clocks) is cut in two inks so it can be read; the sky is ruled, or solid with stars and a crescent moon where it is dark.

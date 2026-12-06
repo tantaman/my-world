@@ -151,6 +151,7 @@ export interface CompiledLook {
   readonly paper: Track<Vec3Tuple> | null;
   readonly ink: Track<Vec3Tuple> | null;
   readonly hatch: number; // a multiplier on how close the hatch lines run
+  readonly frame: number; // 0..1: a margin of paper and a ruled border round the picture, in proportion to the look
 }
 
 export interface CompiledActorTrack {
@@ -671,8 +672,8 @@ function compileAtmosphere(raw: Val, who: string, span?: Span): CompiledAtmosphe
   };
 }
 
-const CEL_LOOK: CompiledLook = { name: 'cel', amount: { kind: 'const', value: 0 }, paper: null, ink: null, hatch: 1 };
-const LOOK_KEYS = [':is', ':amount', ':paper', ':ink', ':hatch'];
+const CEL_LOOK: CompiledLook = { name: 'cel', amount: { kind: 'const', value: 0 }, paper: null, ink: null, hatch: 1, frame: 0 };
+const LOOK_KEYS = [':is', ':amount', ':paper', ':ink', ':hatch', ':frame'];
 
 function lookNamed(v: Val, who: string, span?: Span): LookName {
   const name = asKeyOrStr(v, who, span);
@@ -688,12 +689,14 @@ function lookNamed(v: Val, who: string, span?: Span): LookName {
   return name;
 }
 
-/** `:linocut`, or `{:is :linocut :amount .. :paper .. :ink .. :hatch ..}`; nothing is the look it is given to fall back on. */
+/** `:linocut`, or `{:is :linocut :amount .. :paper .. :ink .. :hatch .. :frame ..}`; nothing is the look it is given to fall back on. */
 function compileLook(raw: Val, fallback: CompiledLook, who: string, span?: Span): CompiledLook {
   if (raw.tag === 'nil') return fallback;
   if (raw.tag !== 'map') {
     const name = lookNamed(raw, who, span);
-    return name === 'cel' ? CEL_LOOK : { name, amount: { kind: 'const', value: 1 }, paper: null, ink: null, hatch: 1 };
+    return name === 'cel'
+      ? CEL_LOOK
+      : { name, amount: { kind: 'const', value: 1 }, paper: null, ink: null, hatch: 1, frame: fallback.name === name ? fallback.frame : 0 };
   }
   for (const [k] of raw.entries) {
     const key = k.tag === 'key' ? `:${fullName(k)}` : '';
@@ -716,6 +719,7 @@ function compileLook(raw: Val, fallback: CompiledLook, who: string, span?: Span)
     paper: mapHas(raw, makeKey('paper')) ? optVec3Track(raw, 'paper', [0, 0, 0], who, span) : null,
     ink: mapHas(raw, makeKey('ink')) ? optVec3Track(raw, 'ink', [0, 0, 0], who, span) : null,
     hatch: Math.max(0.1, Math.min(8, optNum(raw, 'hatch', 1, who, span))),
+    frame: Math.max(0, Math.min(1, optNum(raw, 'frame', fallback.name === name ? fallback.frame : 0, who, span))),
   };
 }
 

@@ -91,3 +91,14 @@ test('Towards What? is cel but for the shots that are cut down to a print', () =
   assert.equal(amount(2.3), 1);
   assert.ok(amount(1.1) > 0.2 && amount(1.1) < 0.8);
 });
+
+test('a look may ask for a paper margin with a ruled border, which melts in with the look', () => {
+  const look = '{:is :linocut :amount [(kf 0.0 0.0) (kf 2.0 1.0)] :frame 1.0}';
+  const { result, scene, world } = filmWith('', `(shot :a {:from 0 :to 2}) (shot :b {:from 2 :to 6 :look ${look}}) (shot :c {:from 6 :to 8 :look :linocut})`);
+  assert.equal(result.ok, true, result.ok ? '' : formatDiagnostic(result.error));
+  const at = (t: number) => evaluateCutscene(scene!, t, world.blueprints.beings).look;
+  assert.equal(at(1).frame, 0, 'the cel look has no margin');
+  assert.equal(at(5).frame, 1);
+  assert.ok(at(3).frame > 0.3 && at(3).frame < 0.7, 'the margin comes in with the look');
+  assert.equal(at(7).frame, 0, 'a look that does not ask for a margin has none');
+});
