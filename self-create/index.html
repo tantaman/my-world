@@ -1299,6 +1299,15 @@
       cursor: pointer; box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
     }
     #back-explore-btn:hover { background: #bbf7d0; }
+    #select-menu-btn {
+      display: inline-flex; align-items: center; gap: 5px;
+      background: #fef3c7; color: #78350f;
+      border: 3px solid var(--ink); border-radius: 999px;
+      padding: 6px 13px;
+      font: 900 12px/1 ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer; box-shadow: 0 4px 0 rgba(30, 36, 51, 0.18);
+    }
+    #select-menu-btn:hover { background: #fde68a; }
 
     /* Interactive in-world disposition tags for open-world creatures */
     .wild-tag {
@@ -1437,6 +1446,60 @@
       max-width: 100%;
       max-height: 100%;
     }
+    /* ── Start menu: what the page opens on when the address names nothing ── */
+    #start-menu {
+      position: absolute;
+      inset: 0;
+      z-index: 60;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 28px;
+      padding: 8vh 24px 48px;
+      box-sizing: border-box;
+      background: radial-gradient(circle at 50% 0%, #fdf6ea 0%, var(--bg) 70%);
+      color: var(--ink);
+    }
+    #start-menu[hidden] { display: none; }
+    #start-menu h1 { margin: 0; font-size: clamp(32px, 6vw, 56px); letter-spacing: 0.02em; }
+    #start-menu h2 {
+      margin: 0 0 12px;
+      font-size: 13px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    #start-menu section { width: min(880px, 100%); }
+    .sm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+    .sm-card {
+      appearance: none;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 96px;
+      padding: 16px 18px 16px 22px;
+      text-align: left;
+      font: inherit;
+      color: var(--ink);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 8px solid var(--sm-swatch, var(--accent));
+      border-radius: 10px;
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .sm-card:hover:not(:disabled), .sm-card:focus-visible {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 22px rgba(30, 36, 51, 0.16);
+      outline: none;
+    }
+    .sm-card:disabled { cursor: progress; opacity: 0.55; }
+    .sm-card.picked { opacity: 1; }
+    .sm-name { font-size: 20px; font-weight: 700; }
+    .sm-note { font-size: 14px; color: var(--muted); }
+    .menu-link { text-decoration: none; }
+
     #cs-start-btn {
       appearance: none;
       position: absolute;
@@ -1641,11 +1704,13 @@
         <span class="cs-start-label">Play with sound</span>
       </button>
       <div id="overlays"></div>
+      <div id="start-menu" hidden></div>
 
       <!-- ── Scripted Cutscene Cinema Transport UI ── -->
       <div id="cutscene-ui" hidden>
         <div class="cs-top">
           <div class="cs-group">
+            <button id="cs-menu-btn" class="cs-btn" type="button" title="Back to the start menu">⌂ Menu</button>
             <button id="cs-exit-btn" class="cs-btn" type="button">← Exit</button>
             <button id="cs-list-btn" class="cs-btn" type="button" title="Every film and its scenes (S)">☰ Scenes</button>
             <div class="cs-pill">
@@ -1693,6 +1758,7 @@
 
       <!-- ── Street Fighter Character Select (Arena Mode) ── -->
       <div id="select-top" hidden>
+        <button id="select-menu-btn" type="button" title="Back to the start menu">⌂ Menu</button>
         <button id="back-explore-btn" type="button" title="Return to infinite open-world exploration">🌲 Explore</button>
         <div class="title-pill">
           <span>self-create</span>
@@ -1763,6 +1829,7 @@
         </div>
 
         <div class="pill">
+          <button id="hud-menu-btn" class="tool-btn" type="button" title="Back to the start menu">Menu</button>
           <button id="explore-mode-btn" class="tool-btn" type="button" hidden>Explore</button>
           <button id="roster-btn" class="tool-btn primary" type="button">Arena</button>
           <button id="scene-mode-btn" class="tool-btn" type="button" title="Watch the scripted films">Films</button>

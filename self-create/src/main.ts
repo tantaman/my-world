@@ -13,6 +13,7 @@ import type { RosterEntry } from './roster.ts';
 import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
 import type { WorldPreset } from './world-map.ts';
 import { createSceneList } from './ui/scene-list.ts';
+import { showStartMenu } from './ui/start-menu.ts';
 import { DEFAULT_SCENE_PRESET, SCENE_PRESETS, findScenePreset, loadScenePreset } from './scenes/index.ts';
 import type { ScenePreset } from './scenes/index.ts';
 import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
@@ -46,6 +47,20 @@ const startInArena =
   !params.has('explore') &&
   (params.has('arena') || params.has('map') || paramEdit === 'world' || paramEdit === 'p1' || paramEdit === 'p2');
 const simTicksParam = Number(params.get('ticks') ?? '0');
+// With nothing in the address that says what to play, the page opens on a menu.
+const opensOnMenu =
+  !paramScene &&
+  !startInFight &&
+  !startAiVsAi &&
+  !startTwoPlayer &&
+  !startInArena &&
+  !params.has('explore') &&
+  !paramP1 &&
+  !paramP2 &&
+  !paramEdit &&
+  !paramView &&
+  !paramSeed &&
+  simTicksParam === 0;
 
 const layoutEl = document.getElementById('layout')!;
 const stageWrapEl = document.getElementById('stage-wrap')!;
@@ -53,6 +68,7 @@ const viewportEl = document.getElementById('viewport')!;
 const cutsceneCanvasEl = document.getElementById('cutscene-overlay') as HTMLCanvasElement;
 const cutsceneUiEl = document.getElementById('cutscene-ui')!;
 const csExitBtn = document.getElementById('cs-exit-btn') as HTMLButtonElement;
+const startMenuEl = document.getElementById('start-menu') as HTMLElement;
 const csListBtn = document.getElementById('cs-list-btn') as HTMLButtonElement;
 const csListEl = document.getElementById('cs-list')!;
 const csAllBtn = document.getElementById('cs-all-btn') as HTMLButtonElement;
@@ -3084,6 +3100,12 @@ sceneModeBtn.addEventListener('click', () => {
 });
 
 csExitBtn.addEventListener('click', () => exitCutsceneMode());
+// The menu is what the page opens on with a bare address, so going back to it is going there.
+for (const id of ['cs-menu-btn', 'select-menu-btn', 'hud-menu-btn']) {
+  document.getElementById(id)!.addEventListener('click', () => {
+    location.href = location.pathname;
+  });
+}
 csListBtn.addEventListener('click', () => {
   csListBtn.blur();
   toggleSceneList();
@@ -4351,6 +4373,10 @@ function frame(now: number): void {
 }
 
 async function boot(): Promise<void> {
+  // The menu is up while the renderer starts, so the page answers at once.
+  const picking = opensOnMenu
+    ? showStartMenu(startMenuEl, SCENE_PRESETS, () => audio.unlock())
+    : null;
   await renderer.init();
   loadAllRosterBlueprints();
 
@@ -4364,7 +4390,15 @@ async function boot(): Promise<void> {
   // The balloons are lettered on a canvas, which doesn't wait for a font by itself.
   await Promise.all(BUBBLE_FONTS.map((f) => document.fonts.load(f))).catch(() => {});
 
-  if (paramScene) {
+  const picked = picking ? await picking : null;
+  startMenuEl.hidden = true;
+  const pickedFilm = picked?.kind === 'film' ? findScenePreset(picked.id) : undefined;
+  if (pickedFilm) {
+    enterCutsceneMode(pickedFilm, { startTime: 0, autoplay: true, returnTo: 'explore' });
+  } else if (picked?.kind === 'arena') {
+    generateAllPortraitsNow();
+    enterSelectScreen();
+  } else if (paramScene) {
     const startSec =
       paramSceneTime !== null && Number.isFinite(Number(paramSceneTime))
         ? Math.max(0, Number(paramSceneTime))
