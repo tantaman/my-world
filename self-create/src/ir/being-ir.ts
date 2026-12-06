@@ -101,6 +101,7 @@ export interface CompiledSocket {
   readonly at: readonly [number, number, number];
   readonly dir: readonly [number, number, number];
   readonly role: string | null;
+  readonly r: number; // how big the thing at this point is (a hand), for telling whether it's inside something
 }
 
 export interface CompiledWeakpoint {
@@ -119,6 +120,8 @@ export interface CompiledRigJoint {
   readonly side: 'left' | 'right' | 'center';
   readonly phase: number;
   readonly spring: SpringSpec | null;
+  /** A hinge about X and how far it goes, in degrees (an elbow, a knee). Limbs reached by target need one. */
+  readonly bend: readonly [number, number] | null;
   readonly child: CompiledRigPart;
 }
 
@@ -466,8 +469,19 @@ function compileRigPart(val: Val, path: string[], counter: { count: number }, li
           };
         }
 
+        let bend: [number, number] | null = null;
+        if (mapHas(jOpts, makeKey('bend'))) {
+          const b = mapGet(jOpts, makeKey('bend'));
+          const lo = b.tag === 'vec' && b.items.length === 2 ? b.items[0] : NIL;
+          const hi = b.tag === 'vec' && b.items.length === 2 ? b.items[1] : NIL;
+          if ((lo.tag !== 'int' && lo.tag !== 'float') || (hi.tag !== 'int' && hi.tag !== 'float') || lo.value >= hi.value) {
+            throw new SclError({ code: 'err/type', phase: 'validate', message: `:bend expected [lowest highest] degrees`, path: jPath });
+          }
+          bend = [lo.value, hi.value];
+        }
+
         const childPart = compileRigPart(mapGet(cm, makeKey('child'), NIL), jPath, counter, limits);
-        joints.push({ id: jId, at, role: jRole, side, phase, spring, child: childPart });
+        joints.push({ id: jId, at, role: jRole, side, phase, spring, bend, child: childPart });
       } else if (cKind === 'rig/socket') {
         const sId = keyName(mapGet(cm, makeKey('id'), NIL), [...partPath, 'socket']);
         const sOpts = asMapVal(mapGet(cm, makeKey('opts'), EMPTY_MAP), [...partPath, `socket:${sId}`]);
@@ -478,7 +492,8 @@ function compileRigPart(val: Val, path: string[], counter: { count: number }, li
           ? asVec3(mapGet(sOpts, makeKey('dir')), `socket:${sId} :dir`)
           : [0, 0, 1];
         const sRole = mapHas(sOpts, makeKey('role')) ? keyName(mapGet(sOpts, makeKey('role')), [...partPath, `socket:${sId}`]) : null;
-        sockets.push({ id: sId, at, dir, role: sRole });
+        const r = Math.max(0, optNum(sOpts, 'r', 0, [...partPath, `socket:${sId}`]));
+        sockets.push({ id: sId, at, dir, role: sRole, r });
       } else if (cKind === 'rig/weakpoint') {
         const wId = keyName(mapGet(cm, makeKey('id'), NIL), [...partPath, 'weakpoint']);
         const wPath = [...partPath, `weakpoint:${wId}`];

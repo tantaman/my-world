@@ -6,15 +6,6 @@
 export const TOWARDS_SCENE_SCL = `
 (ns towards.movie (:require [film :refer :all] [towards.cast :refer :all]))
 
-;; ── Moving between poses ─────────────────────────────────────────────────
-
-;; steps are [time pose] or [time pose ease]; a joint a pose leaves out is at rest.
-(defn pose-keys [steps]
-  (let [joints (keys (apply merge (map (fn [s] (nth s 1)) steps)))]
-    (into {}
-      (for [j joints]
-        [j (vec (for [s steps] (kf (nth s 0) (get (nth s 1) j [0 0 0]) (nth s 2 :ease-in-out-sine))))]))))
-
 ;; ── Drawn things ─────────────────────────────────────────────────────────
 
 (def ink-face "#2a1a16")
@@ -191,6 +182,7 @@ export const TOWARDS_SCENE_SCL = `
    :marks
    {:nightstand [-2.97 0.82 57.75]
     :bed      [-0.95 -0.55 58.24]
+    :seat     [-0.95 0.41 58.30]   ; the edge of the mattress
     :lying    [0.0 0.66 57.76]
     :door     [-3 0.2 -4.9]
     :stoop    [-3 0.04 -3.2]
@@ -243,7 +235,7 @@ export const TOWARDS_SCENE_SCL = `
     (merge (think (on :close 0.7) nil :him 0.72 0.22 "What am I even running toward?") {:id :t-what})
     (merge (think (on :list 0.5) nil nil 0.22 0.30 "Always the next thing.") {:id :t-next})
     (merge (think (on :t-next 1.45) nil nil 0.78 0.66 "...For what?") {:id :t-for})
-    (merge (think (on :room 1.0) nil :him 0.66 0.20 "Why can't I just... stop?") {:id :t-stop})
+    (merge (think (on :room 1.0) nil :him 0.24 0.20 "Why can't I just... stop?") {:id :t-stop})
     (merge (shout (on :jolt 0.25) nil :him 0.74 0.36 "Class!") {:id :t-class :aim [0.1 1.75 0]})
     (merge (think (on :chase 0.8) nil :him 0.24 0.20 "Gotta make it.") {:id :t-make :aim [0 2.5 0]})
     (merge (think (on :abreast 0.5) nil :him 0.26 0.17 "Another class. Another grade.") {:id :t-grade :aim [0 2.5 0]})
@@ -292,9 +284,8 @@ export const TOWARDS_SCENE_SCL = `
        :duration 4.6
        :beats {:eyes 2.5}
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [0.15 3.05 60.55]) (kf 4.6 [-0.35 2.75 60.05] :ease-in-out-sine)]
-                :look [(kf 0.0 [-1.55 0.65 57.7]) (kf 4.6 [-1.85 0.75 57.7] :ease-in-out-sine)]
-                :fov 36}
+       :camera {:frame [(kf 0.0 {:size :full :of [:him :clock] :heading 31 :elevation 36 :lens 36})
+                        (kf 4.6 {:lens 32 :heading 27 :elevation 33} :ease-in-out-sine)]}
        :actors {:him {:at :lying :yaw 90 :rot [-90 0 0] :pose :lie :hide-joints packless}}
        :props {:face    (face-is [(kf 0.0 "closed") (kf (on :eyes) "fried" :step)] [0 -0.4])
                :blanket {:at [-0.40 0.70 57.76]}
@@ -305,12 +296,13 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Head in hands"
        :until (done :t-again 0.9)
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [0.75 1.30 61.55]) (kf 4.0 [0.45 1.22 61.0] :ease-in-out-sine)]
-                :look [-0.85 0.90 58.35]
-                :fov 33}
+       :camera {:frame [(kf 0.0 {:size :full :of :him :angle 15 :elevation 6 :lens 33 :place [0.46 0.56] :when 2.0})
+                        (kf 4.0 {:lens 29} :ease-in-out-sine)]}
        :actors {:him {:at :bed :yaw 12 :hide-joints packless
-                      :joints (pose-keys [[0.0 sit-pose] [0.9 in-hands-pose] [2.2 (merge in-hands-pose {:chest [42 0 0]})]
-                                          [3.4 in-hands-pose]])}}
+                      :pose (pose-keys [0.0 (sit-on (mark :seat))]
+                                       [0.9 (face-in-hands (mark :seat))]
+                                       [2.2 (merge (face-in-hands (mark :seat)) {:head [20 0 0]})]
+                                       [3.4 (face-in-hands (mark :seat))])}}
        :props {:face  (face-is [(kf 0.0 "fried") (kf 0.75 "closed" :step)])
                :clock {:at :nightstand :rot [0 22 0]}
                :goals {:at [1.9 1.80 57.02]}}})
@@ -320,12 +312,13 @@ export const TOWARDS_SCENE_SCL = `
        :until (done :t-what 0.8)
        :beats {:lift 1.0}
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [0.05 1.10 60.65]) (kf 4.5 [-0.15 1.08 60.25] :ease-in-out-sine)]
-                :look [-0.82 1.10 58.65]
-                :fov 27
+       :camera {:frame [(kf 0.0 {:size :medium-close :of :him :angle 8 :elevation 0 :lens 27 :place [0.45 0.58] :when 0.0})
+                        (kf 4.5 {:angle 12 :lens 25 :when 0.0} :ease-in-out-sine)]
                 :handheld 0.004}
        :actors {:him {:at :bed :yaw 16 :hide-joints packless
-                      :joints (pose-keys [[0.0 in-hands-pose] [(on :lift) in-hands-pose] [(on :lift 1.1) chin-pose]])}}
+                      :pose (pose-keys [0.0 (face-in-hands (mark :seat))]
+                                       [(on :lift) (face-in-hands (mark :seat))]
+                                       [(on :lift 1.1) (chin-on-hands (mark :seat))])}}
        :props {:face (face-is [(kf 0.0 "closed") (kf (on :lift 0.35) "worn" :step)]
                               [(kf 0.0 0.0) (kf (on :lift 1.6) 0.0) (kf (on :lift 2.2) 0.8 :ease-in-out-sine)] )}})
 
@@ -333,9 +326,8 @@ export const TOWARDS_SCENE_SCL = `
       {:title "The list"
        :until (done :t-for 0.8)
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [2.05 1.95 60.45]) (kf 5.0 [2.1 1.88 59.9] :ease-in-out-sine)]
-                :look [2.0 1.88 57.05]
-                :fov 37}
+       :camera {:frame [(kf 0.0 {:size :wide :of :goals :heading 1 :elevation 1 :lens 39})
+                        (kf 5.0 {:lens 33} :ease-in-out-sine)]}
        :props {:goals {:at [1.9 1.80 57.02]
                        :params {:more [(kf 0.0 0.0) (kf 0.8 0.0) (kf (on :t-for) 3.0)]}}}})
 
@@ -343,11 +335,12 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Small in the room"
        :until (done :t-stop 0.7)
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [2.5 2.9 63.3]) (kf 5.0 [2.75 3.15 63.7] :ease-in-out-sine)]
-                :look [-0.4 0.95 57.9]
-                :fov 43}
+       :camera {:frame [(kf 0.0 {:size :wide :of :him :heading 28 :elevation 18 :lens 43 :place [0.37 0.62] :when 0.0})
+                        (kf 5.0 {:lens 46 :elevation 20 :when 0.0} :ease-in-out-sine)]}
        :actors {:him {:at :bed :yaw 22 :hide-joints packless
-                      :joints (pose-keys [[0.0 chin-pose] [(on :t-stop -0.2) chin-pose] [(on :t-stop 0.9) in-hands-pose]])}}
+                      :pose (pose-keys [0.0 (chin-on-hands (mark :seat))]
+                                       [(on :t-stop -0.2) (chin-on-hands (mark :seat))]
+                                       [(on :t-stop 0.9) (face-in-hands (mark :seat))])}}
        :props {:face  (face-is "worn" [0.6 0.4])
                :clock {:at :nightstand :rot [0 22 0]}
                :goals {:at [1.9 1.80 57.02]}}})
@@ -356,9 +349,8 @@ export const TOWARDS_SCENE_SCL = `
       {:title "The clock"
        :duration 1.8
        :atmosphere atm-dorm
-       :camera {:pos [(kf 0.0 [-3.2 1.38 59.35]) (kf 1.8 [-3.12 1.26 58.95] :ease-in-quad)]
-                :look [-2.96 0.97 57.75]
-                :fov 29}
+       :camera {:frame [(kf 0.0 {:size :wide :of :clock :heading -8 :elevation 14 :lens 29})
+                        (kf 1.8 {:size :full} :ease-in-quad)]}
        :props {:clock {:at :nightstand :rot [0 -6 0]
                        :params {:face [(kf 0.0 "8:51") (kf 0.55 "8:52" :step)]
                                 :ring [(kf 0.0 0.0) (kf 0.55 0.7 :step) (kf 1.3 0.0 :step)]}}}})
@@ -367,14 +359,17 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Class!"
        :until (done :t-class 0.15)
        :atmosphere atm-dorm
-       :camera {:pos [0.55 1.75 62.1]
-                :look [(kf 0.0 [-0.85 0.95 58.35]) (kf 0.75 [-0.75 1.45 58.6] :ease-out-quad)]
-                :fov 37
+       :camera {:frame [(kf 0.0 {:size :full :of :him :heading 20 :elevation 11 :lens 40})
+                        (kf 0.75 {:size :full :when 1.1} :ease-out-quad)]
                 :shake [(kf 0.0 0.0) (kf 0.25 0.035 :step) (kf 0.9 0.0)]}
        :actors {:him {:at [(kf 0.0 :bed) (kf 0.22 :bed) (kf 0.55 [-0.85 0.22 58.65] :ease-out-quad) (kf 0.75 [-0.8 0.0 58.7] :ease-in-quad)]
                       :yaw 18
-                      :joints (pose-keys [[0.0 chin-pose] [0.22 sit-pose] [0.6 (merge stand-pose {:arm-left [-30 0 40] :arm-right [-30 0 -40]})]
-                                          [1.1 stand-pose]])}}
+                      :pose (pose-keys [0.0 (chin-on-hands (mark :seat))]
+                                       [0.22 (merge (sit-on (mark :seat)) {:look (mark :nightstand)})]
+                                       ;; off the floor: nothing to stand on yet
+                                       [0.6 {:chest [3 0 0] :arm-left [-30 0 40] :arm-right [-30 0 -40]
+                                             :leg-left [-24 0 4] :leg-right [-6 0 -4] :knee-left [40 0 0] :knee-right [22 0 0]}]
+                                       [1.1 standing])}}
        :props {:face (face-is [(kf 0.0 "worn") (kf 0.2 "wide" :step)])}})
 
     ;; ── Out ────────────────────────────────────────────────────────────
@@ -382,17 +377,17 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Out the door"
        :until (on :landed 0.85)
        :atmosphere atm-walk
-       :camera {:pos [(kf 0.0 [1.9 1.75 3.9]) (kf (on :at-board) [1.5 1.65 4.3] :ease-in-out-sine) (kf (on :landed 0.85) [3.2 1.7 4.4] :ease-in-quad)]
-                :look [(kf 0.0 [-3.0 1.45 -4.2]) (kf (on :at-board) [-2.4 1.0 -0.2] :ease-in-out-sine) (kf (on :landed 0.85) [-0.6 1.1 0] :ease-in-quad)]
-                :fov 38}
+       :camera {:frame [(kf 0.0 {:size :wide :of :him :heading 31 :elevation 2 :lens 38})
+                        (kf (on :at-board) {:size :full :heading 36 :elevation 7 :lens 36} :ease-in-out-sine)
+                        (kf (on :landed 0.85) {:size :full :heading 36 :elevation 7 :lens 38} :ease-in-quad)]}
        :actors {:him {:travel :him :run true :stride 1.5 :bob-amp [(kf 0.0 0.07) (kf (on :at-board) 0.001 :step)]
                       :waddle-amp 0.001
                       :gait-amp [(kf 0.0 1.0) (kf (on :at-board) 1.0) (kf (on :drop) 0.0)]
                       :yaw [(kf 0.0 0) (kf (on :drop) 90 :step)]
                       :rot [(kf 0.0 [0 0 0]) (kf (on :drop) [0 0 0]) (kf (on :landed) [0 -68 0] :ease-out-quad)]
-                      :joints (pose-keys [[0.0 carry-pose] [(on :at-board) carry-pose] [(on :drop) stand-pose]
-                                          [(on :drop 0.2) (merge ride-pose {:arm-left [-40 0 62] :arm-right [-40 0 -62]})]
-                                          [(on :landed 0.5) ride-pose]])}}
+                      :pose (pose-keys [0.0 carry-pose] [(on :at-board) carry-pose] [(on :drop) stand-pose]
+                                       [(on :drop 0.2) (merge ride-pose {:arm-left [-40 0 62] :arm-right [-40 0 -62]})]
+                                       [(on :landed 0.5) ride-pose])}}
        :props {:face    (face-is [(kf 0.0 "wide") (kf (on :drop) "set" :step)])
                :door    {:at [-3 0.2 -5.0]
                          :params {:open [(kf 0.0 0.0) (kf 0.2 0.0) (kf 0.5 1.0 :ease-out-back) (kf 1.6 1.0) (kf 2.3 0.0 :ease-in-quad)]}}
@@ -408,9 +403,8 @@ export const TOWARDS_SCENE_SCL = `
        :atmosphere atm-walk
        :camera {:follow :him
                 :follow-lag 0.1
-                :pos [(kf 0.0 [4.6 1.55 3.1]) (kf 3.2 [3.5 1.85 2.7] :ease-in-out-sine)]
-                :look [0.5 1.35 0]
-                :fov 37
+                :frame [(kf 0.0 {:size :full :of :him :heading 55 :elevation 2 :lens 40 :place [0.45 0.55]})
+                        (kf 3.2 {:heading 48 :elevation 7 :lens 36} :ease-in-out-sine)]
                 :handheld 0.015}
        :actors {:him {:travel :him :run true :yaw 90 :rot [0 -68 0] :pose :ride :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001}}
        :props {:face  (face-is "set" [0.5 0])
@@ -422,9 +416,7 @@ export const TOWARDS_SCENE_SCL = `
        :atmosphere atm-overcast-tight
        :camera {:follow :him
                 :follow-lag 0.06
-                :pos [0.4 1.65 7.4]
-                :look [0.7 1.35 0]
-                :fov 35}
+                :frame {:size :wide :of :him :heading -2 :elevation 2 :lens 35 :place [0.45 0.58]}}
        :actors {:him {:travel :him :run true :yaw 90 :rot [0 -68 0] :pose :ride :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001}}
        :props {:face  (face-is "worn" [0.7 0])
                :board {:travel :board :rot [0 90 0]}}})
@@ -435,12 +427,13 @@ export const TOWARDS_SCENE_SCL = `
        :atmosphere atm-adrift
        :camera {:follow :him
                 :follow-lag 0.02
-                :pos [(kf 0.0 [2.7 2.15 3.0]) (kf 4.0 [2.15 2.1 2.35] :ease-in-out-sine)]
-                :look [0.1 1.88 0]
-                :fov 29
+                :frame [(kf 0.0 {:size :medium :of :him :heading 41 :elevation 4 :lens 29 :place [0.46 0.62]})
+                        (kf 4.0 {:size :medium-close} :ease-in-out-sine)]
                 :handheld 0.012}
-       :actors {:him {:travel :him :run true :yaw 90 :rot [0 -68 0] :pose :ride :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001
-                      :joints {:head [(kf 0.0 [-6 0 0]) (kf (on :t-where -0.2) [-6 0 0]) (kf (on :t-where 1.2) [4 22 0] :ease-in-out-sine)]}}}
+       :actors {:him {:travel :him :run true :yaw 90 :rot [0 -68 0] :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001
+                      :pose (pose-keys [0.0 ride-pose] [(on :t-where -0.2) ride-pose]
+                                       ;; looks off to the side, at nothing much
+                                       [(on :t-where 1.2) (merge ride-pose {:look (here [-0.9 2.15 2.9])})])}}
        :props {:face  (face-is [(kf 0.0 "set") (kf (on :t-where) "worn" :step)] [0.3 0])
                :board {:travel :board :rot [0 90 0]}}})
 
@@ -450,9 +443,8 @@ export const TOWARDS_SCENE_SCL = `
        :atmosphere atm-adrift
        :camera {:follow :him
                 :follow-lag 0.5
-                :pos [(kf 0.0 [-5.0 8.5 9.5]) (kf 5.0 [-8.0 15.0 14.0] :ease-in-out-sine)]
-                :look [4.0 0.4 -0.8]
-                :fov 40}
+                :frame [(kf 0.0 {:size :wide :of :him :heading -41 :elevation 31 :lens 40 :place [0.36 0.56]})
+                        (kf 5.0 {:size :extreme-wide :heading -39 :elevation 40} :ease-in-out-sine)]}
        :actors {:him {:travel :him :run true :yaw 90 :rot [0 -68 0] :pose :ride :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001}}
        :props {:face  (face-is "worn")
                :board {:travel :board :rot [0 90 0]}}})
@@ -462,18 +454,17 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Arrive"
        :until (on :picked 0.45)
        :atmosphere atm-overcast
-       :camera {:pos [(kf 0.0 [79.2 1.85 6.6]) (kf (on :picked) [81.0 1.8 6.0] :ease-in-out-sine)]
-                :look [(kf 0.0 [80.0 1.5 -1.0]) (kf (on :stopped) [83.9 1.4 -1.5] :ease-in-out-sine)]
-                :fov 39}
+       :camera {:frame [(kf 0.0 {:size :wide :of :him :heading -6 :elevation 3 :lens 39})
+                        (kf (on :picked) {:heading -22 :place [0.52 0.62]} :ease-in-out-sine)]}
        :actors {:him {:travel :him :run true
                       :yaw [(kf 0.0 90) (kf (on :off) 90) (kf (on :picked) 180 :ease-in-out-sine)]
                       :rot [(kf 0.0 [0 -68 0]) (kf (on :hop-off) [0 -68 0]) (kf (on :off) [0 0 0] :ease-in-out-sine)]
                       :gait-amp 0.0 :bob-amp 0.001 :waddle-amp 0.001
-                      :joints (pose-keys [[0.0 ride-pose] [(on :stopped) ride-pose]
-                                          [(on :hop-off 0.2) (merge ride-pose {:arm-left [-30 0 66] :arm-right [-30 0 -66]})]
-                                          [(on :off) (merge stand-pose {:leg-left [-20 0 0] :knee-left [30 0 0] :chest [20 0 0]})]
-                                          [(on :off 0.35) (merge carry-pose {:chest [50 0 0] :arm-right [-40 0 -10]})]
-                                          [(on :picked 0.1) carry-pose]])}}
+                      :pose (pose-keys [0.0 ride-pose] [(on :stopped) ride-pose]
+                                       [(on :hop-off 0.2) (merge ride-pose {:arm-left [-30 0 66] :arm-right [-30 0 -66]})]
+                                       [(on :off) (merge stand-pose {:leg-left [-20 0 0] :knee-left [30 0 0] :chest [20 0 0]})]
+                                       [(on :off 0.35) (merge carry-pose {:chest [50 0 0] :arm-right [-40 0 -10]})]
+                                       [(on :picked 0.1) carry-pose])}}
        :props {:face    (face-is "set" [0 0.2])
                :board   {:travel :board :rot [0 90 0]
                          :opacity [(kf 0.0 1.0) (kf (on :off 0.45) 0.0 :step)]}
@@ -484,12 +475,11 @@ export const TOWARDS_SCENE_SCL = `
       {:title "Up the steps"
        :until (on :top 1.1)
        :atmosphere atm-overcast
-       :camera {:pos [(kf 0.0 [85.5 0.95 3.4]) (kf (on :top 1.1) [84.7 1.75 1.3] :ease-in-out-sine)]
-                :look [(kf 0.0 [84.3 1.5 -3.0]) (kf (on :top 1.1) [84.2 2.65 -6.5] :ease-in-out-sine)]
-                :fov 40}
+       :camera {:frame [(kf 0.0 {:size :wide :of :him :heading 11 :elevation -5 :lens 40 :place [0.5 0.66]})
+                        (kf (on :top 1.1) {:heading 4} :ease-in-out-sine)]}
        :actors {:him {:travel :him :run true :yaw 180 :stride 1.25 :bob-amp 0.06 :waddle-amp 2.0
-                      :joints (pose-keys [[0.0 carry-pose] [(on :top -0.2) carry-pose]
-                                          [(on :top 0.5) (merge carry-pose {:head [16 0 0] :chest [8 0 0]})]])}}
+                      :pose (pose-keys [0.0 carry-pose] [(on :top -0.2) carry-pose]
+                                       [(on :top 0.5) (merge carry-pose {:head [16 0 0] :chest [8 0 0]})])}}
        :props {:face    (face-is "worn")
                :carried {:attach {:actor :him :joint :elbow-right :offset [-0.10 -0.38 0.03] :rot [46 0 90]}}}})]})
 `;

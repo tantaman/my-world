@@ -3,14 +3,15 @@ import type {
   CompiledEndCard,
   CompiledScene,
   CompiledShot,
-  DynamicParamValue,
   Vec2Tuple,
   Vec3Tuple,
 } from '../ir/scene-dsl.ts';
 import type { PropNode, PropParamValue } from '../ir/prop-nodes.ts';
 import { evaluateHud } from './hud.ts';
 import type { EvaluatedHud } from './hud.ts';
-import { runPose } from './motion.ts';
+import { NOBODY, Stage } from './stage.ts';
+import type { Beings } from './stage.ts';
+import type { Reached } from './posing.ts';
 import { evaluateBubbles } from './bubbles.ts';
 import type { EvaluatedBubble } from './bubbles.ts';
 import { applyEasing, clamp01, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track } from './tracks.ts';
@@ -18,25 +19,7 @@ import { applyEasing, clamp01, sampleNumTrack, sampleStrTrack, sampleVec2Track, 
 export { applyEasing, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track };
 
 export type EvaluatedParam = PropParamValue;
-
-function evalParams(
-  base: ReadonlyMap<string, DynamicParamValue>,
-  override: ReadonlyMap<string, DynamicParamValue>,
-  localT: number,
-): Record<string, EvaluatedParam> {
-  const out: Record<string, EvaluatedParam> = {};
-  const apply = (src: ReadonlyMap<string, DynamicParamValue>) => {
-    for (const [k, dv] of src) {
-      if (dv.ptype === 'bool') out[k] = dv.value;
-      else if (dv.ptype === 'num') out[k] = sampleNumTrack(dv.track, localT);
-      else if (dv.ptype === 'vec3') out[k] = sampleVec3Track(dv.track, localT);
-      else out[k] = sampleStrTrack(dv.track, localT);
-    }
-  };
-  apply(base);
-  apply(override);
-  return out;
-}
+export type { Beings };
 
 export interface EvaluatedCamera {
   readonly pos: Vec3Tuple;
@@ -86,6 +69,8 @@ export interface EvaluatedActor {
   readonly blink: number;
   readonly hideJoints: readonly string[];
   readonly jointsRad: ReadonlyMap<string, Vec3Tuple>;
+  /** How near each reach of its pose came; empty for an actor not posed by target. */
+  readonly reached: readonly Reached[];
   readonly faceOffset: Vec3Tuple | null;
   readonly faceScale: Vec2Tuple | null;
 }
@@ -164,8 +149,6 @@ export interface EvaluatedSceneFrame {
   readonly hud: EvaluatedHud | null;
 }
 
-const DEG2RAD = Math.PI / 180;
-
 const STRESS_HANDHELD = 0.045; // units of wobble the camera picks up at full stress
 
 /** Slow, uneven wobble of a camera held by someone hurrying to keep up. */
@@ -175,13 +158,14 @@ function handheldNoise(time: number, seed: number): number {
   );
 }
 
-function evaluateCamera(shot: CompiledShot, shotLocal: number, time: number, stress: number): EvaluatedCamera {
+function evaluateCamera(shot: CompiledShot, shotLocal: number, time: number, stress: number, stage: Stage): EvaluatedCamera {
   const cam = shot.camera;
   const shakeAmp = sampleNumTrack(cam.shakeAmp, shotLocal);
   const f = cam.shakeFreq;
-  let pos = sampleVec3Track(cam.pos, shotLocal);
-  let look = sampleVec3Track(cam.look, shotLocal);
   const followed = cam.follow ? shot.actors.find((a) => a.id === cam.follow) : undefined;
+  const framed = cam.framing ? stage.framedCamera(cam.framing, shotLocal, followed ?? null) : null;
+  let pos = framed ? framed.pos : sampleVec3Track(cam.pos, shotLocal);
+  let look = framed ? framed.look : sampleVec3Track(cam.look, shotLocal);
   if (followed) {
     // The body trails further behind than the eye, as an operator does.
     const body = sampleVec3Track(followed.at, Math.max(0, shotLocal - cam.followLag));
@@ -197,7 +181,7 @@ function evaluateCamera(shot: CompiledShot, shotLocal: number, time: number, str
   return {
     pos,
     look,
-    fov: sampleNumTrack(cam.fov, shotLocal),
+    fov: framed ? framed.fov : sampleNumTrack(cam.fov, shotLocal),
     rollDeg: sampleNumTrack(cam.roll, shotLocal) + (held > 0 ? handheldNoise(time, 6.2) * held * 9 : 0),
     shakeX: shakeAmp > 0 ? Math.sin(shotLocal * f * 1.13) * shakeAmp : 0,
     shakeY: shakeAmp > 0 ? Math.cos(shotLocal * f * 1.47) * shakeAmp * 0.72 : 0,
@@ -247,7 +231,7 @@ function evaluateCaption(
 }
 
 /** Pure, strictly deterministic evaluator for a `CompiledScene` at any timestamp `time`. */
-export function evaluateCutscene(scene: CompiledScene, rawTime: number): EvaluatedSceneFrame {
+export function evaluateCutscene(scene: CompiledScene, rawTime: number, beings: Beings = NOBODY): EvaluatedSceneFrame {
   const time = Math.max(0, Math.min(scene.duration, rawTime));
   const { index: shotIndex, shot } = findShotAtTime(scene, time);
   const prevShot = shotIndex > 0 ? scene.shots[shotIndex - 1] : null;
@@ -269,7 +253,8 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
   }
 
   const hud = scene.hud ? evaluateHud(scene, time, shot, prevShot, shotLocal) : null;
-  const camera = evaluateCamera(shot, shotLocal, time, hud?.stress ?? 0);
+  const stage = new Stage(scene, shot, beings);
+  const camera = evaluateCamera(shot, shotLocal, time, hud?.stress ?? 0, stage);
 
   // Atmosphere
   const atm = shot.atmosphere;
@@ -290,98 +275,10 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
     shadowOpacity: sampleNumTrack(atm.shadowOpacity, shotLocal),
   };
 
-  // Actors
-  const actors: EvaluatedActor[] = shot.actors.map((at) => {
-    const member = scene.cast.get(at.id)!;
-    const run = at.run ? runPose(at, shotLocal) : null;
-    const gaitSpeed = run ? (run.weight > 0.02 ? run.speed / at.stride : 0) : sampleNumTrack(at.gaitSpeed, shotLocal);
-    const gaitPhase = run ? run.phase : at.gaitPhase + shotLocal * gaitSpeed * Math.PI * 2;
-    const gaitAmp = run ? run.amp : sampleNumTrack(at.gaitAmp, shotLocal);
-    const bobAmp = sampleNumTrack(at.bobAmp, shotLocal);
-    const bobOffsetY = run
-      ? run.bob
-      : bobAmp > 0
-        ? gaitSpeed > 0.05
-          ? Math.abs(Math.sin(gaitPhase)) * bobAmp
-          : Math.sin(shotLocal * at.bobFreq) * bobAmp
-        : 0;
-    const waddleAmp = sampleNumTrack(at.waddleAmp, shotLocal);
-    const waddleRollRad = run
-      ? run.waddleDeg * DEG2RAD
-      : waddleAmp > 0
-        ? Math.sin(gaitSpeed > 0.05 ? gaitPhase : shotLocal * at.bobFreq) * waddleAmp * DEG2RAD
-        : 0;
-    const vib = sampleNumTrack(at.vibrate, shotLocal);
-    const vibrateOffset: Vec3Tuple =
-      vib > 0
-        ? [
-            Math.sin(shotLocal * 58.0) * vib,
-            Math.cos(shotLocal * 71.0) * vib * 0.45,
-            Math.sin(shotLocal * 43.0) * vib * 0.3,
-          ]
-        : [0, 0, 0];
-
-    const rotDeg = sampleVec3Track(at.rot, shotLocal);
-    const jointsRad = new Map<string, Vec3Tuple>();
-    for (const [jid, jTrack] of at.joints) {
-      const jd = sampleVec3Track(jTrack, shotLocal);
-      jointsRad.set(jid, [jd[0] * DEG2RAD, jd[1] * DEG2RAD, jd[2] * DEG2RAD]);
-    }
-
-    return {
-      id: at.id,
-      beingId: member.beingId,
-      visible: at.visible,
-      pos: sampleVec3Track(at.at, shotLocal),
-      yawRad: run ? run.yawRad : sampleNumTrack(at.yaw, shotLocal) * DEG2RAD,
-      rotRad: [(rotDeg[0] + (run?.pitchDeg ?? 0)) * DEG2RAD, rotDeg[1] * DEG2RAD, rotDeg[2] * DEG2RAD],
-      scale: sampleNumTrack(at.scale, shotLocal),
-      pose: at.pose,
-      gaitSpeed,
-      gaitPhase,
-      gaitAmp,
-      bobOffsetY,
-      waddleRollRad,
-      vibrateOffset,
-      squashY: sampleNumTrack(at.squash, shotLocal),
-      expression: at.expression ? sampleStrTrack(at.expression, shotLocal) : null,
-      look: sampleVec2Track(at.look, shotLocal),
-      blink: clamp01(sampleNumTrack(at.blink, shotLocal)),
-      hideJoints: at.hideJoints,
-      jointsRad,
-      faceOffset: at.faceOffset,
-      faceScale: at.faceScale,
-    };
-  });
+  const actors: EvaluatedActor[] = shot.actors.map((at) => stage.actor(at, shotLocal));
 
   // Props
-  const props: EvaluatedProp[] = shot.props.map((pt) => {
-    const def = scene.props.get(pt.id)!;
-    const rotDeg = sampleVec3Track(pt.rot, shotLocal);
-    const opacity = clamp01(sampleNumTrack(pt.opacity, shotLocal));
-    const params = evalParams(def.params, pt.params, shotLocal);
-    const nodes =
-      def.draw && pt.visible && opacity > 0.005 ? def.draw({ ...params, time, local: shotLocal, opacity }) : null;
-    return {
-      id: pt.id,
-      kind: def.kind,
-      nodes,
-      visible: pt.visible,
-      pos: sampleVec3Track(pt.at, shotLocal),
-      rotRad: [rotDeg[0] * DEG2RAD, rotDeg[1] * DEG2RAD, rotDeg[2] * DEG2RAD],
-      scale: sampleVec3Track(pt.scale, shotLocal),
-      opacity,
-      attachTo: pt.attachTo,
-      attachJoint: pt.attachJoint,
-      attachOffset: pt.attachOffset,
-      attachRotRad: [
-        pt.attachRot[0] * DEG2RAD,
-        pt.attachRot[1] * DEG2RAD,
-        pt.attachRot[2] * DEG2RAD,
-      ],
-      params,
-    };
-  });
+  const props: EvaluatedProp[] = shot.props.map((pt) => stage.prop(pt, shotLocal, time));
 
   // FX overlays
   const flashes: EvaluatedFlash[] = [];

@@ -1,4 +1,5 @@
-import type { EvalResult } from '../lang/index.ts';
+import type { Diagnostic, EvalResult } from '../lang/index.ts';
+import { directionMistakes } from '../sim/index.ts';
 import type { GameWorld } from '../sim/index.ts';
 import { FILM_PRELUDE_SCL } from '../film/prelude.ts';
 import { PROP_SHELF_SCL } from '../film/prop-shelf.ts';
@@ -65,6 +66,13 @@ export function loadScenePreset(
   for (const [part, source] of parts) {
     const result = world.evalScript(source, part);
     if (!result.ok) return { ok: false, part, result };
+  }
+  // A pose or framing that names nothing would only fail once that shot came round.
+  const scene = world.blueprints.scenes.get(preset.id);
+  const mistakes = scene ? directionMistakes(scene, world.blueprints.beings) : [];
+  if (mistakes.length > 0) {
+    const error: Diagnostic = { code: 'err/unknown-key', phase: 'validate', trap: false, message: mistakes.join('\n') };
+    return { ok: false, part: `${preset.id}.scl`, result: { ok: false, phase: 'validate', error, fuelUsed: 0, allocUsed: 0 } };
   }
   return { ok: true };
 }

@@ -602,6 +602,70 @@ A prop with `:draw` is a pure function of its params (plus `:time`, `:local`, `:
 
 ---
 
+### 4.8 Scene DSL — Direction by Intent
+
+Say what a body should be doing and what a shot is of. Angles and camera positions are worked out each frame from the rig and the set, by pure functions (`src/sim/posing.ts`, `src/sim/framing.ts`), so any frame still renders on its own.
+
+#### What a rig has to declare
+
+```clojure
+(joint :elbow-left {:at [0.02 -0.32 0] :bend [-150 0]}          ; a hinge about X, and how far it goes
+  (part :fore {:form (capsule {:from [0 0 0] :to [0 -0.31 0] :r 0.078})}
+    (socket :hand-left {:at [0 -0.42 0] :r 0.056})))              ; a thing to place; :r is how big it is
+```
+
+A socket can be reached with when the joint it is on has `:bend` and sits under another joint: that pair is a limb. Looking needs a joint with `:role :head`.
+
+#### Poses by target
+
+An actor's `:pose` is one of the being's named poses, a map, or `(kf t pose :ease)`s of either (`pose-keys` writes those).
+
+```clojure
+(def seated
+  {:pin        {:seat [-0.95 0.41 58.3]}                  ; the whole body moves so this socket lands there
+   :chest      [24 0 0]                                   ; plain angles where nothing is being touched
+   :free       {:chest [18 52]}                           ; or leave a lean to be found
+   :foot-left  (reach (ground (here [0.17 0 0.5])) {:knee (here [0.25 1.2 1.3])})
+   :hand-left  (reach (my :face [0.11 0 0.06]) {:elbow (my :knee-left [0 0.15 -0.07])})
+   :hand-right (reach (my :face [-0.11 0 0.06]) {:elbow (my :knee-right [0 0.15 -0.07])})
+   :look       (here [-1 1.6 3])})
+```
+
+| Point | Means |
+|---|---|
+| `(my :part [x y z]?)` | on one's own joint or socket, offset in its frame |
+| `(of :who :part [x y z]?)` | on someone else's |
+| `(here [x y z])` | on one's own patch of ground: +Z the way one is headed, +X left |
+| `(ground point y?)` | straight below or above a point, at height `y` (0) |
+| `[x y z]`, `(mark :name)` | in the world |
+
+* A limb is solved exactly: its hinge never bends outside `:bend`. `:elbow` / `:knee` says where the middle joint would rest; it is a wish, the hand or foot a demand.
+* `:free` joints are searched for the lean that best meets the targets, the same way every time.
+* Between two poses that aim the same socket, its target travels from one to the other, across the body part when both are on it.
+* `:look` turns the head up to 75° and tips it up to 45°, level with the world.
+
+#### Framed cameras
+
+`:camera {:frame ...}` replaces `:pos`, `:look` and `:fov`. One map, or keyframes of maps, each changing what it names from the one before.
+
+```clojure
+{:size :medium-close   ; :extreme-close :close :medium-close :medium :full :wide :extreme-wide
+ :of :him              ; an actor, a drawn prop, {:at [..] :size [..]}, a point, or a vector of those
+ :angle 15             ; round the subject from its front, + to its left; or :heading, round the world
+ :elevation :eye       ; :low :eye :high :overhead, or degrees
+ :place :left          ; where it sits: :center :left :right :low :high-left :high-right or [u v]
+ :lens 32              ; vertical degrees
+ :when 2.0}            ; the second of the shot to set up on (a lone framing: its middle; keys: their own)
+```
+
+With `:follow`, the camera is set up that way and then carried along with the actor.
+
+#### What can't be done is said
+
+Names that don't exist stop the film loading. `pnpm check:film <name>` plays the whole film and reports any reach that ends more than 0.07 short, any hand sunk inside its owner, and any framed view with a box of the set in the way, with the shot, the second and the amount. It does not check upper arms or legs passing through things, props in the way, or whether a pose looks right.
+
+---
+
 ## 5. End-to-End Example: "The Cinder Sovereign"
 
 A complete `.scl` script an agent could generate when a player asks *"Make me a crazy volcanic boss monster with an arena, a glowing weakpoint, and an enraged phase 2"*:

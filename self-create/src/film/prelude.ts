@@ -91,6 +91,11 @@ export const FILM_PRELUDE_SCL = `
   (vec (map (fn [i] (kf (+ from (* i period)) [pitch 0 (if (even? i) (- amp) amp)]))
             (range (inc (int (/ (- to from) period)))))))
 
+;; ── Poses over time ──────────────────────────────────────────────────────
+;; Each step is [time pose] or [time pose ease]: for an actor's :pose.
+(defn pose-keys [& steps]
+  (vec (map (fn [s] (kf (nth s 0) (nth s 1) (nth s 2 :ease-in-out-sine))) steps)))
+
 ;; ── Journeys ─────────────────────────────────────────────────────────────
 ;; Legs for :journeys and :travel. Options: {:beat :name :ease :linear}.
 

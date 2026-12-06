@@ -14,7 +14,8 @@
     "render:tick:stills": "pnpm run build && node tools/render-cutscene.mjs --scene tick --stills out/stills --width 1280 --height 720",
     "voice:tick": "node tools/voice-tick.mjs",
     "render:tick:audio": "node tools/build-tick-audio.mjs",
-    "render:tick": "pnpm run build && node tools/render-cutscene.mjs --scene tick --mp4 out/rindle_tick_3d_1080p.mp4"
+    "render:tick": "pnpm run build && node tools/render-cutscene.mjs --scene tick --mp4 out/rindle_tick_3d_1080p.mp4",
+    "check:film": "node tools/check-film.mjs"
   },
   "dependencies": {
     "@fontsource/bangers": "^5.3.0",
