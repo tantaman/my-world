@@ -4194,6 +4194,7 @@ function updateCombatHud(overlays: ReturnType<ArenaRenderer['syncAndRender']>): 
 
 // ── Main Loop ────────────────────────────────────────────────────────────
 
+const TRACK_SLACK = 0.1; // s the film may differ from its soundtrack before it follows it
 let accum = 0;
 let lastNow = 0;
 
@@ -4218,6 +4219,10 @@ function frame(now: number): void {
       const prev = cutsceneTime;
       const includeStart = cutscenePrevTime < 0;
       cutsceneTime += dt;
+      // The soundtrack keeps its own time. A slow frame (dt is capped) lets the film fall behind it,
+      // and the film catches up to the sound rather than the sound being sent back, which is heard as a cut.
+      const heard = audio.trackTime();
+      if (heard !== null && Math.abs(heard - cutsceneTime) > TRACK_SLACK) cutsceneTime = heard;
       if (cutsceneTime >= sc.duration) {
         if (cutsceneLoop) {
           cutsceneTime = 0;

@@ -1,5 +1,8 @@
 import type { CompiledSound } from '../ir/being-ir.ts';
 
+const TRACK_START_DRIFT = 0.14; // s: a paused track further than this from the film is sent to it before it plays
+const TRACK_JUMP = 1.0; // s: a playing track is only sent elsewhere when the film has jumped this far
+
 /**
  * Lightweight zero-asset procedural WebAudio synthesizer for `defsound` blueprints.
  */
@@ -121,6 +124,22 @@ export class ProceduralAudio {
       .then((blob) => {
         if (!blob || this.trackEl !== el) return;
         this.trackBlobUrl = URL.createObjectURL(blob);
+        // Changing src stops an element and sends it back to the start: put it where it was.
+        const at = el.currentTime;
+        const wasPlaying = !el.paused;
+        el.addEventListener(
+          'loadedmetadata',
+          () => {
+            if (this.trackEl !== el) return;
+            try {
+              el.currentTime = at;
+            } catch {
+              // The sync below puts it right.
+            }
+            if (wasPlaying) void el.play().catch(() => {});
+          },
+          { once: true },
+        );
         el.src = this.trackBlobUrl;
       })
       .catch(() => {
@@ -133,7 +152,22 @@ export class ProceduralAudio {
     return this.trackEl !== null && this.trackLoaded;
   }
 
-  /** Synchronizes the cutscene soundtrack element to `(timeSec, playing)` with drift correction. */
+  /**
+   * Where the soundtrack is, in seconds, while it is playing; null if it isn't.
+   * Sound can't be hurried or slowed, so the film follows it (see `syncTrack`).
+   */
+  trackTime(): number | null {
+    const el = this.trackEl;
+    if (!el || this.muted || el.paused || el.seeking || el.readyState < 3) return null;
+    return el.currentTime;
+  }
+
+  /**
+   * Synchronizes the cutscene soundtrack element to `(timeSec, playing)`. A
+   * track that is already playing is only sent somewhere else for a jump (a
+   * scrub): a film that has merely fallen behind catches up to the sound
+   * instead (`trackTime`), because seeking a playing track is heard as a cut.
+   */
   syncTrack(timeSec: number, playing: boolean): void {
     const el = this.trackEl;
     if (!el) return;
@@ -141,7 +175,7 @@ export class ProceduralAudio {
     el.volume = this.muted ? 0 : 0.92;
     if (playing && !this.muted) {
       const drift = Math.abs(el.currentTime - timeSec);
-      if (drift > 0.14 && Number.isFinite(timeSec)) {
+      if (drift > (el.paused ? TRACK_START_DRIFT : TRACK_JUMP) && Number.isFinite(timeSec)) {
         try {
           el.currentTime = Math.max(0, timeSec);
         } catch {

@@ -193,7 +193,7 @@ const hourOf = (shot) => {
   const sky = shot.atmosphere.skyTop.value?.[0] ?? 0.7;
   return sky > 0.7 ? 'day' : sky > 0.5 ? 'dawn' : sky > 0.2 ? 'dusk' : 'night';
 };
-const BED_RMS = { dawn: 0.02, day: 0.016, dusk: 0.02, night: 0.016 };
+const BED_RMS = { dawn: 0.04, day: 0.035, dusk: 0.04, night: 0.035 }; // loud enough that the air never goes dead between phrases
 const runs = [];
 for (const shot of scene.shots) {
   const hour = hourOf(shot);

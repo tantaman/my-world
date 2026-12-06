@@ -24,17 +24,17 @@ const redo = args[0] === '--redo' ? args.slice(1) : [];
 
 /** Each part of the story, from the shot it starts at. */
 const PARTS = [
-  ['the box', 'title', 'A hushed opening: a village at dawn and a small mysterious box. Very sparse, a single plucked koto note now and then, a distant breathy shakuhachi, long silences.'],
-  ['a child', 'hear', 'Warm and curious: gentle plucked koto and soft light strings, a child listening to the world. Tender, small, a little playful, slow.'],
-  ['a life', 'evening', 'A quiet contentment of work and marriage: soft plucked strings and a warm low drone, steady and unhurried, a faint folk lilt.'],
-  ['a doubt', 'eye', 'Night and doubt: the same strings thinning to almost nothing, low sustained shakuhachi, soft dissonance, unease held very quietly. Something has gone missing.'],
-  ['keeping faith', 'sweep', 'A slow, stubborn calm: patient repeating figures on koto over a deep soft drone, steadiness in the face of silence, quiet determination.'],
-  ['the long evening', 'echo', 'Tender and elegiac: a father teaching a son without words. Slow strings, a warm held cello-like tone, sorrow with acceptance.'],
-  ['the end', 'hand', 'Peace: the last year of a life. A few notes of koto, a soft shakuhachi, wide open space, resolving to a gentle, quiet final chord that fades to silence.'],
+  ['the box', 'title', 'A hushed dawn: a soft low drone and a faint breathy shakuhachi hold under occasional koto notes. A village and a small mysterious box. Calm and still, but the sound is always there.'],
+  ['a child', 'hear', 'Warm and curious: a gentle sustained string pad under light plucked koto, a child listening to the world. Tender and a little playful, slow.'],
+  ['a life', 'evening', 'Quiet contentment of work and marriage: a warm low drone and soft strings, steady and unhurried, plucked koto lilting over the top.'],
+  ['a doubt', 'eye', 'Night and doubt: a dark sustained drone and low held shakuhachi, thin plucked notes above, soft dissonance, unease held quietly. Something has gone missing.'],
+  ['keeping faith', 'sweep', 'A slow, stubborn calm: a deep soft drone with patient repeating koto figures above it, steadiness in the face of silence, quiet determination.'],
+  ['the long evening', 'echo', 'Tender and elegiac: a father teaching a son without words. A warm held cello-like tone and slow strings, sorrow with acceptance.'],
+  ['the end', 'hand', 'Peace: the last year of a life. A soft shakuhachi over a warm sustained pad, a few koto notes, resolving to a gentle final chord that rings and fades slowly to nothing.'],
 ];
 
-const STYLES = ['sparse minimalist Japanese folk', 'solo koto and shakuhachi', 'soft bowed strings', 'intimate, warm and organic', 'slow, around 60 bpm', 'cinematic fable score, restrained', 'leaves a lot of space for a spoken narrator'];
-const AVOID = ['drums', 'percussion beat', 'vocals', 'lyrics', 'electronic', 'synth', 'brass', 'loud', 'dramatic crescendo', 'pop', 'dance'];
+const STYLES = ['continuous ambient Japanese folk score', 'a warm sustained drone or string pad that never stops, under everything', 'koto and shakuhachi melodies over the pad', 'smooth and unbroken, no dead air', 'slow, around 60 bpm', 'intimate, warm and organic', 'cinematic fable score, restrained, sits quietly under a spoken narrator'];
+const AVOID = ['silence', 'long pauses', 'gaps', 'sudden stops', 'drums', 'percussion beat', 'vocals', 'lyrics', 'electronic', 'synth', 'brass', 'loud', 'dramatic crescendo', 'pop', 'dance'];
 
 /** Sounds: `sound` is the asked-for text, `seconds` how long, `influence` how literally to take it. */
 const SFX = {
