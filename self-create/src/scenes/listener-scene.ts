@@ -4,8 +4,11 @@
  * is cut as a linocut print, in one ink on paper, and so the two lights on the
  * box are not told apart by colour but by shape: a round one and a square one.
  *
- * Every shot carries its own line of the story as a caption, so a shot lasts as
- * long as it takes to read.
+ * Every shot carries its own line of the story as a caption, and a narrator
+ * reads it, so a shot lasts as long as that takes (tools/retime-listener.mjs
+ * sizes them). Its sound is one mastered track, built by
+ * tools/build-listener-audio.mjs from the narration, a score and the sounds
+ * kept in audio-src/listener/.
  */
 export const LISTENER_SCENE_SCL = `
 (ns listener.movie (:require [film :refer :all] [listener.cast :refer :all]))
@@ -255,6 +258,7 @@ export const LISTENER_SCENE_SCL = `
    :world :world/listener-village
    :fps 24
    :aspect [16 9]
+   :audio-track "./audio/listener-soundtrack.m4a"
    :fade-in 1.6
    :fade-out 2.6
    :fade-color (rgb "#d6bf93")
@@ -365,32 +369,32 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :gift
       {:title "A gift"
-       :duration 6.2
+       :duration 8.2
        :atmosphere atm-dawn
        :caption "The box came to the village the year before Haru was born, a gift from a monk, and no one owed it anything."
        :camera {:frame [(kf 0.0 {:size :wide :of {:at [0 0.9 0] :size [2 1.2 2]} :heading 25 :elevation 10 :lens 30})
-                        (kf 6.2 {:heading 48 :elevation 14} :ease-in-out-sine)]}
+                        (kf 8.2 {:heading 48 :elevation 14} :ease-in-out-sine)]}
        :props {:box {:at stone-top}
                :sandals {:at [-0.45 0.72 0.42]}}})
 
     (shot :words
       {:title "Two words"
-       :duration 6.6
+       :duration 8.1
        :atmosphere atm-dawn
        :caption "It spoke two words and flashed two lights, to no one who could tell the one from the other."
        :camera {:frame [(kf 0.0 {:size :medium :of {:at [0 0.85 0] :size [2.4 1.3 2.4]} :heading 12 :elevation 8 :lens 30})
-                        (kf 6.6 {:heading 22 :elevation 10 :lens 27} :ease-in-out-sine)]}
+                        (kf 8.1 {:heading 22 :elevation 10 :lens 27} :ease-in-out-sine)]}
        :props {:box {:at stone-top :params (voice [[0.6 "green"] [3.4 "red"]])}
                :ripples {:at [0 0.73 0] :params {:p (:p (voice [[0.6 "green"] [3.4 "red"]])) :reach 2.4}}}})
 
     ;; ── A child ────────────────────────────────────────────────────────
     (shot :hear
       {:title "Weather"
-       :duration 6.0
+       :duration 9.5
        :atmosphere atm-day
        :caption "He learned its voice the way other children learn the voice of a stream: as weather, as the grammar of a place."
        :camera {:frame [(kf 0.0 {:size :wide :of [:mother :boy-haru] :heading 78 :elevation 4 :lens 34 :place [0.36 0.42]})
-                        (kf 6.0 {:size :medium :heading 70} :ease-in-out-sine)]}
+                        (kf 9.5 {:size :medium :heading 70} :ease-in-out-sine)]}
        :actors {:mother {:at [-7.15 0 0.3] :yaw 90 :pose (sit-still seat-b)}
                 :boy-haru {:at [-7.15 0 -0.5] :yaw 90 :pose (sit-child seat-a)}}
        :props {:f-mother (face-on :mother "woman" "smile")
@@ -398,11 +402,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :green
       {:title "The green one"
-       :duration 6.2
+       :duration 8.0
        :atmosphere atm-day
        :caption "When he was four he told his mother that the box had said the green one. She did not know what he meant."
        :camera {:frame [(kf 0.0 {:size :medium :of [:mother :boy-haru] :heading 82 :elevation 5 :lens 30 :place [0.5 0.40]})
-                        (kf 6.2 {:size :medium-close :heading 76} :ease-in-out-sine)]}
+                        (kf 8.0 {:size :medium-close :heading 76} :ease-in-out-sine)]}
        :actors {:mother {:at [-7.15 0 0.3] :yaw 90
                          :pose (pose-keys [0.0 (sit-still seat-b)]
                                           [1.8 (sit-still seat-b)]
@@ -415,11 +419,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :plum
       {:title "A plum"
-       :duration 6.8
+       :duration 11.6
        :atmosphere atm-day
        :caption "When he was five he told his grandfather the next light would be red, and it was. His grandfather laughed, pinched his ear, and gave him a plum."
        :camera {:frame [(kf 0.0 {:size :medium :of [:grandfather :boy-haru] :heading 88 :elevation 4 :lens 30 :place [0.5 0.40]})
-                        (kf 6.8 {:size :medium-close :heading 80} :ease-in-out-sine)]}
+                        (kf 11.6 {:size :medium-close :heading 80} :ease-in-out-sine)]}
        :actors {:boy-haru {:at [-4.6 0 -0.35] :yaw 0 :pose :stand}
                 :grandfather {:at [-4.6 0 0.40] :yaw 180
                               :pose (pose-keys [0.0 (merge standing {:chest [4 0 0]})]
@@ -434,11 +438,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :seven
       {:title "Seven"
-       :duration 7.2
+       :duration 10.7
        :atmosphere atm-day
        :caption "By seven he understood that no one else could hear what he heard. He drew the two words in the dirt, and his sister drew a horse beside them."
        :camera {:frame [(kf 0.0 {:size :medium :of {:at [-4.2 0.1 2.2] :size [1.8 0.6 1.2] :place [0.5 0.40]} :heading 20 :elevation 38 :lens 32})
-                        (kf 7.2 {:size :medium-close :heading 12 :elevation 48} :ease-in-out-sine)]}
+                        (kf 10.7 {:size :medium-close :heading 12 :elevation 48} :ease-in-out-sine)]}
        :actors {:boy-haru {:at [-4.7 0 2.0] :yaw 90
                            :pose {:pin {:seat [-4.9 0.20 2.0]} :chest [40 0 0] :head [-8 0 0]
                                   :foot-left (reach (ground (here [0.2 0 0.45])) {:knee (here [0.25 0.6 1.0])})
@@ -459,11 +463,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :beetle
       {:title "That one"
-       :duration 6.6
+       :duration 12.5
        :atmosphere atm-day
        :caption "He took his father by the hand to the square, and said, that one, that one, and his father nodded the way one nods at a child who has found a beetle."
        :camera {:frame [(kf 0.0 {:size :wide :of [:father :boy-haru :box] :heading -78 :elevation 6 :lens 34 :place [0.5 0.40]})
-                        (kf 6.6 {:size :medium :heading -68} :ease-in-out-sine)]}
+                        (kf 12.5 {:size :medium :heading -68} :ease-in-out-sine)]}
        :actors {:father {:at [2.3 0 0.9] :yaw -112
                          :pose (pose-keys [0.0 (merge standing {:arm-left [-28 0 12] :elbow-left [-30 0 0]})]
                                           [2.0 (merge standing {:head [10 0 0] :arm-left [-28 0 12] :elbow-left [-30 0 0]})]
@@ -478,11 +482,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :eleven
       {:title "Eleven"
-       :duration 5.6
+       :duration 10.6
        :atmosphere atm-day
        :caption "He stopped trying by eleven. Not with bitterness, but with the quiet decision a person makes when a certain door will never open."
        :camera {:frame [(kf 0.0 {:size :wide :of :boy-haru :heading -100 :elevation 10 :lens 34 :place [0.4 0.42]})
-                        (kf 5.6 {:size :extreme-wide :heading -108 :elevation 12} :ease-in-out-sine)]
+                        (kf 10.6 {:size :extreme-wide :heading -108 :elevation 12} :ease-in-out-sine)]
                 :follow :boy-haru :follow-lag 0.5}
        :actors {:boy-haru {:travel :boy-away :run true :stride 1.1 :bob-amp 0.03 :waddle-amp 1.0}}
        :props {:box {:at stone-top}
@@ -491,11 +495,11 @@ export const LISTENER_SCENE_SCL = `
     ;; ── A life ─────────────────────────────────────────────────────────
     (shot :evening
       {:title "Evening"
-       :duration 7.0
+       :duration 12.2
        :atmosphere atm-dusk
        :caption "He grew. He married Shizu, who was kind and who sang in the evenings, and he worked the rice, and in the square the box went on."
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru :shizu] :heading 76 :elevation 3 :lens 32 :place [0.5 0.40]})
-                        (kf 7.0 {:size :medium-close :heading 68} :ease-in-out-sine)]}
+                        (kf 12.2 {:size :medium-close :heading 68} :ease-in-out-sine)]}
        :actors {:haru {:at [-7.15 0 -0.5] :yaw 90 :pose (sit-still seat-a)}
                 :shizu {:at [-7.15 0 0.7] :yaw 90 :pose (sit-still seat-b)}}
        :props {:f-haru (face-on :haru "man" [(kf 0.0 "calm") (kf 2.0 "smile" :step)])
@@ -503,11 +507,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :know
       {:title "Knowing"
-       :duration 6.2
+       :duration 13.3
        :atmosphere atm-day
        :caption "Fitting a beam, or rinsing his hands in the stone basin, he would hear it speak from across the village, and know, without looking, which light was about to come on."
        :camera {:frame [(kf 0.0 {:size :medium :of :haru :heading 20 :elevation 6 :lens 32 :place [0.4 0.42]})
-                        (kf 6.2 {:size :medium-close :heading 30} :ease-in-out-sine)]}
+                        (kf 13.3 {:size :medium-close :heading 30} :ease-in-out-sine)]}
        :actors {:haru {:at [-9.0 0 3.6] :yaw 90
                        :pose (pose-keys [0.0 (merge standing {:chest [24 0 0] :arm-left [-48 0 10] :elbow-left [-70 0 0] :arm-right [-48 0 -10] :elbow-right [-70 0 0]})]
                                         [2.0 (merge standing {:chest [24 0 0] :arm-left [-48 0 10] :elbow-left [-70 0 0] :arm-right [-48 0 -10] :elbow-right [-70 0 0]})]
@@ -525,11 +529,11 @@ export const LISTENER_SCENE_SCL = `
     ;; ── The scholar ────────────────────────────────────────────────────
     (shot :scholar
       {:title "The scholar"
-       :duration 8.0
+       :duration 12.9
        :atmosphere atm-day
        :caption "A traveling scholar listened with his head tilted, and said the sounds were of course identical. The villagers nodded. Haru, at the back, nodded too."
        :camera {:frame [(kf 0.0 {:size :wide :of [:scholar :villager :neighbour :haru :box] :heading -48 :elevation 6 :lens 36 :place [0.5 0.40]})
-                        (kf 8.0 {:size :wide :heading -58 :elevation 4} :ease-in-out-sine)]}
+                        (kf 12.9 {:size :wide :heading -58 :elevation 4} :ease-in-out-sine)]}
        :actors {:scholar {:at [1.7 0 0.6] :yaw -90
                           :pose (pose-keys [0.0 (merge standing {:head [8 0 6]})]
                                            [3.0 (merge standing {:head [8 0 6] :arm-right [-80 0 -25] :elbow-right [-50 0 0]})]
@@ -548,11 +552,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :eye
       {:title "Not a victory"
-       :duration 6.4
+       :duration 12.6
        :atmosphere atm-day
        :caption "The box spoke, and Haru knew which light would come on, and it came on, and the scholar's eye passed over it. This was not a victory."
        :camera {:frame [(kf 0.0 {:size :medium :of [:box :scholar] :heading -62 :elevation 8 :lens 32 :place [0.5 0.40]})
-                        (kf 6.4 {:size :medium-close :heading -52 :elevation 6} :ease-in-out-sine)]}
+                        (kf 12.6 {:size :medium-close :heading -52 :elevation 6} :ease-in-out-sine)]}
        :actors {:scholar {:at [1.0 0 -0.9] :yaw -70
                           :pose (merge standing {:head [4 0 0] :look [0 0.9 -4.0] :arm-right [-70 0 -25] :elbow-right [-60 0 0]})}}
        :props {:box {:at stone-top :params (voice [[1.0 "green"]])}
@@ -560,11 +564,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :warm
       {:title "A small warm stone"
-       :duration 7.0
+       :duration 11.5
        :atmosphere atm-night
        :caption "That night Shizu asked why he had been quiet. He said he had been thinking about the box. \\"Oh, that old thing,\\" she said, and touched his face."
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru :shizu] :heading 82 :elevation 2 :lens 32 :place [0.5 0.40]})
-                        (kf 7.0 {:size :medium-close :heading 74} :ease-in-out-sine)]}
+                        (kf 11.5 {:size :medium-close :heading 74} :ease-in-out-sine)]}
        :actors {:haru {:at [-7.15 0 -0.5] :yaw 90 :pose (sit-still seat-a)}
                 :shizu {:at [-7.15 0 0.7] :yaw 90
                         :pose (pose-keys [0.0 (sit-still seat-b)]
@@ -575,20 +579,20 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :map
       {:title "A map"
-       :duration 6.0
+       :duration 10.2
        :atmosphere (merge atm-dusk {:fog-near 160.0 :fog-far 520.0 :fog-strength 0.35})
        :caption "The scholar's certainty was not wrong the way a sum is wrong. It was wrong the way a map is wrong that has left off a mountain."
        :camera {:frame [(kf 0.0 {:size :wide :of {:at [28 36 -175] :size [34 34 6]} :heading 0 :elevation 2 :lens 40})
-                        (kf 6.0 {:size :wide :elevation 6 :lens 36} :ease-in-out-sine)]}})
+                        (kf 10.2 {:size :wide :elevation 6 :lens 36} :ease-in-out-sine)]}})
 
     ;; ── The lights go out ──────────────────────────────────────────────
     (shot :dark
       {:title "Dark"
-       :duration 8.2
+       :duration 10.3
        :atmosphere atm-dusk
        :caption "In the summer of his thirty-eighth year the box changed. No one saw it happen. The lights had gone dark, but the voice remained."
        :camera {:frame [(kf 0.0 {:size :wide :of [:haru :box] :heading 28 :elevation 5 :lens 36 :place [0.5 0.40]})
-                        (kf 8.2 {:size :wide :heading 40 :elevation 4} :ease-in-out-sine)]}
+                        (kf 10.3 {:size :wide :heading 40 :elevation 4} :ease-in-out-sine)]}
        :actors {:haru {:travel :kindling :run true :stride 1.2 :bob-amp 0.03 :waddle-amp 1.0 :yaw -110
                        :pose (pose-keys [0.0 carry-pose] [1000 carry-pose])}}
        :props {:box {:at stone-top :params (merge (voice-only [[4.2 "green"]]) {:dead 1.0})}
@@ -597,21 +601,21 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :panel
       {:title "The panel"
-       :duration 6.0
+       :duration 12.7
        :atmosphere atm-dusk
        :caption "It said its two words in their ordinary order, and he could still tell which was which. But the little panel no longer flashed green, and no longer flashed red."
        :camera {:frame [(kf 0.0 {:size :medium :of {:at [0 0.85 0] :size [2.4 1.3 2.4]} :heading 16 :elevation 8 :lens 30})
-                        (kf 6.0 {:heading 8 :lens 27} :ease-in-out-sine)]}
+                        (kf 12.7 {:heading 8 :lens 27} :ease-in-out-sine)]}
        :props {:box {:at stone-top :params (merge (voice-only [[0.8 "green"] [2.8 "red"]]) {:dead 1.0})}
                :ripples {:at [0 0.73 0] :params {:p (:p (voice-only [[0.8 "green"] [2.8 "red"]])) :reach 2.4}}}})
 
     (shot :neighbour
       {:title "Nothing had happened"
-       :duration 6.6
+       :duration 11.8
        :atmosphere atm-dusk
        :caption "A neighbor passed and greeted him, and he returned the greeting. The neighbor had not looked at the box in twenty years. To the village nothing had happened."
        :camera {:frame [(kf 0.0 {:size :wide :of [:haru :neighbour :box] :heading -72 :elevation 6 :lens 34 :place [0.5 0.40]})
-                        (kf 6.6 {:size :medium :heading -64} :ease-in-out-sine)]}
+                        (kf 11.8 {:size :medium :heading -64} :ease-in-out-sine)]}
        :actors {:haru {:at [2.6 0 1.3] :yaw -110
                        :pose (pose-keys [0.0 stand-pose] [1.2 (merge stand-pose {:chest [14 0 0]})] [2.0 stand-pose])}
                 :neighbour {:at [3.2 0 -0.6] :yaw -165
@@ -622,11 +626,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :sweep
       {:title "Sweeping"
-       :duration 7.0
+       :duration 10.1
        :atmosphere atm-day
        :caption "He would be sweeping the veranda and hear the box across the square, and say to himself, that was the red one. And he would go on sweeping."
        :camera {:frame [(kf 0.0 {:size :medium :of :haru :heading 62 :elevation 4 :lens 32 :place [0.45 0.42]})
-                        (kf 7.0 {:size :medium-close :heading 54} :ease-in-out-sine)]}
+                        (kf 10.1 {:size :medium-close :heading 54} :ease-in-out-sine)]}
        :actors {:haru {:at [-7.5 0.56 0.0] :yaw 90
                        :pose (pose-keys [0.0 (merge stand-pose {:chest [14 0 0] :arm-right [-50 0 -10] :elbow-right [-40 0 0]})]
                                         [0.375 (merge stand-pose {:chest [18 0 0] :arm-right [-75 0 -10] :elbow-right [-30 0 0]})]
@@ -644,11 +648,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :stream
       {:title "A stone in the stream"
-       :duration 8.4
+       :duration 11.3
        :atmosphere atm-day
        :caption "The first stone was the scholar's certainty, and the water went around it. The second was harder, because it was inside him."
        :camera {:frame [(kf 0.0 {:size :wide :of {:at [0 0.1 -60] :size [12 1 6]} :heading 8 :elevation 38 :lens 34})
-                        (kf 8.4 {:size :wide :heading 0 :elevation 58 :lens 30} :ease-in-out-sine)]}
+                        (kf 11.3 {:size :wide :heading 0 :elevation 58 :lens 30} :ease-in-out-sine)]}
        :props {:stream {:at [0 0.06 -60]
                         :params {:stone2 [(kf 0.0 0.0) (kf 4.0 0.0) (kf 5.6 1.0)]}}
                :stone2 {:at [5.8 0.12 -60]
@@ -656,11 +660,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :hour
       {:title "Before dawn"
-       :duration 7.4
+       :duration 9.0
        :atmosphere atm-night
        :caption "The hour before dawn grew longer. He wondered whether the thing he had spent his life listening to had ever been there at all."
        :camera {:frame [(kf 0.0 {:size :medium :of :haru :heading 64 :elevation 3 :lens 32 :place [0.5 0.42]})
-                        (kf 7.4 {:size :medium-close :heading 52 :elevation 6} :ease-in-out-sine)]}
+                        (kf 9.0 {:size :medium-close :heading 52 :elevation 6} :ease-in-out-sine)]}
        :actors {:haru {:at [-7.15 0 -0.5] :yaw 90
                        :pose (pose-keys [0.0 (merge (sit-still seat-a) {:head [8 0 0]})]
                                         [3.4 (merge (sit-still seat-a) {:head [18 0 0]})]
@@ -669,11 +673,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :weight
       {:title "It remained"
-       :duration 7.4
+       :duration 13.4
        :atmosphere atm-dusk
        :caption "But the perception did not go away when the proof did. The word landed in him with the same weight, the way a grief is there, or a name not spoken in thirty years."
        :camera {:frame [(kf 0.0 {:size :wide :of [:haru :box] :heading 14 :elevation 6 :lens 34 :place [0.5 0.40]})
-                        (kf 7.4 {:size :medium :heading 24} :ease-in-out-sine)]}
+                        (kf 13.4 {:size :medium :heading 24} :ease-in-out-sine)]}
        :actors {:haru {:at [4.4 0 1.0] :yaw -100
                        :pose (pose-keys [0.0 (merge stand-pose {:head [6 0 0]})]
                                         [3.0 (merge stand-pose {:head [14 0 0] :chest [10 0 0]})]
@@ -684,11 +688,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :keep
       {:title "Keep hearing it"
-       :duration 6.0
+       :duration 10.1
        :atmosphere atm-dawn
        :caption "He was supposed to keep hearing it. That was all. Haru had decided, without drama, and mostly while sweeping, that he would."
        :camera {:frame [(kf 0.0 {:size :medium :of :haru :heading 70 :elevation -2 :lens 32 :place [0.45 0.42]})
-                        (kf 6.0 {:size :medium :heading 60} :ease-in-out-sine)]}
+                        (kf 10.1 {:size :medium :heading 60} :ease-in-out-sine)]}
        :actors {:haru {:at [-7.5 0.56 0.0] :yaw 90
                        :pose (pose-keys [0.0 (merge stand-pose {:chest [8 0 0] :arm-right [-50 0 -10] :elbow-right [-40 0 0]})]
                                         [0.9 (merge stand-pose {:chest [10 0 0] :arm-right [-72 0 -10] :elbow-right [-30 0 0]})]
@@ -701,11 +705,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :echo
       {:title "The other box"
-       :duration 7.6
+       :duration 14.6
        :atmosphere atm-day
        :caption "What troubled him was the thought that there must be some sound he walked past all his life, and that if a child ever told him of it, he would pinch that child's ear and give him a plum."
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru :son] :heading 88 :elevation 4 :lens 30 :place [0.5 0.40]})
-                        (kf 7.6 {:size :medium-close :heading 80} :ease-in-out-sine)]}
+                        (kf 14.6 {:size :medium-close :heading 80} :ease-in-out-sine)]}
        :actors {:son {:at [-4.6 0 -0.35] :yaw 0
                       :pose (pose-keys [0.0 stand-pose] [1.0 (merge stand-pose {:arm-left [-150 0 -8] :head [-20 0 0]})])}
                 :haru {:at [-4.6 0 0.40] :yaw 180
@@ -722,21 +726,21 @@ export const LISTENER_SCENE_SCL = `
     ;; ── Old ────────────────────────────────────────────────────────────
     (shot :faith
       {:title "Faith"
-       :duration 6.6
+       :duration 12.3
        :atmosphere atm-night
        :caption "A man who keeps faith with what is not there is not so different from a man who keeps faith with what is. The keeping is the thing."
        :camera {:frame [(kf 0.0 {:size :medium :of :haru-old :heading 84 :elevation 2 :lens 30 :place [0.5 0.47]})
-                        (kf 6.6 {:size :medium-close :heading 76} :ease-in-out-sine)]}
+                        (kf 12.3 {:size :medium-close :heading 76} :ease-in-out-sine)]}
        :actors {:haru-old {:at [-7.15 0 0.2] :yaw 90 :pose (merge (sit-still seat-b) {:chest [18 0 0] :head [10 0 0]})}}
        :props {:f-haru-old (face-on :haru-old "old" "listen")}})
 
     (shot :son
       {:title "His son"
-       :duration 7.4
+       :duration 14.6
        :atmosphere atm-dusk
        :caption "He taught his son, without words, to listen for what could not be said. \\"Yes, I think you are right about that,\\" he would say, \\"and I do not think you will be able to explain it.\\""
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru-old :son] :heading 80 :elevation 3 :lens 32 :place [0.5 0.47]})
-                        (kf 7.4 {:size :medium-close :heading 72} :ease-in-out-sine)]}
+                        (kf 14.6 {:size :medium-close :heading 72} :ease-in-out-sine)]}
        :actors {:haru-old {:at [-7.15 0 -0.5] :yaw 90
                            :pose (pose-keys [0.0 (sit-still seat-a)]
                                             [2.0 (sit-still seat-a)]
@@ -748,11 +752,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :broke
       {:title "The box breaks"
-       :duration 8.0
+       :duration 14.0
        :atmosphere (merge atm-dawn {:key-dir [-0.9 0.45 0.2]})
        :caption "In the last year of his life the box broke, and its voice stopped. Haru walked to the square the next morning and stood beside it, until the shadow of the plum trees moved across his feet."
        :camera {:frame [(kf 0.0 {:size :wide :of [:haru-old :box] :heading 55 :elevation 6 :lens 34 :place [0.5 0.40]})
-                        (kf 8.0 {:size :medium :heading 45 :elevation 8} :ease-in-out-sine)]}
+                        (kf 14.0 {:size :medium :heading 45 :elevation 8} :ease-in-out-sine)]}
        :actors {:haru-old {:travel :old-in :run true :stride 1.1 :bob-amp 0.03 :waddle-amp 1.2
                            :yaw 40
                            :pose (pose-keys [0.0 stand-pose] [(on :there -0.4) stand-pose]
@@ -762,11 +766,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :hand
       {:title "I will keep listening"
-       :duration 6.2
+       :duration 11.3
        :atmosphere (merge atm-dawn {:key-dir [-0.5 0.5 0.7]})
        :caption "\\"You stopped showing me a long time ago, and I kept listening, and now you have stopped speaking too, and I will keep listening.\\""
        :camera {:frame [(kf 0.0 {:size :medium-close :of [:haru-old :box] :heading -66 :elevation 4 :lens 30 :place [0.5 0.40]})
-                        (kf 6.2 {:size :close :heading -58} :ease-in-out-sine)]}
+                        (kf 11.3 {:size :close :heading -58} :ease-in-out-sine)]}
        :actors {:haru-old {:at [1.1 0 0.9] :yaw -130
                            :pose (merge stand-pose {:chest [12 0 0] :arm-right [-62 0 -6] :elbow-right [-24 0 0]})}}
        :props {:box {:at stone-top :params {:dead 1.0 :broken 1.0}}
@@ -774,11 +778,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :veranda-end
       {:title "That old thing"
-       :duration 7.0
+       :duration 12.9
        :atmosphere atm-dusk
        :caption "He told Shizu that the box had stopped. She said, \\"Oh, that old thing,\\" and took his hand. They sat on the veranda. The plum trees moved in the wind."
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru-old :shizu-old] :heading 80 :elevation 3 :lens 32 :place [0.5 0.47]})
-                        (kf 7.0 {:size :medium-close :heading 72} :ease-in-out-sine)]}
+                        (kf 12.9 {:size :medium-close :heading 72} :ease-in-out-sine)]}
        :actors {:haru-old {:at [-7.15 0 -0.5] :yaw 90 :pose (sit-still seat-a)}
                 :shizu-old {:at [-7.15 0 0.7] :yaw 90
                             :pose (pose-keys [0.0 (sit-still seat-b)]
@@ -789,11 +793,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :weather
       {:title "Weather of the world"
-       :duration 9.0
+       :duration 13.8
        :atmosphere atm-night
        :caption "Somewhere, not in the square, because the box was silent now, but somewhere in the weather of the world, something was speaking that no one could hear. He listened to it for a while."
        :camera {:frame [(kf 0.0 {:size :medium-close :of :haru-old :heading 82 :elevation 2 :lens 28})
-                        (kf 9.0 {:size :extreme-wide :of {:at [-3 2.0 0] :size [20 8 20]} :heading 86 :elevation 12 :lens 38} :ease-in-out-sine)]}
+                        (kf 13.8 {:size :extreme-wide :of {:at [-3 2.0 0] :size [20 8 20]} :heading 86 :elevation 12 :lens 38} :ease-in-out-sine)]}
        :actors {:haru-old {:at [-7.15 0 -0.5] :yaw 90 :pose (merge (sit-still seat-a) {:chest [10 0 0]})}
                 :shizu-old {:at [-7.15 0 0.7] :yaw 90 :pose (sit-still seat-b)}}
        :props {:box {:at stone-top :params {:dead 1.0 :broken 1.0}}
@@ -802,11 +806,11 @@ export const LISTENER_SCENE_SCL = `
 
     (shot :tea
       {:title "Tea"
-       :duration 5.6
+       :duration 5.7
        :atmosphere atm-night
        :caption "Then he opened his eyes and asked Shizu if she would like some tea."
        :camera {:frame [(kf 0.0 {:size :medium :of [:haru-old :shizu-old] :heading 84 :elevation 2 :lens 32 :place [0.5 0.47]})
-                        (kf 5.6 {:size :medium-close :heading 78} :ease-in-out-sine)]}
+                        (kf 5.7 {:size :medium-close :heading 78} :ease-in-out-sine)]}
        :actors {:haru-old {:at [-7.15 0 -0.5] :yaw 90 :pose (sit-still seat-a)}
                 :shizu-old {:at [-7.15 0 0.7] :yaw 90
                             :pose (pose-keys [0.0 (sit-still seat-b)] [2.4 (sit-still seat-b)] [3.0 (merge (sit-still seat-b) {:look (of :haru-old :face)})])}}

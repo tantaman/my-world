@@ -53,7 +53,7 @@ export const LISTENER_SCENE_PRESET: ScenePreset = {
   id: 'scene/the-listener',
   name: 'The Listener',
   label: 'The Listener (linocut)',
-  duration: 214.2,
+  duration: 347.8,
   swatch: '#1e1a24',
   worldId: 'world/listener-village',
   castSource: LISTENER_CAST_SCL,

@@ -59,3 +59,15 @@ test('The Listener tells its story in type, and every frame of it evaluates', ()
     assert.ok(Number.isFinite(x + y + z), `camera at ${t}`);
   }
 });
+
+test('The Listener has a soundtrack, and every shot is as long as the line read in it', async () => {
+  const { existsSync, readFileSync } = await import('node:fs');
+  const { scene } = load();
+  assert.equal(scene.audioTrack, './audio/listener-soundtrack.m4a');
+  assert.ok(existsSync(new URL('../public/audio/listener-soundtrack.m4a', import.meta.url)), 'the soundtrack is built');
+  const lines = JSON.parse(readFileSync(new URL('../audio-src/listener/lines.json', import.meta.url), 'utf8'));
+  for (const shot of scene.shots) {
+    const line = lines[shot.id];
+    if (line) assert.ok(shot.to - shot.from >= 0.5 + line.seconds - 1e-6, `:${shot.id} is ${(shot.to - shot.from).toFixed(1)}s, its line ${line.seconds}s`);
+  }
+});

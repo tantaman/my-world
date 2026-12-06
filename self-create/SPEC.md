@@ -564,7 +564,7 @@ Entity tick handlers cannot call these directly (they must emit Intents). Top-le
 
 ### 4.7 Scene DSL — Staging by Name & Drawn Props
 
-A `defscene` is a film: cast, props, balloons, sound cues and shots. `src/scenes/index.ts` lists them; `?scene=tick`, `?scene=towards` and `?scene=listener` play them. *The Listener* (`listener-cast.ts`, `listener-world.ts`, `listener-scene.ts`) is a whole film, three and a half minutes, drawn throughout in the linocut. Every film starts with `film` (`src/film/prelude.ts`: lighting moods, journeys, balloons, prop words) and may take props off `shelf` (`src/film/prop-shelf.ts`).
+A `defscene` is a film: cast, props, balloons, sound cues and shots. `src/scenes/index.ts` lists them; `?scene=tick`, `?scene=towards` and `?scene=listener` play them. *The Listener* (`listener-cast.ts`, `listener-world.ts`, `listener-scene.ts`) is a whole film, nearly six minutes, drawn throughout in the linocut and narrated. Its sound is made with ElevenLabs and kept in `audio-src/listener/`: `tools/voice-listener.mjs` (a designed narrator reads each caption), `tools/sound-listener.mjs` (a score composed to the film's parts, and its sounds), `tools/retime-listener.mjs` (each shot as long as its line), then `tools/build-listener-audio.mjs` mixes `public/audio/listener-soundtrack.m4a` with no key. The key is `ELEVEN_LABS` (or `ELVEN_LABS`) in `.env`. Every film starts with `film` (`src/film/prelude.ts`: lighting moods, journeys, balloons, prop words) and may take props off `shelf` (`src/film/prop-shelf.ts`).
 
 #### Marks, Beats and Journeys
 
