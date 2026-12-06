@@ -348,7 +348,7 @@ export class CutsceneOverlay {
     const ly = (298 - (1 - et) * 24) * s;
     const u = logoSize / 32;
 
-    if (et > 0.004) {
+    if (ec.logo && et > 0.004) {
       ctx.save();
       ctx.globalAlpha = et;
       ctx.save();
@@ -372,7 +372,7 @@ export class CutsceneOverlay {
     const dotCx = lx + 23.0 * u;
     const dotCy = ly + 22.3 * u;
     const uDot = (local - 0.65) / 0.36;
-    if (uDot > 0) {
+    if (ec.logo && uDot > 0) {
       this.drawPingRing(ctx, dotCx, dotCy, (local - 0.68) / 1.15, 18 * s, 150 * s, 5.0 * s, ec.accentColor, 0.72, true);
       const sc = easeOutBackCustom(clamp01(uDot), 2.1);
       ctx.save();
@@ -412,7 +412,7 @@ export class CutsceneOverlay {
 
     // 5. Monospace URL pill badge (`• rindle.sh`)
     const eb = applyEasing(clamp01((local - 1.72) / 0.42), 'ease-out-cubic');
-    if (eb > 0.004) {
+    if (ec.badge && eb > 0.004) {
       ctx.save();
       ctx.globalAlpha = eb;
       const fs = Math.round(26 * s);

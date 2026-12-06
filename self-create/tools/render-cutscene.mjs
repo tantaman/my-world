@@ -47,7 +47,7 @@ function parseArgs(argv) {
     at: null,
     sheetPath: null,
     mp4Path: null,
-    audioPath: join(SELF_DIR, 'public', 'audio', 'tick-soundtrack.m4a'),
+    audioPath: undefined, // the film's own mix in public/audio, if it has one; null for silence
     captions: true,
     crf: 17,
     startSec: null,
@@ -72,6 +72,7 @@ function parseArgs(argv) {
     else if (a === '--end') opts.endSec = Number(argv[++i]);
     else if (a === '--webgpu') opts.useWebGL = false;
   }
+  if (opts.audioPath === undefined) opts.audioPath = join(SELF_DIR, 'public', 'audio', `${opts.scene}-soundtrack.m4a`);
   return opts;
 }
 

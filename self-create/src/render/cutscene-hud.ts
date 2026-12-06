@@ -23,7 +23,8 @@ const PANEL_W = 560;
 const HEAD_H = 92;
 const ROW_H = 62;
 const MAX_ROWS = 7; // notes beyond this pile up behind the panel
-const LIVE_HEAD_H = 128;
+const LIVE_HEAD_H = 76; // before any small print
+const LIVE_LINE_H = 26;
 const LIVE_SCALE = 1.16; // the payoff is read from across the room
 const FLASH_TIME = 1.0; // s a changed live row stays lit
 
@@ -93,7 +94,7 @@ function drawClock(ctx: CanvasRenderingContext2D, s: number, hud: EvaluatedHud):
   const live = hud.mode === 'live';
   ctx.font = `600 ${Math.round(26 * s)}px ${MONO}`;
   ctx.fillStyle = live ? GREEN : hud.stress > 0.45 ? RED : INK_DIM;
-  ctx.fillText(live ? 'polls today: 0' : `polls today: ${hud.polls.toLocaleString('en-US')}`, x + 26 * s, y + 94 * s);
+  ctx.fillText(`${hud.countLabel}: ${live ? 0 : hud.polls.toLocaleString('en-US')}`, x + 26 * s, y + 94 * s);
 }
 
 function stamp(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, text: string, color: string, age: number): void {
@@ -184,7 +185,7 @@ function drawNotes(ctx: CanvasRenderingContext2D, w: number, s: number, hud: Eva
   ctx.textBaseline = 'middle';
   ctx.fillStyle = INK;
   ctx.font = `800 ${Math.round(31 * s)}px ${SANS}`;
-  ctx.fillText("TICK'S NOTES", x + 28 * s, y + 34 * s);
+  ctx.fillText(hud.title, x + 28 * s, y + 34 * s);
   ctx.font = `600 ${Math.round(22 * s)}px ${MONO}`;
   ctx.fillStyle = INK_DIM;
   ctx.fillText(`${hud.notes} saved`, x + 28 * s, y + 68 * s);
@@ -224,7 +225,8 @@ function drawLive(ctx: CanvasRenderingContext2D, w: number, frameScale: number, 
   const pw = PANEL_W * s;
   const x = w - pw - MARGIN * frameScale;
   const y = MARGIN * frameScale;
-  const ph = (LIVE_HEAD_H + Math.max(1, hud.rows.length) * ROW_H + 14) * s;
+  const headH = LIVE_HEAD_H + hud.liveLines.length * LIVE_LINE_H;
+  const ph = (headH + Math.max(1, hud.rows.length) * ROW_H + 14) * s;
   ctx.save();
   ctx.globalAlpha *= clamp01(hud.modeFor / 0.3);
   card(ctx, x, y, pw, ph, s, PAPER);
@@ -236,20 +238,19 @@ function drawLive(ctx: CanvasRenderingContext2D, w: number, frameScale: number, 
   ctx.fill();
   ctx.fillStyle = INK;
   ctx.font = `800 ${Math.round(31 * s)}px ${SANS}`;
-  ctx.fillText('LIVE QUERY', x + 56 * s, y + 37 * s);
+  ctx.fillText(hud.liveTitle, x + 56 * s, y + 37 * s);
   ctx.font = `500 ${Math.round(19 * s)}px ${MONO}`;
   ctx.fillStyle = INK_DIM;
-  ctx.fillText('SELECT … FROM orders JOIN stock', x + 28 * s, y + 76 * s);
-  ctx.fillText('JOIN billing … ORDER BY total DESC', x + 28 * s, y + 102 * s);
+  hud.liveLines.forEach((line, i) => ctx.fillText(line, x + 28 * s, y + (LIVE_HEAD_H + i * LIVE_LINE_H) * s));
   ctx.fillStyle = LINE;
-  ctx.fillRect(x + 20 * s, y + (LIVE_HEAD_H - 6) * s, pw - 40 * s, 2 * s);
+  ctx.fillRect(x + 20 * s, y + (headH - 6) * s, pw - 40 * s, 2 * s);
 
   // Rows on the move are drawn last, so they pass over the ones making room.
   const rows = [...hud.rows].sort((a, b) => Math.abs(a.slot - a.rank) - Math.abs(b.slot - b.rank));
   for (const row of rows) {
     const lit = row.changedFor === null ? 0 : 1 - clamp01(row.changedFor / FLASH_TIME);
     const h = ROW_H * s;
-    const ry = y + (LIVE_HEAD_H + row.slot * ROW_H) * s;
+    const ry = y + (headH + row.slot * ROW_H) * s;
     ctx.save();
     ctx.globalAlpha *= clamp01(row.enter * 2);
     box(ctx, x + 10 * s, ry + 4 * s, pw - 20 * s, h - 8 * s, 10 * s);

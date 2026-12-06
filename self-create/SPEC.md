@@ -561,6 +561,45 @@ Entity tick handlers cannot call these directly (they must emit Intents). Top-le
 (world/hot-reload :being/cinder-sovereign) ; updates live instances from redefined blueprint
 ```
 
+### 4.7 Scene DSL — Staging by Name & Drawn Props
+
+A `defscene` is a film: cast, props, balloons, sound cues and shots. `src/scenes/index.ts` lists them; `?scene=tick` and `?scene=towards` play them. Every film starts with `film` (`src/film/prelude.ts`: lighting moods, journeys, balloons, prop words) and may take props off `shelf` (`src/film/prop-shelf.ts`).
+
+#### Marks, Beats and Journeys
+
+Name places and moments, and let the compiler work out the seconds.
+
+```clojure
+(defscene :scene/walk
+  {:marks    {:bed [0 0 0] :door [6 0 0] :step (mark :door [0 1 0])}
+   :journeys {:out {:from :bed :start 1.0
+                    :legs [(go :door 3.0 {:beat :at-door}) (hold 0.5) (go :step 2.0 {:beat :up})]}}
+   :cues     [{:at (on :at-door) :sound :sound/knock}]
+   :bubbles  [(merge (say (on :at-door 0.4) nil :him 0.5 0.5 "Made it.") {:id :phew})]
+   :shots    [(shot :walking {:until (on :at-door) :actors {:him {:travel :out}}})
+              (shot :arrived {:until (done :phew 0.2) :actors {:him {:travel :out}}})]})
+```
+
+* Beats are shot ids, `:beats` entries (scene or shot), journey legs with `:beat`, and balloons with `:id`.
+* `(on :beat secs?)` and `(done :beat secs?)` mean the same moment wherever written. A bare number is on the clock of where it is written.
+* A shot starts at `:from`, or where the one before it ends; it ends at `:to`, `:until`, or after `:duration` (3 s).
+* A balloon with no `:to` stays up as long as it takes to read.
+* A keyword names a mark where a place is expected. Unknown names, circles, and keyframes that fall out of written order are errors.
+
+#### Drawn Props
+
+A prop with `:draw` is a pure function of its params (plus `:time`, `:local`, `:opacity`) that returns solids, SDF forms, groups and canvas faces, afresh each frame. It has no capabilities and the same random numbers each time. Unknown keys are errors.
+
+```clojure
+(defn clock [p]
+  (pgroup {}
+    (pbox [0.46 0.24 0.18] {:color (rgb "#b8483f")})
+    (face [0.40 0.18] [400 180] {:at [0 0 0.093]}
+      (d-text (get p :face "8:47") 200 96 {:fill "#9dffc4" :size 118}))))
+```
+
+---
+
 ---
 
 ## 5. End-to-End Example: "The Cinder Sovereign"

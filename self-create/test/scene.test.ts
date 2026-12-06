@@ -6,11 +6,15 @@ import { formatDiagnostic } from '../src/lang/index.ts';
 import { GameWorld, collectAudioCuesInRange, evaluateCutscene, footfalls, heartbeatTimes, meshSdfParts } from '../src/sim/index.ts';
 import type { CompiledRigPart } from '../src/ir/index.ts';
 import { ROSTER, SHARED_AUDIO_SCL } from '../src/roster.ts';
-import { TICK_SCENE_PRESET, findScenePreset } from '../src/scenes/index.ts';
+import { TICK_SCENE_PRESET, findScenePreset, loadScenePreset } from '../src/scenes/index.ts';
+import { FILM_PRELUDE_SCL } from '../src/film/prelude.ts';
+import { PROP_SHELF_SCL } from '../src/film/prop-shelf.ts';
 import { tokenizeScl } from '../src/ui/scl-highlight.ts';
 
 test('Tick cast, world set, and 76s defscene tokenize without drift, compile, and mesh cleanly', () => {
   for (const [label, src] of [
+    ['prelude', FILM_PRELUDE_SCL],
+    ['shelf', PROP_SHELF_SCL],
     ['cast', TICK_SCENE_PRESET.castSource],
     ['world', TICK_SCENE_PRESET.worldSource],
     ['scene', TICK_SCENE_PRESET.sceneSource],
@@ -28,14 +32,8 @@ test('Tick cast, world set, and 76s defscene tokenize without drift, compile, an
     assert.equal(r.ok, true, r.ok ? '' : formatDiagnostic(r.error));
   }
 
-  const cRes = world.evalScript(TICK_SCENE_PRESET.castSource, 'tick-cast.scl');
-  assert.equal(cRes.ok, true, cRes.ok ? '' : formatDiagnostic(cRes.error));
-
-  const wRes = world.evalScript(TICK_SCENE_PRESET.worldSource, 'tick-world.scl');
-  assert.equal(wRes.ok, true, wRes.ok ? '' : formatDiagnostic(wRes.error));
-
-  const sRes = world.evalScript(TICK_SCENE_PRESET.sceneSource, 'tick-scene.scl');
-  assert.equal(sRes.ok, true, sRes.ok ? '' : formatDiagnostic(sRes.error));
+  const loaded = loadScenePreset(world, TICK_SCENE_PRESET);
+  assert.equal(loaded.ok, true, loaded.ok ? '' : `${loaded.part}: ${formatDiagnostic(loaded.result.error)}`);
 
   const scene = world.blueprints.scenes.get('scene/tick-rindle');
   assert.ok(scene, 'expected :scene/tick-rindle to register');
@@ -81,9 +79,7 @@ test('Tick cast, world set, and 76s defscene tokenize without drift, compile, an
 
 test('evaluateCutscene is strictly deterministic across random seeks and verifies crossfades, pings, and end card', () => {
   const world = new GameWorld({ seed: 7 });
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.worldSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  assert.equal(loadScenePreset(world, TICK_SCENE_PRESET).ok, true);
   const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
 
   const sampleTimes = [0, 0.2, 2.0, 5.0, 9.9, 12.25, 15.1, 20.0, 22.0, 24.0, 26.5, 31.0, 36.0, 43.6, 49.5, 51.0, 53.5, 60.0, 62.4, 68.0, 75.9];
@@ -146,9 +142,7 @@ test('evaluateCutscene is strictly deterministic across random seeks and verifie
 
 test("Tick's day: the notes pile up and go bad, and the live query answers it", () => {
   const world = new GameWorld({ seed: 3 });
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.worldSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  assert.equal(loadScenePreset(world, TICK_SCENE_PRESET).ok, true);
   const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
   const hudAt = (t: number) => evaluateCutscene(scene, t).hud!;
 
@@ -200,9 +194,7 @@ test("Tick's day: the notes pile up and go bad, and the live query answers it", 
 
 test('the film is told in balloons, each up long enough to read, none left to a narrator', () => {
   const world = new GameWorld({ seed: 4 });
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.castSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.worldSource).ok, true);
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  assert.equal(loadScenePreset(world, TICK_SCENE_PRESET).ok, true);
   const scene = world.blueprints.scenes.get('scene/tick-rindle')!;
 
   assert.equal(scene.captions.length, 0);
@@ -274,7 +266,7 @@ test('a running actor faces where it goes, a follow camera keeps with it, and a 
 
 test('defscene validates unknown actors/props/easings transactionally and exposes world/play-scene builtins', () => {
   const world = new GameWorld({ seed: 11 });
-  assert.equal(world.evalScript(TICK_SCENE_PRESET.sceneSource).ok, true);
+  assert.equal(loadScenePreset(world, TICK_SCENE_PRESET).ok, true);
   const orig = world.blueprints.scenes.get('scene/tick-rindle')!;
 
   // Unknown cast member inside a shot must roll back

@@ -30,6 +30,10 @@ export interface EvaluatedLedgerRow {
 }
 
 export interface EvaluatedHud {
+  readonly title: string;
+  readonly countLabel: string;
+  readonly liveTitle: string;
+  readonly liveLines: readonly string[];
   readonly opacity: number;
   readonly clockMin: number;
   readonly polls: number;
@@ -187,6 +191,10 @@ export function evaluateHud(
 
   return {
     opacity,
+    title: hud.title,
+    countLabel: hud.countLabel,
+    liveTitle: hud.liveTitle,
+    liveLines: hud.liveLines,
     clockMin: sampleNumTrack(hud.clock, time),
     polls: Math.floor(sampleNumTrack(hud.polls, time)),
     stress,

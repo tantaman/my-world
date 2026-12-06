@@ -1,6 +1,13 @@
+import type { EvalResult } from '../lang/index.ts';
+import type { GameWorld } from '../sim/index.ts';
+import { FILM_PRELUDE_SCL } from '../film/prelude.ts';
+import { PROP_SHELF_SCL } from '../film/prop-shelf.ts';
 import { TICK_CAST_SCL } from './tick-cast.ts';
 import { TICK_MARKET_WORLD_SCL } from './tick-market-world.ts';
 import { TICK_SCENE_SCL } from './tick-scene.ts';
+import { TOWARDS_CAST_SCL } from './towards-cast.ts';
+import { TOWARDS_WORLD_SCL } from './towards-world.ts';
+import { TOWARDS_SCENE_SCL } from './towards-scene.ts';
 
 export interface ScenePreset {
   readonly id: string;
@@ -26,7 +33,43 @@ export const TICK_SCENE_PRESET: ScenePreset = {
   sceneSource: TICK_SCENE_SCL,
 };
 
-export const SCENE_PRESETS: readonly ScenePreset[] = [TICK_SCENE_PRESET];
+export const TOWARDS_SCENE_PRESET: ScenePreset = {
+  id: 'scene/towards-what',
+  name: 'Towards What?',
+  label: 'Towards What? (50s)',
+  duration: 49.7,
+  swatch: '#5f7891',
+  worldId: 'world/towards-campus',
+  castSource: TOWARDS_CAST_SCL,
+  worldSource: TOWARDS_WORLD_SCL,
+  sceneSource: TOWARDS_SCENE_SCL,
+};
+
+/**
+ * Evaluates everything a film is made of, in order: what every film starts
+ * with, its cast, its set, then the scene (or an edited copy of it). Stops at
+ * the first that fails, and says which.
+ */
+export function loadScenePreset(
+  world: GameWorld,
+  preset: ScenePreset,
+  sceneSource: string = preset.sceneSource,
+): { ok: true } | { ok: false; part: string; result: Extract<EvalResult, { ok: false }> } {
+  const parts: [string, string][] = [
+    ['film-prelude.scl', FILM_PRELUDE_SCL],
+    ['prop-shelf.scl', PROP_SHELF_SCL],
+    [`${preset.id}-cast.scl`, preset.castSource],
+    [`${preset.worldId}.scl`, preset.worldSource],
+    [`${preset.id}.scl`, sceneSource],
+  ];
+  for (const [part, source] of parts) {
+    const result = world.evalScript(source, part);
+    if (!result.ok) return { ok: false, part, result };
+  }
+  return { ok: true };
+}
+
+export const SCENE_PRESETS: readonly ScenePreset[] = [TICK_SCENE_PRESET, TOWARDS_SCENE_PRESET];
 
 export const DEFAULT_SCENE_PRESET: ScenePreset = TICK_SCENE_PRESET;
 
@@ -37,6 +80,7 @@ export function findScenePreset(query: string | null | undefined): ScenePreset |
   if (q === '1' || q === 'true' || q === 'tick' || q === 'tick-video' || q === 'rindle') {
     return TICK_SCENE_PRESET;
   }
+  if (q === 'towards') return TOWARDS_SCENE_PRESET;
   return SCENE_PRESETS.find((s) => s.id === q || s.id === `scene/${q}`);
 }
 

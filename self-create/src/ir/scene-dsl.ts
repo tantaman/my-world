@@ -8,6 +8,11 @@ import {
   makeFloat,
   makeKey,
   makeMap,
+  mapAssoc,
+  makeBool,
+  makeInt,
+  makeStr,
+  makeVec,
   mapGet,
   mapHas,
   prStr,
@@ -15,6 +20,9 @@ import {
 } from '../lang/index.ts';
 import type { EvalContext, MapVal, SclRuntime, Span, Val } from '../lang/index.ts';
 import { compileFormParts } from './sdf-compiler.ts';
+import { stageScene } from './scene-staging.ts';
+import { readPropNodes } from './prop-nodes.ts';
+import type { PropNode, PropParamValue } from './prop-nodes.ts';
 import type { CompiledSdf, SdfLimits } from './sdf-compiler.ts';
 
 export type Vec2Tuple = readonly [number, number];
@@ -72,9 +80,16 @@ export interface CompiledCastMember {
   readonly resolution: number;
 }
 
+/** A drawn prop's `:draw`, ready to ask what it's made of with these params. Pure. */
+export type PropDraw = (params: Readonly<Record<string, PropParamValue>>) => readonly PropNode[];
+
+/** Turns a `:draw` function written in SCL into one the stage can call. */
+export type PropDrawMaker = (fn: Val, id: string, who: string, span?: Span) => PropDraw;
+
 export interface CompiledPropDef {
   readonly id: string;
   readonly kind: string;
+  readonly draw: PropDraw | null;
   readonly sdfParts: readonly CompiledSdf[];
   readonly resolution: number;
   readonly params: ReadonlyMap<string, DynamicParamValue>;
@@ -194,6 +209,7 @@ export type CompiledShotFx =
     };
 
 export interface CompiledEndCard {
+  readonly logo: boolean; // the Rindle mark rising over the words
   readonly headline: string;
   readonly subtitle: string;
   readonly badge: string;
@@ -250,7 +266,7 @@ export interface CompiledBubble {
   readonly at: Vec2Tuple; // centre of the balloon, as fractions of the frame
   readonly aim: Vec3Tuple; // from the speaker's feet (or a prop's origin) to where the tail points
   readonly size: number; // 1 = the usual lettering
-  readonly accent: boolean; // outlined in Rindle's orange
+  readonly accent: Vec3Tuple | null; // a colour of its own for the outline
 }
 
 export type LedgerOp =
@@ -269,6 +285,10 @@ export type LedgerOp =
 
 /** The day's running tally, drawn over the shots that ask for it. All tracks are in scene seconds. */
 export interface CompiledHud {
+  readonly title: string; // over the list of notes
+  readonly countLabel: string; // what the clock card counts
+  readonly liveTitle: string; // over the rows once they're live
+  readonly liveLines: readonly string[]; // small print under it
   readonly clock: Track<number>; // minutes after midnight
   readonly polls: Track<number>;
   readonly stress: Track<number>; // 0 calm .. 1 overwhelmed
@@ -294,6 +314,8 @@ export interface CompiledScene {
   readonly captions: readonly CompiledSceneCaption[];
   readonly bubbles: readonly CompiledBubble[];
   readonly hud: CompiledHud | null;
+  /** Every named moment, in scene seconds: shots, beats, journey arrivals and named balloons. */
+  readonly beats: ReadonlyMap<string, number>;
 }
 
 export interface SceneDslHooks {
@@ -723,7 +745,7 @@ function compileBubbles(
       at: atVal.tag === 'nil' ? [0.4, 0.16] : asVec2(atVal, `${bWho} :at`, span),
       aim: optVec3(m, 'aim', [0, aimHeight, 0], bWho, span),
       size: Math.max(0.3, Math.min(3, optNum(m, 'size', 1, bWho, span))),
-      accent: optBool(m, 'accent', false),
+      accent: mapGet(m, makeKey('accent'), NIL).tag === 'nil' ? null : optVec3(m, 'accent', [0, 0, 0], bWho, span),
     };
   });
   return out.sort((a, b) => a.from - b.from);
@@ -760,7 +782,12 @@ function compileHud(raw: Val, who: string, span?: Span): CompiledHud | null {
   const ledger = lv.tag === 'vec' || lv.tag === 'list' ? lv.items.map((v, i) => compileLedgerOp(v, `${who} :ledger[${i}]`, span)) : [];
   // A stable sort, so ops at the same instant keep the order they were written in.
   ledger.sort((a, b) => a.at - b.at);
+  const lines = mapGet(raw, makeKey('live-lines'), NIL);
   return {
+    title: optStr(raw, 'title', 'NOTES'),
+    countLabel: optStr(raw, 'count-label', 'count'),
+    liveTitle: optStr(raw, 'live-title', 'LIVE'),
+    liveLines: lines.tag === 'vec' || lines.tag === 'list' ? lines.items.map((v, i) => asKeyOrStr(v, `${who} :live-lines[${i}]`, span)) : [],
     clock: optNumTrack(raw, 'clock', 540, who, span),
     polls: optNumTrack(raw, 'polls', 0, who, span),
     stress: optNumTrack(raw, 'stress', 0, who, span),
@@ -773,9 +800,10 @@ export function compileScene(
   specVal: Val,
   sdfLimits?: Partial<SdfLimits>,
   span?: Span,
+  drawMaker?: PropDrawMaker,
 ): CompiledScene {
   const who = `defscene :${id}`;
-  const m = asMapVal(specVal, who, span);
+  const { spec: m, beats } = stageScene(id, asMapVal(specVal, who, span), span);
   const name = optStr(m, 'name', id);
   const worldVal = mapGet(m, makeKey('world'), NIL);
   const worldId = worldVal.tag === 'key' || worldVal.tag === 'str' ? asKeyOrStr(worldVal, `${who} :world`, span) : null;
@@ -813,12 +841,23 @@ export function compileScene(
       const pid = asKeyOrStr(pk, `${who} :props key`, span);
       const pWho = `${who} :props :${pid}`;
       const pm = asMapVal(pv, pWho, span);
-      const kind = asKeyOrStr(mapGet(pm, makeKey('kind'), NIL), `${pWho} :kind`, span);
+      const drawVal = mapGet(pm, makeKey('draw'), NIL);
+      const kindVal = mapGet(pm, makeKey('kind'), NIL);
+      const kind = kindVal.tag === 'nil' && drawVal.tag !== 'nil' ? 'drawn' : asKeyOrStr(kindVal, `${pWho} :kind`, span);
+      if ((kind === 'drawn') !== (drawVal.tag === 'fn') || (drawVal.tag !== 'nil' && drawVal.tag !== 'fn')) {
+        throw new SclError({
+          code: 'err/type',
+          phase: 'validate',
+          message: `${pWho}: a drawn prop is a :draw function, with :kind :drawn or none`,
+          span,
+        });
+      }
+      const draw = drawVal.tag === 'fn' ? (drawMaker?.(drawVal, pid, `${pWho} :draw`, span) ?? null) : null;
       const formVal = mapGet(pm, makeKey('form'), NIL);
       const sdfParts = formVal.tag === 'nil' ? [] : compileFormParts(formVal, sdfLimits);
       const resolution = Math.max(12, Math.min(48, Math.round(optNum(pm, 'res', 26, pWho, span))));
       const params = parseDynamicParams(mapGet(pm, makeKey('params'), NIL), `${pWho} :params`, span);
-      props.set(pid, { id: pid, kind, sdfParts, resolution, params });
+      props.set(pid, { id: pid, kind, draw, sdfParts, resolution, params });
     }
   }
 
@@ -1032,9 +1071,10 @@ export function compileScene(
     const ecVal = mapGet(sm, makeKey('end-card'), NIL);
     if (ecVal.tag === 'map') {
       endCard = {
-        headline: optStr(ecVal, 'headline', 'Stop polling. Stop stitching.'),
-        subtitle: optStr(ecVal, 'subtitle', 'Live SQL. Wakes your agent when its result changes.'),
-        badge: optStr(ecVal, 'badge', 'rindle.sh'),
+        logo: optBool(ecVal, 'logo', false),
+        headline: optStr(ecVal, 'headline', ''),
+        subtitle: optStr(ecVal, 'subtitle', ''),
+        badge: optStr(ecVal, 'badge', ''),
         paperColor: optVec3(ecVal, 'paper', [242 / 255, 238 / 255, 231 / 255], `${sWho} :end-card`, span),
         panelColor: optVec3(ecVal, 'panel', [252 / 255, 250 / 255, 245 / 255], `${sWho} :end-card`, span),
         inkColor: optVec3(ecVal, 'ink', [23 / 255, 20 / 255, 17 / 255], `${sWho} :end-card`, span),
@@ -1062,6 +1102,19 @@ export function compileScene(
   }
 
   shots.sort((a, b) => a.from - b.from);
+  // Every drawn prop is drawn once as each shot opens, so a mistake in one fails here and not on screen.
+  for (const shot of shots) {
+    for (const track of shot.props) {
+      const def = props.get(track.id)!;
+      if (!def.draw) continue;
+      const opening: Record<string, PropParamValue> = { time: shot.from, local: 0, opacity: 1 };
+      for (const [name, dv] of [...def.params, ...track.params]) {
+        if (dv.ptype === 'bool') opening[name] = dv.value;
+        else opening[name] = dv.track.kind === 'const' ? dv.track.value : (dv.track.keys[0]?.value ?? 0);
+      }
+      def.draw(opening);
+    }
+  }
   const duration = Math.max(0.1, optNum(m, 'duration', maxTo, who, span));
 
   return {
@@ -1083,7 +1136,54 @@ export function compileScene(
     captions: compileSceneCaptions(mapGet(m, makeKey('captions'), NIL), `${who} :captions`, span),
     bubbles: compileBubbles(mapGet(m, makeKey('bubbles'), NIL), `${who} :bubbles`, cast, props, span),
     hud: compileHud(mapGet(m, makeKey('hud'), NIL), `${who} :hud`, span),
+    beats,
   };
+}
+
+// What one drawn prop may spend on one frame.
+const PROP_DRAW_BUDGET = { fuelLimit: 200_000, allocLimit: 200_000, maxDepth: 64 };
+
+function paramVal(v: PropParamValue): Val {
+  if (typeof v === 'number') return Number.isInteger(v) ? makeInt(v) : makeFloat(v);
+  if (typeof v === 'string') return makeStr(v);
+  if (typeof v === 'boolean') return makeBool(v);
+  return makeVec(v.map(makeFloat));
+}
+
+function seedOf(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function propDrawMaker(runtime: SclRuntime, sdfLimits?: Partial<SdfLimits>): PropDrawMaker {
+  return (fn, id, who, span) => {
+    const reader = { who, span, sdfLimits, forms: new WeakMap() };
+    return (params) => {
+      const arg = makeMap(Object.entries(params).map(([k, v]) => [makeKey(k), paramVal(v)]));
+      // No capabilities, and the same random numbers every time: a frame can be drawn again.
+      const res = runtime.invoke(fn, [arg], { budget: PROP_DRAW_BUDGET, capabilities: new Set(), rngSeed: seedOf(id) });
+      if (!res.ok) {
+        throw new SclError({ code: res.error.code, phase: 'validate', message: `${who} failed: ${res.error.message}`, span: res.error.span ?? span });
+      }
+      return readPropNodes(res.value, reader);
+    };
+  };
+}
+
+function beatTime(beat: Val, edge: 'on' | 'done', plus: number): Val {
+  return makeMap([
+    [makeKey('type'), makeKey('on', 'scene')],
+    [makeKey('beat'), beat],
+    [makeKey('edge'), makeKey(edge)],
+    [makeKey('plus'), makeFloat(plus)],
+  ]);
+}
+
+function isBeatTime(v: Val): boolean {
+  if (v.tag !== 'map') return false;
+  const t = mapGet(v, makeKey('type'), NIL);
+  return t.tag === 'key' && fullName(t) === 'scene/on';
 }
 
 /**
@@ -1103,17 +1203,49 @@ export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void
       if (args.length < 2 || args.length > 3) {
         throw new SclError({ code: 'err/arity', message: `kf expected 2..3 args, got ${args.length}`, span });
       }
-      const t = asNum(args[0], 'kf time', span);
+      const t = isBeatTime(args[0]) ? args[0] : makeFloat(asNum(args[0], 'kf time', span));
       const ease = args.length === 3 ? args[2] : makeKey('linear');
       ctx.budget.alloc(8, span);
       return makeMap([
         [makeKey('type'), makeKey('kf', 'scene')],
-        [makeKey('t'), makeFloat(t)],
+        [makeKey('t'), t],
         [makeKey('v'), args[1]],
         [makeKey('ease'), ease],
       ]);
     },
   );
+
+  const onBeat = (edge: 'on' | 'done') => (args: readonly Val[], ctx: EvalContext, span?: Span): Val => {
+    if (args.length < 1 || args.length > 2 || (args[0].tag !== 'key' && args[0].tag !== 'str')) {
+      throw new SclError({ code: 'err/type', message: `${edge} expected (${edge} :beat seconds?)`, span });
+    }
+    ctx.budget.alloc(6, span);
+    return beatTime(args[0], edge, args.length === 2 ? asNum(args[1], `${edge} seconds`, span) : 0);
+  };
+  reg('on', '(on :beat seconds?) — The moment a beat, shot or named balloon starts, plus seconds.', onBeat('on'));
+  reg('done', '(done :name seconds?) — The moment a shot or named balloon is over, plus seconds.', onBeat('done'));
+
+  reg('later', '(later time seconds) — A time, number or beat, put off by some seconds.', (args, ctx, span) => {
+    if (args.length !== 2) throw new SclError({ code: 'err/arity', message: 'later expected (later time seconds)', span });
+    const by = asNum(args[1], 'later seconds', span);
+    if (!isBeatTime(args[0])) return makeFloat(asNum(args[0], 'later time', span) + by);
+    ctx.budget.alloc(6, span);
+    const t = args[0] as MapVal;
+    const plus = asNum(mapGet(t, makeKey('plus'), NIL), 'later', span);
+    return mapAssoc(t, makeKey('plus'), makeFloat(plus + by));
+  });
+
+  reg('mark', '(mark :name [dx dy dz]?) — A named place from the scene\'s :marks, with an offset.', (args, ctx, span) => {
+    if (args.length < 1 || args.length > 2 || args[0].tag !== 'key') {
+      throw new SclError({ code: 'err/type', message: 'mark expected (mark :name [dx dy dz]?)', span });
+    }
+    ctx.budget.alloc(5, span);
+    return makeMap([
+      [makeKey('type'), makeKey('mark', 'scene')],
+      [makeKey('name'), args[0]],
+      [makeKey('off'), args.length === 2 ? args[1] : NIL],
+    ]);
+  });
 
   reg(
     'shot',
@@ -1152,7 +1284,7 @@ export function installSceneDsl(runtime: SclRuntime, hooks: SceneDslHooks): void
         throw new SclError({ code: 'err/type', message: `defscene spec must be a map {...}`, span });
       }
       const id = fullName(args[0]);
-      const compiled = compileScene(id, args[1], hooks.sdfLimits, span);
+      const compiled = compileScene(id, args[1], hooks.sdfLimits, span, propDrawMaker(runtime, hooks.sdfLimits));
       hooks.registerScene(compiled);
       return args[0];
     },

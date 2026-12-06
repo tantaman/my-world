@@ -2,7 +2,6 @@ import {
   AdditiveBlending,
   BackSide,
   BoxGeometry,
-  BufferAttribute,
   BufferGeometry,
   CanvasTexture,
   CatmullRomCurve3,
@@ -39,9 +38,9 @@ import type { CompiledBeing, CompiledPropDef, CompiledRigPart, CompiledScene, Ve
 import { deriveInkColor, deriveShadeColor } from '../ir/index.ts';
 import { meshSdfParts } from '../sim/index.ts';
 import type { EvaluatedActor, EvaluatedAtmosphere, EvaluatedParam, EvaluatedProp, EvaluatedSceneFrame } from '../sim/index.ts';
-import { buildMeshedGeometry, srgbToLinear } from './cel-material.ts';
+import { buildMeshedGeometry } from './cel-material.ts';
 import type { CelMaterialRig } from './cel-material.ts';
-import { computeMiterDirs } from './world-builder.ts';
+import { DrawnProp, makeCelGeo, roundedRectPath } from './prop-draw.ts';
 
 export interface BeingCacheLike {
   readonly blueprint: CompiledBeing;
@@ -62,17 +61,6 @@ function pStr(params: Record<string, EvaluatedParam>, key: string, fallback: str
   return typeof v === 'string' ? v : fallback;
 }
 
-function pBool(params: Record<string, EvaluatedParam>, key: string, fallback: boolean): boolean {
-  const v = params[key];
-  return typeof v === 'boolean' ? v : fallback;
-}
-
-function pVec3(params: Record<string, EvaluatedParam>, key: string, fallback: Vec3Tuple): Vec3Tuple {
-  const v = params[key];
-  if (Array.isArray(v) && v.length === 3) return v as Vec3Tuple;
-  return fallback;
-}
-
 function hexRgb(hex: string): Vec3Tuple {
   const h = hex.replace('#', '');
   const n = parseInt(h, 16);
@@ -84,83 +72,6 @@ function rgbCss(c: Vec3Tuple, a = 1): string {
   const g = Math.max(0, Math.min(255, Math.round(c[1] * 255)));
   const b = Math.max(0, Math.min(255, Math.round(c[2] * 255)));
   return a >= 0.999 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a.toFixed(3)})`;
-}
-
-function roundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const rr = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-/** Colors a BufferGeometry with linear cel vertex attributes + mitered outline directions. */
-function makeCelGeo(
-  src: BufferGeometry,
-  color: Vec3Tuple,
-  opts: {
-    shade?: Vec3Tuple;
-    ink?: Vec3Tuple;
-    emissive?: Vec3Tuple;
-    rim?: number;
-    metallic?: number;
-    outlineScale?: number;
-    isBox?: boolean;
-  } = {},
-): BufferGeometry {
-  const geo = src.clone();
-  const count = geo.getAttribute('position').count;
-  const shade = opts.shade ?? deriveShadeColor(color);
-  const ink = opts.ink ?? deriveInkColor(color);
-  const em = opts.emissive ?? [0, 0, 0];
-  const rim = opts.rim ?? 0.18;
-  const met = opts.metallic ?? 0.0;
-
-  const cols = new Float32Array(count * 3);
-  const shds = new Float32Array(count * 3);
-  const inks = new Float32Array(count * 3);
-  const ems = new Float32Array(count * 3);
-  const props = new Float32Array(count * 2);
-
-  const cr = srgbToLinear(color[0]), cg = srgbToLinear(color[1]), cb = srgbToLinear(color[2]);
-  const sr = srgbToLinear(shade[0]), sg = srgbToLinear(shade[1]), sb = srgbToLinear(shade[2]);
-  const ir = srgbToLinear(ink[0]), ig = srgbToLinear(ink[1]), ib = srgbToLinear(ink[2]);
-  const er = em[0] > 0 ? Math.pow(em[0], 2.2) : 0;
-  const eg = em[1] > 0 ? Math.pow(em[1], 2.2) : 0;
-  const eb = em[2] > 0 ? Math.pow(em[2], 2.2) : 0;
-
-  for (let i = 0; i < count; i++) {
-    const o = i * 3;
-    cols[o] = cr; cols[o + 1] = cg; cols[o + 2] = cb;
-    shds[o] = sr; shds[o + 1] = sg; shds[o + 2] = sb;
-    inks[o] = ir; inks[o + 1] = ig; inks[o + 2] = ib;
-    ems[o] = er; ems[o + 1] = eg; ems[o + 2] = eb;
-    props[i * 2] = rim;
-    props[i * 2 + 1] = met;
-  }
-  geo.setAttribute('color', new BufferAttribute(cols, 3));
-  geo.setAttribute('aShade', new BufferAttribute(shds, 3));
-  geo.setAttribute('aInk', new BufferAttribute(inks, 3));
-  geo.setAttribute('aEmissive', new BufferAttribute(ems, 3));
-  geo.setAttribute('aMatProps', new BufferAttribute(props, 2));
-
-  const dirs = computeMiterDirs(geo, opts.isBox ?? false);
-  const os = opts.outlineScale ?? 1.0;
-  if (os !== 1.0) {
-    for (let i = 0; i < dirs.length; i++) dirs[i] *= os;
-  }
-  geo.setAttribute('aOutlineDir', new BufferAttribute(dirs, 3));
-  return geo;
 }
 
 class HelixCurve extends Curve<Vector3> {
@@ -907,36 +818,6 @@ function makeSplitFlapCanvas(header: string): {
   return { canvas, ctx, tex, draw };
 }
 
-function makeStickerTexture(text: string): CanvasTexture {
-  const w = 512;
-  const h = 180;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
-  roundedRectPath(ctx, 14, 14, w - 28, h - 28, 22);
-  ctx.fillStyle = '#ffe033';
-  ctx.fill();
-  ctx.lineWidth = 12;
-  ctx.strokeStyle = '#ffffff';
-  ctx.stroke();
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = '#4d1a08';
-  ctx.stroke();
-  ctx.fillStyle = '#db2525';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 84px "Avenir Next", ui-rounded, system-ui, sans-serif';
-  const room = w - 76; // longer words are squeezed to sit inside the border
-  ctx.fillText(text, w * 0.5, h * 0.53, room);
-  const tex = new CanvasTexture(c);
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 function makeReceiptCardTexture(
   title: string,
   line1: string,
@@ -1308,54 +1189,6 @@ function makeStarSparkleTexture(): CanvasTexture {
   return tex;
 }
 
-function makeRattleSignTexture(label: string): CanvasTexture {
-  const w = 512;
-  const h = 216;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
-  // Outer periwinkle-slate frame matching Shot 12
-  roundedRectPath(ctx, 20, 26, w - 40, h - 52, 22);
-  ctx.fillStyle = '#8b9ac2';
-  ctx.fill();
-  ctx.lineWidth = 10;
-  ctx.strokeStyle = '#1f2638';
-  ctx.stroke();
-  // Inner warm cream plaque
-  roundedRectPath(ctx, 42, 46, w - 84, h - 92, 14);
-  ctx.fillStyle = '#e7ddc7';
-  ctx.fill();
-  ctx.lineWidth = 6;
-  ctx.strokeStyle = '#2d3448';
-  ctx.stroke();
-  ctx.fillStyle = '#252a36';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 72px "Avenir Next", ui-rounded, system-ui, sans-serif';
-  ctx.fillText(label, w * 0.5, h * 0.52);
-  // Comic vibration curved ticks outside corners
-  ctx.strokeStyle = '#23201c';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(8, 66);
-  ctx.quadraticCurveTo(2, 108, 10, 152);
-  ctx.moveTo(w - 8, 66);
-  ctx.quadraticCurveTo(w - 2, 108, w - 10, 152);
-  ctx.moveTo(140, 11);
-  ctx.lineTo(240, 11);
-  ctx.moveTo(270, h - 11);
-  ctx.lineTo(370, h - 11);
-  ctx.stroke();
-  const tex = new CanvasTexture(c);
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
 // ── Dynamic Cutscene Actor & Prop Visual Handles ────────────────────────
 
 interface StageActorVisual {
@@ -1645,6 +1478,11 @@ export class CutsceneStage {
     };
 
     const kind = def.kind;
+    if (def.draw) {
+      const drawn = new DrawnProp(this.rig, group);
+      return { id, kind, def, group, dotAnchor: null, update: (prop) => drawn.sync(prop.nodes ?? []), dispose: () => drawn.dispose() };
+    }
+
     const baseStr = (k: string, fb: string) => {
       const dv = def.params.get(k);
       if (dv && dv.ptype === 'str' && dv.track.kind === 'const') return dv.track.value;
@@ -2023,7 +1861,7 @@ export class CutsceneStage {
       // Seed initial pose
       update({
         id, kind, visible: true, pos: [0, 0, 0], rotRad: [0, 0, 0], scale: [1, 1, 1],
-        opacity: 1, attachTo: null, attachJoint: null, attachOffset: [0, 0, 0], attachRotRad: [0, 0, 0], params: {},
+        opacity: 1, attachTo: null, attachJoint: null, attachOffset: [0, 0, 0], attachRotRad: [0, 0, 0], params: {}, nodes: null,
       }, 0);
       return { id, kind, def, group, dotAnchor: null, update, dispose };
     }
@@ -2235,20 +2073,6 @@ export class CutsceneStage {
         },
         dispose,
       };
-    }
-
-    // 10. Standalone Yellow/Red SOLD OUT Sticker Plaque (Shot 04!)
-    if (kind === 'sticker') {
-      const tex = makeStickerTexture(baseStr('text', 'SOLD OUT'));
-      ownedTexs.push(tex);
-      const w = baseNum('w', 1.38);
-      const h = baseNum('h', 0.48);
-      const geo = new PlaneGeometry(w, h);
-      ownedGeos.push(geo);
-      const mat = new MeshBasicNodeMaterial({ map: tex, transparent: true, side: DoubleSide, toneMapped: false });
-      ownedMats.push(mat);
-      group.add(new Mesh(geo, mat));
-      return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
     }
 
     // 11. Taut Curved Bright-Red Yarn Cord (+ optional center knot — Shots 05 & 06!)
@@ -2717,75 +2541,6 @@ export class CutsceneStage {
       };
     }
 
-    // 17. Curved Dashed Comic Arc Trajectory (Shot 10 flying timer!)
-    if (kind === 'dashed-arc') {
-      const mat = new MeshBasicNodeMaterial({ color: new Color(0x523b21), side: DoubleSide, toneMapped: false });
-      ownedMats.push(mat);
-      const dashGeo = new BoxGeometry(0.18, 0.032, 0.02);
-      ownedGeos.push(dashGeo);
-      const span = baseNum('span', 2.2);
-      const height = baseNum('height', 0.85);
-      for (const lineOff of [0, -0.14]) {
-        for (let i = 0; i < 8; i++) {
-          const u = (i + 0.5) / 8;
-          const x = u * span;
-          const y = Math.sin(u * Math.PI * 0.86) * (height + lineOff);
-          const dx = span / 8;
-          const dy = Math.cos(u * Math.PI * 0.86) * Math.PI * 0.86 * (height + lineOff) / 8;
-          const d = new Mesh(dashGeo, mat);
-          d.position.set(x, y, 0);
-          d.rotation.z = Math.atan2(dy, dx);
-          group.add(d);
-        }
-      }
-      return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
-    }
-
-    // 18. Café Table, Café Chair, Espresso Cup + Steam Ribbon (Shots 11 & 12!)
-    if (kind === 'cafe-table') {
-      const r = baseNum('r', 0.86);
-      const h = baseNum('h', 0.86);
-      const woodTop = hexRgb('#9e7246');
-      const woodShade = hexRgb('#734e2a');
-      const woodInk = hexRgb('#2b1a0b');
-      const topG = new CylinderGeometry(r, r, 0.10, 28);
-      this.addCelMesh(group, topG, woodTop, ownedGeos, { shade: woodShade, ink: woodInk, pos: [0, h - 0.05, 0], outline: 0.85 });
-      topG.dispose();
-      const postG = new CylinderGeometry(0.08, 0.10, h - 0.12, 14);
-      this.addCelMesh(group, postG, woodShade, ownedGeos, { ink: woodInk, pos: [0, (h - 0.12) * 0.5, 0], outline: 0.7 });
-      postG.dispose();
-      const footG = new BoxGeometry(0.76, 0.08, 0.14);
-      this.addCelMesh(group, footG, woodShade, ownedGeos, { isBox: true, ink: woodInk, pos: [0, 0.04, 0], outline: 0.65 });
-      this.addCelMesh(group, footG, woodShade, ownedGeos, { isBox: true, ink: woodInk, pos: [0, 0.04, 0], rot: [0, Math.PI / 2, 0], outline: 0.65 });
-      footG.dispose();
-      return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
-    }
-
-    if (kind === 'cafe-chair') {
-      const wood = hexRgb('#d6bc92');
-      const woodShade = hexRgb('#ad9268');
-      const woodInk = hexRgb('#3b2c18');
-      const seat = new BoxGeometry(0.76, 0.09, 0.72);
-      this.addCelMesh(group, seat, wood, ownedGeos, { isBox: true, shade: woodShade, ink: woodInk, pos: [0, 0.52, 0] });
-      seat.dispose();
-      const leg = new BoxGeometry(0.08, 0.52, 0.08);
-      for (const sx of [-0.30, 0.30]) {
-        for (const sz of [-0.28, 0.28]) {
-          this.addCelMesh(group, leg, woodShade, ownedGeos, { isBox: true, ink: woodInk, pos: [sx, 0.26, sz], outline: 0.6 });
-        }
-      }
-      leg.dispose();
-      const post = new BoxGeometry(0.08, 0.72, 0.08);
-      for (const sx of [-0.30, 0.30]) {
-        this.addCelMesh(group, post, woodShade, ownedGeos, { isBox: true, ink: woodInk, pos: [sx, 0.88, -0.30], rot: [-0.08, 0, 0], outline: 0.6 });
-      }
-      post.dispose();
-      const back = new BoxGeometry(0.74, 0.38, 0.07);
-      this.addCelMesh(group, back, wood, ownedGeos, { isBox: true, shade: woodShade, ink: woodInk, pos: [0, 1.06, -0.32], rot: [-0.08, 0, 0], outline: 0.7 });
-      back.dispose();
-      return { id, kind, def, group, dotAnchor: null, update: () => {}, dispose };
-    }
-
     if (kind === 'espresso') {
       const showSaucer = baseBool('saucer', true);
       const showSteam = baseBool('steam', true);
@@ -2839,100 +2594,6 @@ export class CutsceneStage {
             steamMesh.position.y = 0.65 + Math.sin(shotLocal * 1.8) * 0.05;
             steamMesh.rotation.z = Math.sin(shotLocal * 1.6) * 0.10;
             steamMesh.scale.set(1 + Math.sin(shotLocal * 2.1) * 0.08, 1 + Math.cos(shotLocal * 1.7) * 0.07, 1);
-          }
-        },
-        dispose,
-      };
-    }
-
-    // 19. Stylized Puffy White Cel-Shaded Steam / Exhaust Clouds (Shots 02, 04, 07!)
-    if (kind === 'steam-puff') {
-      const count = Math.round(baseNum('count', 5));
-      const tint = baseVec('color', hexRgb('#f2f7fc'));
-      const shade = baseVec('shade', hexRgb('#c5d8eb'));
-      const ink = hexRgb('#2a3e54');
-      const puffs: { m: Group; seed: number }[] = [];
-      const sg = new SphereGeometry(0.24, 12, 10);
-      for (let i = 0; i < count; i++) {
-        const pg = new Group();
-        this.addCelMesh(pg, sg, tint, ownedGeos, { shade, ink, outline: 0.85, castShadow: false });
-        group.add(pg);
-        puffs.push({ m: pg, seed: i });
-      }
-      sg.dispose();
-      return {
-        id,
-        kind,
-        def,
-        group,
-        dotAnchor: null,
-        update: (prop, shotLocal) => {
-          const rise = pNum(prop.params, 'rise', 0.9);
-          const spread = pNum(prop.params, 'spread', 0.45);
-          const speed = pNum(prop.params, 'speed', 1.4);
-          const dirX = pNum(prop.params, 'dir-x', 0);
-          for (let i = 0; i < puffs.length; i++) {
-            const p = puffs[i];
-            const u = (shotLocal * speed + i / puffs.length) % 1;
-            const s = Math.sin(u * Math.PI) * (0.65 + (i % 3) * 0.35) * prop.opacity;
-            p.m.visible = s > 0.04;
-            p.m.scale.setScalar(Math.max(0.01, s));
-            p.m.position.set(
-              dirX * u * spread * 3.0 + Math.sin(i * 2.3 + u * 4) * spread * 0.5,
-              u * rise,
-              Math.cos(i * 1.9 + u * 3) * spread * 0.35,
-            );
-          }
-        },
-        dispose,
-      };
-    }
-
-    // 20. Drifting Golden 4-Point Star Sparkle Field (Shots 08, 09, 10!)
-    if (kind === 'sparkle-field') {
-      const count = Math.round(baseNum('count', 22));
-      const radius = baseNum('radius', 3.0);
-      const height = baseNum('height', 12.0);
-      const baseSize = baseNum('size', 0.24);
-      const sg = new PlaneGeometry(baseSize, baseSize);
-      ownedGeos.push(sg);
-      const sm = new MeshBasicNodeMaterial({
-        map: this.sharedSparkleTex,
-        transparent: true,
-        depthWrite: false,
-        side: DoubleSide,
-        toneMapped: false,
-      });
-      ownedMats.push(sm);
-      const stars: { mesh: Mesh; x: number; y0: number; z: number; phase: number; sz: number }[] = [];
-      for (let i = 0; i < count; i++) {
-        const a = i * 2.39996;
-        const rr = Math.sqrt((i + 0.5) / count) * radius;
-        const mesh = new Mesh(sg, sm);
-        mesh.renderOrder = 8;
-        group.add(mesh);
-        stars.push({
-          mesh,
-          x: Math.cos(a) * rr,
-          y0: ((i * 0.618033) % 1) * height,
-          z: Math.sin(a) * rr * 0.5,
-          phase: i * 1.37,
-          sz: 0.55 + ((i * 17) % 10) * 0.09,
-        });
-      }
-      return {
-        id,
-        kind,
-        def,
-        group,
-        dotAnchor: null,
-        update: (prop, shotLocal) => {
-          const fall = pNum(prop.params, 'fall', 0.65);
-          for (const st of stars) {
-            const y = ((st.y0 - shotLocal * fall) % height + height) % height;
-            const tw = 0.5 + 0.5 * Math.sin(shotLocal * 4.2 + st.phase);
-            st.mesh.position.set(st.x + Math.sin(shotLocal * 1.1 + st.phase) * 0.16, y, st.z);
-            st.mesh.scale.setScalar(st.sz * (0.45 + tw * 0.75) * prop.opacity);
           }
         },
         dispose,
@@ -3011,49 +2672,6 @@ export class CutsceneStage {
       };
     }
 
-    // 22. Glossy Cyan Cartoon Sweat Drops (Shots 02, 04, 05!)
-    if (kind === 'sweat-drops') {
-      const count = Math.round(baseNum('count', 4));
-      const dropGeo = new ConeGeometry(0.055, 0.17, 10);
-      const tipGeo = new SphereGeometry(0.055, 10, 8);
-      const col = hexRgb('#7be8ff');
-      const shade = hexRgb('#30b4d9');
-      const ink = hexRgb('#0f4052');
-      const drops: { g: Group; side: number; ang: number; ph: number }[] = [];
-      for (let i = 0; i < count; i++) {
-        const dg = new Group();
-        this.addCelMesh(dg, dropGeo, col, ownedGeos, { shade, ink, metallic: 0.65, pos: [0, 0.08, 0], outline: 0.7, castShadow: false });
-        this.addCelMesh(dg, tipGeo, col, ownedGeos, { shade, ink, metallic: 0.65, pos: [0, 0, 0], outline: 0.7, castShadow: false });
-        group.add(dg);
-        const side = i % 2 === 0 ? -1 : 1;
-        const ang = 0.25 + Math.floor(i / 2) * 0.42;
-        drops.push({ g: dg, side, ang, ph: (i * 0.27) % 1 });
-      }
-      dropGeo.dispose(); tipGeo.dispose();
-      return {
-        id,
-        kind,
-        def,
-        group,
-        dotAnchor: null,
-        update: (prop, shotLocal) => {
-          const dist = pNum(prop.params, 'dist', 0.85);
-          const speed = pNum(prop.params, 'speed', 2.2);
-          for (const d of drops) {
-            const u = (shotLocal * speed + d.ph) % 1;
-            const r = 0.42 + u * dist;
-            d.g.position.set(d.side * Math.cos(d.ang) * r, Math.sin(d.ang) * r - u * u * 0.28, 0.05);
-            // Pointy cone tip trails back toward Tick's head; round bulb leads outward!
-            d.g.rotation.z = d.side * (Math.PI * 0.5 - d.ang + u * 0.25);
-            const s = Math.sin(u * Math.PI) * 1.15 * prop.opacity;
-            d.g.visible = s > 0.05;
-            d.g.scale.setScalar(Math.max(0.01, s));
-          }
-        },
-        dispose,
-      };
-    }
-
     // 23. Animated Boxy Workshop Toy Car (Mint in Shot 07, Peach in Shot 03!)
     if (kind === 'toy-car') {
       const bodyCol = baseVec('color', hexRgb('#7fd4c4'));
@@ -3119,35 +2737,6 @@ export class CutsceneStage {
           const bounce = pNum(prop.params, 'bounce', 0);
           for (const w of wheels) w.rotation.z = -shotLocal * spin;
           if (bounce > 0) group.position.y += Math.abs(Math.sin(shotLocal * 22)) * bounce;
-        },
-        dispose,
-      };
-    }
-
-    // 24. Rattling Storefront Signboard with Comic Shake Ticks (Shot 12!)
-    if (kind === 'rattle-sign') {
-      const label = baseStr('text', 'ORDERS');
-      const sw = baseNum('w', 2.45);
-      const sh = baseNum('h', 1.02);
-      const tex = makeRattleSignTexture(label);
-      ownedTexs.push(tex);
-      const geo = new PlaneGeometry(sw, sh);
-      ownedGeos.push(geo);
-      const mat = new MeshBasicNodeMaterial({ map: tex, transparent: true, side: DoubleSide, toneMapped: false });
-      ownedMats.push(mat);
-      const mesh = new Mesh(geo, mat);
-      group.add(mesh);
-      const phase = baseNum('phase', 0);
-      return {
-        id,
-        kind,
-        def,
-        group,
-        dotAnchor: null,
-        update: (prop, shotLocal) => {
-          const rattle = pNum(prop.params, 'rattle', 0.06);
-          mesh.rotation.z = Math.sin(shotLocal * 15 + phase) * rattle;
-          mesh.position.y = Math.cos(shotLocal * 21 + phase) * rattle * 0.28;
         },
         dispose,
       };

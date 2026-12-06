@@ -7,6 +7,7 @@ import type {
   Vec2Tuple,
   Vec3Tuple,
 } from '../ir/scene-dsl.ts';
+import type { PropNode, PropParamValue } from '../ir/prop-nodes.ts';
 import { evaluateHud } from './hud.ts';
 import type { EvaluatedHud } from './hud.ts';
 import { runPose } from './motion.ts';
@@ -16,7 +17,7 @@ import { applyEasing, clamp01, sampleNumTrack, sampleStrTrack, sampleVec2Track, 
 
 export { applyEasing, sampleNumTrack, sampleStrTrack, sampleVec2Track, sampleVec3Track };
 
-export type EvaluatedParam = number | Vec3Tuple | string | boolean;
+export type EvaluatedParam = PropParamValue;
 
 function evalParams(
   base: ReadonlyMap<string, DynamicParamValue>,
@@ -102,6 +103,7 @@ export interface EvaluatedProp {
   readonly attachOffset: Vec3Tuple;
   readonly attachRotRad: Vec3Tuple;
   readonly params: Record<string, EvaluatedParam>;
+  readonly nodes: readonly PropNode[] | null; // what a drawn prop is made of at this moment
 }
 
 export interface EvaluatedFlash {
@@ -356,14 +358,19 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
   const props: EvaluatedProp[] = shot.props.map((pt) => {
     const def = scene.props.get(pt.id)!;
     const rotDeg = sampleVec3Track(pt.rot, shotLocal);
+    const opacity = clamp01(sampleNumTrack(pt.opacity, shotLocal));
+    const params = evalParams(def.params, pt.params, shotLocal);
+    const nodes =
+      def.draw && pt.visible && opacity > 0.005 ? def.draw({ ...params, time, local: shotLocal, opacity }) : null;
     return {
       id: pt.id,
       kind: def.kind,
+      nodes,
       visible: pt.visible,
       pos: sampleVec3Track(pt.at, shotLocal),
       rotRad: [rotDeg[0] * DEG2RAD, rotDeg[1] * DEG2RAD, rotDeg[2] * DEG2RAD],
       scale: sampleVec3Track(pt.scale, shotLocal),
-      opacity: clamp01(sampleNumTrack(pt.opacity, shotLocal)),
+      opacity,
       attachTo: pt.attachTo,
       attachJoint: pt.attachJoint,
       attachOffset: pt.attachOffset,
@@ -372,7 +379,7 @@ export function evaluateCutscene(scene: CompiledScene, rawTime: number): Evaluat
         pt.attachRot[1] * DEG2RAD,
         pt.attachRot[2] * DEG2RAD,
       ],
-      params: evalParams(def.params, pt.params, shotLocal),
+      params,
     };
   });
 
