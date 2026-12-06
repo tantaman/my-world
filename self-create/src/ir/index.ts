@@ -27,6 +27,8 @@ export type {
   CompiledSceneCaption,
   CompiledHud,
   LedgerOp,
+  PropDraw,
+  PropDrawMaker,
   CompiledShot,
   CompiledShotFx,
   DynamicParamValue,
@@ -37,6 +39,8 @@ export type {
   Vec2Tuple,
   Vec3Tuple,
 } from './scene-dsl.ts';
+export { readPropNodes } from './prop-nodes.ts';
+export type { FaceOp, Paint, PropNode, PropParamValue, SolidShape } from './prop-nodes.ts';
 export {
   BlueprintStore,
   compileAbility,

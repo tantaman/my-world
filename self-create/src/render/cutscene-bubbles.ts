@@ -16,7 +16,6 @@ export const BUBBLE_FONTS = ['700 40px "Comic Neue"', '400 40px "Bangers"'];
 const INK = '#171411';
 const PAPER = '#ffffff';
 const SHOUT_PAPER = '#fff06b';
-const ACCENT = '#ff4d00';
 
 const SAY_SIZE = 64; // px lettering
 const SHOUT_SIZE = 86;
@@ -223,7 +222,7 @@ export function drawBubble(
 
   ctx.lineJoin = shout ? 'miter' : 'round';
   ctx.miterLimit = 6;
-  ctx.strokeStyle = b.accent ? ACCENT : INK;
+  ctx.strokeStyle = b.accent ? `rgb(${b.accent.map((c) => Math.round(c * 255)).join(',')})` : INK;
   ctx.lineWidth = OUTLINE * (b.accent ? 2.9 : 2) * s;
   for (const p of pieces) ctx.stroke(p);
   ctx.fillStyle = shout ? SHOUT_PAPER : PAPER;

@@ -12,7 +12,7 @@ import { ROSTER, SHARED_AUDIO_SCL, findRosterEntry } from './roster.ts';
 import type { RosterEntry } from './roster.ts';
 import { DEFAULT_WORLD_PRESET, WORLD_PRESETS, findWorldPreset } from './world-map.ts';
 import type { WorldPreset } from './world-map.ts';
-import { DEFAULT_SCENE_PRESET, SCENE_PRESETS, findScenePreset } from './scenes/index.ts';
+import { DEFAULT_SCENE_PRESET, SCENE_PRESETS, findScenePreset, loadScenePreset } from './scenes/index.ts';
 import type { ScenePreset } from './scenes/index.ts';
 import { buildFighterReadme, buildStarterFighterSource, buildWorldReadme } from './scl-readme.ts';
 import { SclEditor } from './ui/scl-editor.ts';
@@ -2477,19 +2477,9 @@ function formatSceneTime(sec: number): string {
 function ensureScenePresetLoaded(preset: ScenePreset): CompiledScene | null {
   if (!cutsceneLoadedIds.has(preset.id)) {
     const prevWorld = world.activeWorld;
-    const cRes = world.evalScript(preset.castSource, `${preset.id}-cast.scl`);
-    if (!cRes.ok) {
-      console.error(`Failed loading cutscene cast for ${preset.id}:`, formatDiagnostic(cRes.error));
-      return null;
-    }
-    const wRes = world.evalScript(preset.worldSource, `${preset.worldId}.scl`);
-    if (!wRes.ok) {
-      console.error(`Failed loading cutscene world for ${preset.id}:`, formatDiagnostic(wRes.error));
-      return null;
-    }
-    const sRes = world.evalScript(currentSavedSceneSource(preset), `${preset.id}.scl`);
-    if (!sRes.ok) {
-      console.error(`Failed loading cutscene script for ${preset.id}:`, formatDiagnostic(sRes.error));
+    const loaded = loadScenePreset(world, preset, currentSavedSceneSource(preset));
+    if (!loaded.ok) {
+      console.error(`Failed loading ${loaded.part} for ${preset.id}:`, formatDiagnostic(loaded.result.error));
       return null;
     }
     world.activeWorld = prevWorld;

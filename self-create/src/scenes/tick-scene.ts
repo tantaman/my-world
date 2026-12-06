@@ -12,37 +12,9 @@
  * so a yaw of 0 faces it, 90 faces east and -90 west.
  */
 export const TICK_SCENE_SCL = `
-(ns rindle.tick.movie)
+(ns rindle.tick.movie (:require [film :refer :all]))
 
 ;; ── Shared Atmospheric Lighting Moods ────────────────────────────────────
-
-(def atm-overcast
-  {:sky-top      (rgb "#6d8ba6")
-   :sky-bottom   (rgb "#b5c7d6")
-   :sun-glow     0.0
-   :key-dir      [-0.38 0.84 0.44]
-   :light-tint   (rgb "#e1e9f2")
-   :shade-tint   (rgb "#b2c2d6")
-   :ambient-lift 0.04
-   :fog-color    (rgb "#9fb5c9")
-   :fog-near     12.0
-   :fog-far      44.0
-   :fog-strength 0.88
-   :shadow-opacity 0.22})
-
-(def atm-overcast-tight
-  {:sky-top      (rgb "#708ea8")
-   :sky-bottom   (rgb "#bdcddb")
-   :sun-glow     0.0
-   :key-dir      [-0.45 0.78 0.56]
-   :light-tint   (rgb "#e9eff5")
-   :shade-tint   (rgb "#bac8d9")
-   :ambient-lift 0.05
-   :fog-color    (rgb "#a5bad0")
-   :fog-near     14.0
-   :fog-far      42.0
-   :fog-strength 0.68
-   :shadow-opacity 0.20})
 
 (def atm-heavens-dark
   {:sky-top      (rgb "#526a87")
@@ -60,6 +32,8 @@ export const TICK_SCENE_SCL = `
    :fog-strength 0.52
    :shadow-opacity 0.30})
 
+(def orange-dot (rgb "#ff4d00"))
+
 (def atm-rindle-glow
   {:sky-top      (rgb "#6b85a3")
    :sky-bottom   (rgb "#d9c29e")
@@ -76,61 +50,7 @@ export const TICK_SCENE_SCL = `
    :fog-strength 0.42
    :shadow-opacity 0.24})
 
-(def atm-sunlit
-  {:sky-top      (rgb "#9ec7e8")
-   :sky-bottom   (rgb "#fff1d4")
-   :sun-glow     0.55
-   :sun-color    (rgb "#fff6db")
-   :sun-pos      [-16.0 24.0 18.0]
-   :key-dir      [-0.52 0.76 0.48]
-   :light-tint   (rgb "#fff6e5")
-   :shade-tint   (rgb "#ded2c5")
-   :ambient-lift 0.08
-   :fog-color    (rgb "#f5e7cf")
-   :fog-near     26.0
-   :fog-far      72.0
-   :fog-strength 0.32
-   :shadow-opacity 0.22})
-
-;; Early light, still hopeful.
-(def atm-morning
-  (merge atm-sunlit
-    {:sky-top (rgb "#8fc0e8") :sky-bottom (rgb "#ffe3c2") :sun-glow 0.45 :key-dir [-0.7 0.55 0.46]
-     :light-tint (rgb "#fff0da") :shade-tint (rgb "#cfc5d6") :fog-color (rgb "#f3dcc4") :fog-strength 0.36}))
-
-;; The middle of the afternoon: the colour has gone out of it.
-(def atm-grind
-  (merge atm-overcast
-    {:sky-top (rgb "#5b7189") :sky-bottom (rgb "#9fadb9") :light-tint (rgb "#d6dbe4") :shade-tint (rgb "#a2abc0")
-     :fog-color (rgb "#8796a8") :ambient-lift 0.02}))
-
-;; Overload.
-(def atm-storm
-  (merge atm-overcast-tight
-    {:sky-top (rgb "#333b52") :sky-bottom (rgb "#8a6c70") :light-tint (rgb "#e6d3d0") :shade-tint (rgb "#8d84a2")
-     :fog-color (rgb "#5d5468") :fog-near 10.0 :fog-far 34.0 :fog-strength 0.8 :ambient-lift -0.01}))
-
-;; Evening, spent.
-(def atm-dusk
-  (merge atm-overcast
-    {:sky-top (rgb "#3d4a6b") :sky-bottom (rgb "#c4968a") :light-tint (rgb "#d8c2c4") :shade-tint (rgb "#8a86a8")
-     :fog-color (rgb "#8a7a8e") :ambient-lift 0.0 :shadow-opacity 0.28}))
-
-(def warm-flash (rgb "#fff3d6"))
-(def alarm-flash (rgb "#ff7a5c"))
-(def orange-dot (rgb "#ff4d00"))
-
 ;; ── How Tick moves ───────────────────────────────────────────────────────
-
-;; The pencil arm going over the same line, from one second to another.
-(defn scribble [from to]
-  (vec (map (fn [i] (kf (+ from (* i 0.085)) (if (even? i) [-58 40 -12] [-46 22 -30])))
-            (range (int (/ (- to from) 0.085))))))
-
-;; The kitchen timer on its spring, thrown side to side.
-(defn wag [from to period amp pitch]
-  (vec (map (fn [i] (kf (+ from (* i period)) [pitch 0 (if (even? i) (- amp) amp)]))
-            (range (inc (int (/ (- to from) period)))))))
 
 (def dial-at {:actor :tick :joint :timer :offset [0 0.50 0.088]})
 
@@ -197,15 +117,8 @@ export const TICK_SCENE_SCL = `
 
 ;; ── Balloons ─────────────────────────────────────────────────────────────
 
-(defn balloon [kind from to who x y text]
-  {:kind kind :from from :to to :who who :at [x y] :text text})
-(defn say [from to who x y text] (balloon :say from to who x y text))
-(defn think [from to who x y text] (balloon :think from to who x y text))
-(defn shout [from to who x y text] (balloon :shout from to who x y text))
-(defn rindle [from to who x y text] (merge (balloon :say from to who x y text) {:accent true}))
-;; How a balloon is performed: the state it's said in (tools/tick-voices.mjs),
-;; then the words as spoken, numbers spelt out, with [directions] to the voice.
-(defn aloud [mood voice b] (merge b {:mood mood :voice voice}))
+;; Rindle's balloons are outlined in her own orange.
+(defn rindle [from to who x y text] (merge (say from to who x y text) {:accent orange-dot}))
 
 ;; ── The notes ledger ─────────────────────────────────────────────────────
 
@@ -245,7 +158,11 @@ export const TICK_SCENE_SCL = `
 
    ;; ── The day's tally, drawn over the shots that ask for it ─────────────
    :hud
-   {:clock  [(kf 0.0 540) (kf 4.0 541) (kf 6.8 543) (kf 12.0 558) (kf 17.4 615) (kf 21.6 680) (kf 26.8 905)
+   {:title "TICK'S NOTES"
+    :count-label "polls today"
+    :live-title "LIVE QUERY"
+    :live-lines ["SELECT … FROM orders JOIN stock" "JOIN billing … ORDER BY total DESC"]
+    :clock  [(kf 0.0 540) (kf 4.0 541) (kf 6.8 543) (kf 12.0 558) (kf 17.4 615) (kf 21.6 680) (kf 26.8 905)
              (kf 29.8 955) (kf 33.0 995) (kf 40.8 1062) (kf 46.0 1130) (kf 64.9 540 :step) (kf 76.0 556)]
     :polls  [(kf 0.0 0) (kf 4.9 0) (kf 5.0 1 :step) (kf 8.8 1) (kf 8.9 2 :step) (kf 12.0 9) (kf 17.4 46)
              (kf 21.6 138) (kf 26.8 611) (kf 33.0 1204) (kf 40.8 2290) (kf 46.0 4871 :ease-in-quad)]
@@ -407,7 +324,7 @@ export const TICK_SCENE_SCL = `
     :sfx-stale-1       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
     :sfx-stale-2       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
     :sfx-stale-3       {:kind :comic-text :params {:text "STALE!" :fill "#ffd9cc" :accent "#ff6a4a" :stroke "#5a0d0d" :w 1.40 :h 0.58}}
-    :dust              {:kind :steam-puff :params {:count 6 :color (rgb "#f3ead8") :shade (rgb "#d4c6aa")}}
+    :dust              {:draw shelf/steam-puff :params {:count 6 :color (rgb "#f3ead8") :shade (rgb "#d4c6aa")}}
 
     ;; The pinboard of joins (shot 09)
     :cork              {:kind :box :params {:size [5.0 2.9 0.14] :color (rgb "#b98552")}}
@@ -430,7 +347,7 @@ export const TICK_SCENE_SCL = `
 
     ;; The hand-kept ranking (shot 10)
     :rank-backing      {:kind :box :params {:size [2.75 2.75 0.14] :color (rgb "#b98552")}}
-    :rank-title        {:kind :sticker :params {:text "TOP ORDERS" :w 2.1 :h 0.52}}
+    :rank-title        {:draw shelf/sticker :params {:text "TOP ORDERS" :w 2.1 :h 0.52}}
     :rank-a            {:kind :rank-card :params {:w 2.35}}
     :rank-b            {:kind :rank-card :params {:w 2.35}}
     :rank-c            {:kind :rank-card :params {:w 2.35}}
@@ -441,26 +358,26 @@ export const TICK_SCENE_SCL = `
     :sfx-ding-r        {:kind :comic-text :params {:text "DING!"  :fill "#fff0a6" :accent "#e6b84c" :stroke "#3d2a12" :w 1.22 :h 0.54}}
     :sfx-conflict      {:kind :comic-text :params {:text "?!"     :fill "#ffe44d" :accent "#ff801a" :stroke "#8c1616" :w 0.90 :h 0.72}}
     :sfx-boing         {:kind :comic-text :params {:text "BOING!" :fill "#fff2b3" :accent "#e5b84b" :stroke "#473114" :w 1.18 :h 0.46}}
-    :boing-arc         {:kind :dashed-arc :params {:span 1.85 :height 0.72}}
+    :boing-arc         {:draw shelf/dashed-arc :params {:span 1.85 :height 0.72}}
 
     ;; Sweats, steam, exhaust, sparkles, papers
-    :sweat-tick        {:kind :sweat-drops :params {:count 4}}
-    :steam-timer       {:kind :steam-puff  :params {:count 4 :color (rgb "#eef4fa") :shade (rgb "#c9d6e3")}}
-    :steam-kettle      {:kind :steam-puff  :params {:count 5 :color (rgb "#ffffff") :shade (rgb "#d4e4f2")}}
-    :exhaust-car       {:kind :steam-puff  :params {:count 8 :color (rgb "#f2f8ff") :shade (rgb "#bdd7ed")}}
+    :sweat-tick        {:draw shelf/sweat-drops :params {:count 4}}
+    :steam-timer       {:draw shelf/steam-puff  :params {:count 4 :color (rgb "#eef4fa") :shade (rgb "#c9d6e3")}}
+    :steam-kettle      {:draw shelf/steam-puff  :params {:count 5 :color (rgb "#ffffff") :shade (rgb "#d4e4f2")}}
+    :exhaust-car       {:draw shelf/steam-puff  :params {:count 8 :color (rgb "#f2f8ff") :shade (rgb "#bdd7ed")}}
     :papers-balls      {:kind :paper-flock :params {:mode "balls"  :count 6  :span-x 7.5 :span-z 2.6}}
     :papers-frenzy     {:kind :paper-flock :params {:mode "tumble" :count 8  :span-x 4.2 :span-y 2.2 :span-z 2.0}}
     :papers-curb       {:kind :paper-flock :params {:mode "tumble" :count 18 :span-x 8.5 :span-y 3.6 :span-z 3.4}}
     :papers-joy        {:kind :paper-flock :params {:mode "tumble" :count 10 :span-x 4.6 :span-y 2.4 :span-z 1.4}}
-    :sparkles-sky      {:kind :sparkle-field :params {:count 26 :radius 2.8 :height 18.0 :size 0.36}}
-    :sparkles-beam     {:kind :sparkle-field :params {:count 24 :radius 2.6 :height 9.0  :size 0.24}}
-    :sparkles-joy      {:kind :sparkle-field :params {:count 16 :radius 1.8 :height 2.4  :size 0.18}}
+    :sparkles-sky      {:draw shelf/sparkle-field :params {:count 26 :radius 2.8 :height 18.0 :size 0.36}}
+    :sparkles-beam     {:draw shelf/sparkle-field :params {:count 24 :radius 2.6 :height 9.0  :size 0.24}}
+    :sparkles-joy      {:draw shelf/sparkle-field :params {:count 16 :radius 1.8 :height 2.4  :size 0.18}}
 
     ;; Interactive split-flap boards & sticker
     :board-orders      {:kind :split-flap :params {:header "ORDERS" :w 1.66 :h 2.02}}
     :board-stock       {:kind :split-flap :params {:header "STOCK"  :w 1.66 :h 2.02}}
     :board-cafe-far    {:kind :split-flap :params {:header "ORDERS" :w 1.38 :h 1.68}}
-    :sticker-sold      {:kind :sticker    :params {:text "SOLD OUT" :w 1.44 :h 0.48}}
+    :sticker-sold      {:draw shelf/sticker    :params {:text "SOLD OUT" :w 1.44 :h 0.48}}
 
     ;; Red yarn crates, hero receipts, yarn cords, close-up brass mittens
     :crate-frenzy      {:kind :crate   :params {:variant "frenzy"    :w 2.25 :h 1.06 :d 1.35}}
@@ -490,15 +407,15 @@ export const TICK_SCENE_SCL = `
     :card-hover        {:kind :live-card   :params {:variant "hover" :w 0.78}}
     :card-macro        {:kind :live-card   :params {:variant "macro" :w 1.06}}
     :card-table        {:kind :live-card   :params {:variant "table" :w 0.64}}
-    :cafe-table        {:kind :cafe-table  :params {:r 0.88 :h 0.88}}
-    :cafe-chair-l      {:kind :cafe-chair}
-    :cafe-chair-r      {:kind :cafe-chair}
+    :cafe-table        {:draw shelf/cafe-table  :params {:r 0.88 :h 0.88}}
+    :cafe-chair-l      {:draw shelf/cafe-chair}
+    :cafe-chair-r      {:draw shelf/cafe-chair}
     :espresso-macro    {:kind :espresso    :params {:saucer true  :steam true}}
     :espresso-saucer   {:kind :espresso    :params {:saucer true  :saucer-only true}}
     :espresso-hand     {:kind :espresso    :params {:saucer false :steam true}}
-    :rattle-orders     {:kind :rattle-sign :params {:text "ORDERS"  :w 2.75 :h 1.12 :phase 0.0}}
-    :rattle-stock      {:kind :rattle-sign :params {:text "STOCK"   :w 2.55 :h 1.12 :phase 2.1}}
-    :rattle-billing    {:kind :rattle-sign :params {:text "BILLING" :w 2.85 :h 1.12 :phase 4.2}}
+    :rattle-orders     {:draw shelf/rattle-sign :params {:text "ORDERS"  :w 2.75 :h 1.12 :phase 0.0}}
+    :rattle-stock      {:draw shelf/rattle-sign :params {:text "STOCK"   :w 2.55 :h 1.12 :phase 2.1}}
+    :rattle-billing    {:draw shelf/rattle-sign :params {:text "BILLING" :w 2.85 :h 1.12 :phase 4.2}}
 
     ;; Warm streetlamp soft radial glow halos for overcast Act 1 shots
     :lamp-halo-1       {:kind :lamp-halo :params {:r 1.8 :h 2.6 :opacity 0.56}}
@@ -1616,7 +1533,8 @@ export const TICK_SCENE_SCL = `
        :from 71.10 :to 76.00
        :xfade 0.48
        :end-card
-       {:headline "Stop polling. Stop stitching."
+       {:logo true
+        :headline "Stop polling. Stop stitching."
         :subtitle "Live SQL. Wakes your agent when its result changes."
         :badge    "rindle.sh"
         :paper    (rgb "#f2eee7")
